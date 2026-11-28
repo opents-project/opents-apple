@@ -142,7 +142,9 @@ struct ConnectedServerView: View {
             .toolbar {
                 if tabSelected {
                     ToolbarItem(placement: .navigation) { channelTreeMenu }
-                    if usesCompactNavigation { actions(closeChatReplacesDetail: !alongside) }
+                    if usesCompactNavigation {
+                        actions(closeChatReplacesDetail: !alongside, inSidebar: true)
+                    }
                 }
             }
             #endif
@@ -152,6 +154,7 @@ struct ConnectedServerView: View {
         #if os(iOS)
         mobileDetail(chatAlongside: alongside, splitWidth: splitWidth)
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(usesCompactNavigation && showingChat && !alongside)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
                                            navigationTitle: detailTitle(chatAlongside: alongside),
                                            subtitle: detailTitle(chatAlongside: alongside))
@@ -695,7 +698,7 @@ struct ConnectedServerView: View {
         }
     }
 
-    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool) -> some ToolbarContent {
+    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             #if os(macOS)
             HStack(spacing: 0) {
@@ -706,7 +709,7 @@ struct ConnectedServerView: View {
             }
             .labelStyle(.iconOnly)
             #else
-            if !usesCompactNavigation || !showingChat || !closeChatReplacesDetail {
+            if !inSidebar || !showingChat {
                 chatButton(closeChatReplacesDetail: closeChatReplacesDetail)
             }
             #endif
@@ -746,7 +749,7 @@ struct ConnectedServerView: View {
         let title: LocalizedStringKey = returningToChannel ? "Back to channel" : (chatVisible ? "Close chat" : "Text chat")
         let icon = returningToChannel ? "chevron.left" : (chatVisible ? "text.bubble.fill" : "text.bubble")
         let toggleChat = {
-            showingChat = !chatVisible
+            showingChat.toggle()
             compactColumn = !showingChat && selection == nil && usesPhoneColumnNavigation
                 ? .sidebar : .detail
         }
