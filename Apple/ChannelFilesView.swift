@@ -8,7 +8,7 @@ private extension RemoteChannelFile {
 struct ChannelFilesView: View {
     let session: Session
     let room: Room
-    let generation: UInt64
+    let online: Bool
     let isCurrent: () -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
@@ -32,7 +32,7 @@ struct ChannelFilesView: View {
                 if room.passwordRequired {
                     SecureField("Channel Password", text: $password)
                         .onSubmit { refresh() }
-                        .disabled(job != nil)
+                        .disabled(job != nil || !online)
                 }
                 Section {
                     Button("New Folder", systemImage: "folder.badge.plus") {
@@ -47,7 +47,7 @@ struct ChannelFilesView: View {
                         Button("Parent folder", systemImage: "arrow.up") {
                             parts.removeLast()
                             refresh()
-                        }.disabled(job != nil)
+                        }.disabled(job != nil || !online)
                     }
                     ForEach(entries, id: \.wireName) { item in
                         Button {
@@ -67,23 +67,25 @@ struct ChannelFilesView: View {
                                 }
                             }
                         }
-                        .disabled(job != nil)
+                        .disabled(job != nil || !online)
                         .contextMenu {
                             Button("Rename", systemImage: "pencil") {
                                 selectedEntry = item
                                 newName = item.name
                                 editingName = true
                             }
-                            .disabled(job != nil)
+                            .disabled(job != nil || !online)
                             Button("Delete", systemImage: "trash", role: .destructive) {
                                 selectedEntry = item
                                 confirmingDeletion = true
                             }
-                            .disabled(job != nil)
+                            .disabled(job != nil || !online)
                         }
                     }
                     if listed && entries.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
                 } header: { Text(verbatim: room.name + "  /" + parts.joined(separator: "/")) }
+                .disabled(!online)
+                if !online { Text("Reconnecting…").foregroundStyle(.secondary) }
                 if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }
                 if let job {
                     HStack {
@@ -128,7 +130,7 @@ struct ChannelFilesView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
-                        .disabled(job != nil)
+                        .disabled(job != nil || !online)
                 }
             }
         }
@@ -136,6 +138,13 @@ struct ChannelFilesView: View {
         .frame(minWidth: 430, minHeight: 320)
         #endif
         .onAppear { if !room.passwordRequired { refresh() } }
+        .onChange(of: online) { _, online in
+            if !online {
+                editingName = false
+                confirmingDeletion = false
+                picking = false
+            }
+        }
         .onDisappear {
             job?.cancel()
             job = nil
@@ -162,8 +171,9 @@ struct ChannelFilesView: View {
     }
 
     private func begin() -> ChannelFileJob? {
-        guard isCurrent(), job == nil else { return nil }
-        let next = session.channelFileJobForGeneration(channel: room.id, password: password, generation: generation)
+        let snapshot = session.snapshot()
+        guard online, isCurrent(), job == nil, !snapshot.reconnecting, !snapshot.server.isEmpty else { return nil }
+        let next = session.channelFileJobForGeneration(channel: room.id, password: password, generation: snapshot.audioGeneration)
         job = next
         error = nil
         return next

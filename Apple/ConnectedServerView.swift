@@ -101,7 +101,7 @@ struct ConnectedServerView: View {
     private struct ChannelFileTarget: Identifiable {
         let room: Room
         let session: Session
-        let generation: UInt64
+        let serverKey: String?
         let id = UUID()
     }
 
@@ -362,14 +362,14 @@ struct ConnectedServerView: View {
         .onChange(of: tabSelected) { _, selected in
             if !selected { fileTarget = nil }
         }
-        .onChange(of: model.generation) { _, generation in
-            if let target = fileTarget, target.generation != generation { fileTarget = nil }
-        }
         .onChange(of: model.fileSession.map(ObjectIdentifier.init)) { _, session in
             if let target = fileTarget, ObjectIdentifier(target.session) != session { fileTarget = nil }
         }
+        .onChange(of: model.channelTreeServerKey) { _, key in
+            if let target = fileTarget, let key, target.serverKey != key { fileTarget = nil }
+        }
         .sheet(item: $fileTarget) { target in
-            ChannelFilesView(session: target.session, room: target.room, generation: target.generation) {
+            ChannelFilesView(session: target.session, room: target.room, online: !model.reconnecting) {
                 isCurrentFileTarget(target)
             }
         }
@@ -467,7 +467,6 @@ struct ConnectedServerView: View {
                 banListTarget = nil
                 #endif
                 playbackTarget = nil
-                fileTarget = nil
             }
         }
         .sheet(isPresented: $showingIdentity) {
@@ -1071,14 +1070,13 @@ struct ConnectedServerView: View {
         #endif
         guard fileTarget?.id == target.id,
               serverTabs == nil || serverTabs?.selected.model === model,
-              model.fileSession === target.session, !model.reconnecting else { return false }
-        let snapshot = target.session.snapshot()
-        return !snapshot.reconnecting && !snapshot.server.isEmpty && snapshot.audioGeneration == target.generation
+              model.fileSession === target.session else { return false }
+        return target.session.snapshot().serverKey == target.serverKey
     }
 
     private func openChannelFiles(_ room: Room) {
         guard tabSelected, !model.reconnecting, let session = model.fileSession else { return }
-        fileTarget = ChannelFileTarget(room: room, session: session, generation: model.generation)
+        fileTarget = ChannelFileTarget(room: room, session: session, serverKey: session.snapshot().serverKey)
     }
 }
 

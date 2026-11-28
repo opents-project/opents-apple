@@ -43,10 +43,12 @@ fn checkpoint(action: &str, channel: u64) {
 async fn permissions_and_server_state() {
     let address = std::env::var("OPENTS_FILE_TEST_SERVER").unwrap();
     let (owner, channel) = connect(address.clone(), "OpenTS-Files-Owner").await;
+    checkpoint("grant", channel);
+    check_download_resume(&owner, channel).await;
+    checkpoint("probe-resume", channel);
+
     let (guest, guest_channel) = connect(address, "OpenTS-Files-Guest").await;
     assert_eq!(channel, guest_channel);
-    checkpoint("grant", channel);
-
     let admin = owner.channel_file_job(channel, String::new());
     let guest_job = guest.channel_file_job(channel, String::new());
     let from = "OpenTS 文件 | QA";
@@ -161,4 +163,87 @@ async fn permissions_and_server_state() {
 
     owner.disconnect();
     guest.disconnect();
+}
+
+async fn check_download_resume(owner: &Session, channel: u64) {
+    let folder = std::env::temp_dir().join(format!("opents-live-resume-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let source = folder.join("source");
+    let bytes: Vec<u8> = (0..(2 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&source, &bytes).unwrap();
+    let remote = "/resume-qa.bin";
+    success(
+        owner
+            .channel_file_job(channel, String::new())
+            .upload(remote.into(), source.to_str().unwrap().into())
+            .await,
+    );
+    for (action, name) in [
+        ("tcp-only", "socket-retry"),
+        ("resume-download", "resumed"),
+        ("replace-download", "changed"),
+    ] {
+        let generation = owner.snapshot().audio_generation;
+        let tcp_only = action == "tcp-only";
+        checkpoint(
+            if tcp_only {
+                "arm-tcp-cut"
+            } else {
+                "arm-download-cut"
+            },
+            channel,
+        );
+        let destination = folder.join(name);
+        let job = owner.channel_file_job(channel, String::new());
+        let task = {
+            let job = job.clone();
+            let path = destination.to_str().unwrap().to_owned();
+            tokio::spawn(async move { job.download(remote.into(), path).await })
+        };
+        let partial = 256 * 1024;
+        if !tcp_only {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while job.transferred_fraction() != Some(0.125) {
+                    assert!(!task.is_finished(), "download ended before the cut");
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("file relay did not reach the cut offset");
+            // Trigger a control retransmission timeout even on an otherwise idle session.
+            let control = owner.join_channel(channel, String::new());
+            tokio::pin!(control);
+            tokio::select! {
+                _ = wait_for_snapshot(owner, |snapshot| snapshot.reconnecting) => {}
+                _ = &mut control => {
+                    wait_for_snapshot(owner, |snapshot| snapshot.reconnecting).await;
+                }
+            }
+            assert_eq!(
+                std::fs::metadata(&destination).unwrap().len(),
+                partial as u64
+            );
+            assert_eq!(job.transferred_fraction(), Some(0.125));
+            assert!(!task.is_finished());
+            checkpoint(action, channel);
+        }
+        let result = tokio::time::timeout(Duration::from_secs(40), task)
+            .await
+            .unwrap()
+            .unwrap();
+        if action != "replace-download" {
+            success(result);
+            assert_eq!(owner.snapshot().audio_generation == generation, tcp_only);
+            assert_eq!(std::fs::read(destination).unwrap(), bytes);
+            assert_eq!(job.transferred_fraction(), Some(1.0));
+        } else {
+            assert_eq!(
+                result.error.as_deref(),
+                Some("Remote file changed during download")
+            );
+            assert_eq!(std::fs::read(destination).unwrap(), bytes[..partial]);
+        }
+        println!("VERIFIED {action}, interrupted after {partial} bytes");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }

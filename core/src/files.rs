@@ -4,7 +4,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -75,6 +75,7 @@ pub(crate) fn job(
 }
 #[derive(Default)]
 struct Progress {
+    download_created: AtomicBool,
     bytes: AtomicU64,
     total: AtomicU64,
 }
@@ -102,6 +103,7 @@ pub(crate) struct Request {
     cancel: watch::Receiver<bool>,
     reply: oneshot::Sender<Outcome>,
     progress: Arc<Progress>,
+    download_attempts: u8,
 }
 fn safe_component(name: &str) -> bool {
     !name.is_empty()
@@ -128,6 +130,7 @@ impl ChannelFileJob {
             op,
             cancel: self.cancel.subscribe(),
             progress: self.progress.clone(),
+            download_attempts: 0,
             reply,
         };
         if self.sender.try_send(request).is_err() {
@@ -200,6 +203,7 @@ struct Active {
     deadline: Instant,
     copy: Option<JoinHandle<io::Result<()>>>,
     upload_confirmed: watch::Sender<bool>,
+    interrupted: watch::Sender<bool>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -211,6 +215,8 @@ impl Drop for Worker {
 #[derive(Default)]
 pub(crate) struct Worker {
     active: Option<Active>,
+    suspended: Option<Request>,
+    server_key: Option<String>,
     next_id: u16,
     // The finish notification has only channel and path. Drain an abandoned list
     // before allowing another request for that same directory.
@@ -227,7 +233,7 @@ impl Worker {
             self.finish(Err("Cancelled".into()));
         }
         let result = (|| {
-            if self.active.is_some() {
+            if self.active.is_some() || self.suspended.is_some() {
                 return Err("Another file operation is in progress".into());
             }
             if !ready || generation != r.generation {
@@ -310,14 +316,22 @@ impl Worker {
         })();
         match result {
             Ok(command) => {
+                if r.download_attempts == 0 {
+                    r.progress.bytes.store(0, Ordering::Relaxed);
+                    r.progress.total.store(0, Ordering::Relaxed);
+                    r.progress.download_created.store(false, Ordering::Relaxed);
+                }
+                // A failed data socket can lead the control disconnect event.
+                let negotiation_timeout = if r.download_attempts == 0 { 20 } else { 40 };
                 self.active = Some(Active {
                     request: r,
                     command,
                     id: self.next_id,
                     rows: Default::default(),
-                    deadline: Instant::now() + Duration::from_secs(20),
+                    deadline: Instant::now() + Duration::from_secs(negotiation_timeout),
                     copy: None,
                     upload_confirmed: watch::channel(false).0,
+                    interrupted: watch::channel(false).0,
                 })
             }
             Err(e) => {
@@ -337,8 +351,53 @@ impl Worker {
     }
     pub(crate) fn disconnected(&mut self) {
         self.abandoned.clear();
-        self.finish(Err("Connection interrupted".into()));
+        let Some(a) = &mut self.active else { return };
+        if matches!(a.request.op, Operation::Download(_)) {
+            a.interrupted.send_replace(true);
+            if a.copy.is_none() {
+                self.suspend_download();
+            }
+        } else {
+            self.finish(Err("Connection interrupted".into()));
+        }
     }
+
+    fn suspend_download(&mut self) {
+        let mut a = self.active.take().expect("active download");
+        if a.request.download_attempts < 2 {
+            a.request.download_attempts += 1;
+            self.suspended = Some(a.request);
+        } else {
+            let _ = a
+                .request
+                .reply
+                .send(Err("Download interrupted after retrying".into()));
+        }
+    }
+
+    pub(crate) fn set_server_key(&mut self, key: &str) {
+        if self
+            .server_key
+            .as_deref()
+            .is_some_and(|previous| previous != key)
+        {
+            self.finish(Err("Server changed during file transfer".into()));
+            if let Some(request) = self.suspended.take() {
+                let _ = request
+                    .reply
+                    .send(Err("Server changed during file transfer".into()));
+            }
+        }
+        self.server_key = Some(key.into());
+    }
+
+    pub(crate) fn resume(&mut self, con: &mut Connection, generation: u64) {
+        if let Some(mut request) = self.suspended.take() {
+            request.generation = generation;
+            self.start(request, con, true, generation);
+        }
+    }
+
     fn finish(&mut self, result: Outcome) {
         if let Some(mut a) = self.active.take() {
             if let Some(copy) = a.copy.take() {
@@ -348,14 +407,36 @@ impl Worker {
         }
     }
     pub(crate) async fn poll(&mut self) {
+        if let Some(request) = &mut self.suspended {
+            let _ = request.cancel.wait_for(|cancelled| *cancelled).await;
+            if let Some(request) = self.suspended.take() {
+                let _ = request.reply.send(Err("Cancelled".into()));
+            }
+            return;
+        }
         let Some(a) = &mut self.active else {
             return pending().await;
         };
-        let result = tokio::select! {
-            _=a.request.cancel.changed()=>Err("Cancelled".into()),
-            _=tokio::time::sleep_until(a.deadline), if a.copy.is_none()=>Err("File request timed out".into()),
-            res=async { a.copy.as_mut().unwrap().await }, if a.copy.is_some()=>res.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string())).map(|_|vec![]),
+        let cancel = async {
+            let _ = a.request.cancel.wait_for(|cancelled| *cancelled).await;
         };
+        let result = tokio::select! {
+            biased;
+            _ = cancel => Err(io::Error::other("Cancelled")),
+            _ = tokio::time::sleep_until(a.deadline), if a.copy.is_none() =>
+                Err(io::Error::other("File request timed out")),
+            res = async { a.copy.as_mut().unwrap().await }, if a.copy.is_some() =>
+                res.map_err(io::Error::other).and_then(|result| result),
+        };
+        if result.as_ref().is_err_and(|error| {
+            error
+                .get_ref()
+                .is_some_and(|source| source.is::<DownloadInterrupted>())
+        }) {
+            self.suspend_download();
+            return;
+        }
+        let result = result.map(|()| vec![]).map_err(|error| error.to_string());
         if result.is_err() {
             self.abandon_list();
         }
@@ -374,6 +455,9 @@ impl Worker {
         let Some(a) = &mut self.active else {
             return Some(event);
         };
+        if *a.interrupted.borrow() {
+            return Some(event);
+        }
         match event {
             StreamItem::MessageResult(h, result) if h == a.command => {
                 if let Err(e) = result {
@@ -428,6 +512,11 @@ impl Worker {
                 if matches!(&error, tsclientlib::Error::CommandError(e) if e.error==tsclientlib::TsError::FileTransferComplete)
                 {
                     a.upload_confirmed.send_replace(true);
+                } else if matches!(a.request.op, Operation::Download(_))
+                    && matches!(error, tsclientlib::Error::FiletransferIo(_))
+                    && a.copy.is_none()
+                {
+                    self.suspend_download();
                 } else {
                     self.finish(Err(error.to_string()));
                 }
@@ -461,14 +550,14 @@ impl Worker {
                     }
                 }
             }
-            StreamItem::FileDownload(id, result) if id.0 == a.id => {
+            StreamItem::FileDownload(id, result) if id.0 == a.id && a.copy.is_none() => {
                 if let Operation::Download(path) = &a.request.op {
                     let path = path.clone();
                     let progress = a.request.progress.clone();
+                    let interrupted = a.interrupted.subscribe();
                     a.copy = Some(tokio::spawn(async move {
-                        let mut file = File::create_new(path).await?;
-                        stream_exact(result.stream, &mut file, result.size, &progress).await?;
-                        timeout(Duration::from_secs(30), file.shutdown()).await?
+                        copy_download(path, result.stream, result.size, &progress, interrupted)
+                            .await
                     }));
                 }
             }
@@ -477,6 +566,79 @@ impl Worker {
         None
     }
 }
+#[derive(Debug)]
+struct DownloadInterrupted;
+
+impl std::fmt::Display for DownloadInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Download interrupted")
+    }
+}
+impl std::error::Error for DownloadInterrupted {}
+
+async fn copy_download(
+    path: PathBuf,
+    mut stream: impl AsyncRead + Unpin,
+    size: u64,
+    progress: &Progress,
+    mut interrupted: watch::Receiver<bool>,
+) -> io::Result<()> {
+    let offset = progress.bytes.load(Ordering::Relaxed);
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(!progress.download_created.load(Ordering::Relaxed))
+        .open(path)
+        .await?;
+    progress.download_created.store(true, Ordering::Relaxed);
+    if file.metadata().await?.len() != offset {
+        return Err(io::Error::other("Local partial download changed"));
+    }
+    if offset > 0 && size != progress.total.load(Ordering::Relaxed) {
+        return Err(io::Error::other("Remote file changed during download"));
+    }
+    progress.total.store(size, Ordering::Relaxed);
+
+    // TS3 does not give an immutable version token or digest for a seek.
+    // Verify the saved prefix and read the suffix from that same TCP stream.
+    let mut position = 0;
+    let mut bytes = vec![0; 64 * 1024];
+    let mut saved = vec![0; bytes.len()];
+    while position < size {
+        let boundary = if position < offset { offset } else { size };
+        let count = (boundary - position).min(bytes.len() as u64) as usize;
+        let read = tokio::select! {
+            biased;
+            _ = interrupted.wait_for(|value| *value) => Err(io::Error::other(DownloadInterrupted)),
+            result = timeout(Duration::from_secs(30), stream.read(&mut bytes[..count])) => {
+                match result {
+                    Ok(Ok(count)) if count > 0 => Ok(count),
+                    _ => Err(io::Error::other(DownloadInterrupted)),
+                }
+            }
+        };
+        let count = match read {
+            Ok(count) => count,
+            Err(error) => {
+                file.flush().await?;
+                return Err(error);
+            }
+        };
+        if position < offset {
+            file.read_exact(&mut saved[..count]).await?;
+            if saved[..count] != bytes[..count] {
+                return Err(io::Error::other("Remote file changed during download"));
+            }
+        } else {
+            // Finish the local write before honoring a control disconnect.
+            file.write_all(&bytes[..count]).await?;
+            progress.bytes.fetch_add(count as u64, Ordering::Relaxed);
+        }
+        position += count as u64;
+    }
+    timeout(Duration::from_secs(30), file.shutdown()).await?
+}
+
 // TeamSpeak sends the completion on the control connection independently of
 // the file socket. An orderly EOF also works with servers that omit the status.
 async fn confirm_upload(
@@ -574,6 +736,7 @@ mod tests {
             cancel: cancel_rx,
             reply,
             progress: Default::default(),
+            download_attempts: 0,
         };
         let worker = Worker {
             active: Some(Active {
@@ -584,7 +747,10 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(5),
                 copy: None,
                 upload_confirmed: watch::channel(false).0,
+                interrupted: watch::channel(false).0,
             }),
+            suspended: None,
+            server_key: None,
             next_id: 42,
             abandoned: Default::default(),
         };
@@ -607,6 +773,30 @@ mod tests {
         assert_eq!(
             reply.await.unwrap().err().as_deref(),
             Some("Connection interrupted")
+        );
+    }
+
+    #[tokio::test]
+    async fn suspended_download_can_be_cancelled() {
+        let (mut worker, cancel, reply) = active(Operation::Download("unused".into()));
+        worker.disconnected();
+        assert!(worker.suspended.is_some());
+        cancel.send_replace(true);
+        worker.poll().await;
+        assert!(worker.suspended.is_none());
+        assert_eq!(reply.await.unwrap().err().unwrap(), "Cancelled");
+    }
+
+    #[tokio::test]
+    async fn suspended_download_cannot_follow_a_different_server() {
+        let (mut worker, _cancel, reply) = active(Operation::Download("unused".into()));
+        worker.set_server_key("first");
+        worker.disconnected();
+        worker.set_server_key("second");
+        assert!(worker.suspended.is_none());
+        assert_eq!(
+            reply.await.unwrap().err().unwrap(),
+            "Server changed during file transfer"
         );
     }
 
