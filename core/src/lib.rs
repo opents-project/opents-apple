@@ -153,6 +153,13 @@ pub struct Session {
     stop: Mutex<Option<oneshot::Sender<()>>>,
 }
 
+#[derive(Default, uniffi::Record)]
+pub struct LoginOptions {
+    pub server_password: String,
+    pub default_channel: String,
+    pub channel_password: String,
+}
+
 #[uniffi::export]
 impl Session {
     #[uniffi::constructor]
@@ -161,6 +168,23 @@ impl Session {
         nickname: String,
         identity: String,
         app_version: Option<String>,
+    ) -> Arc<Self> {
+        Self::with_login_options(
+            address,
+            nickname,
+            identity,
+            app_version,
+            LoginOptions::default(),
+        )
+    }
+
+    #[uniffi::constructor]
+    pub fn with_login_options(
+        address: String,
+        nickname: String,
+        identity: String,
+        app_version: Option<String>,
+        login: LoginOptions,
     ) -> Arc<Self> {
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let worker = state.clone();
@@ -188,6 +212,7 @@ impl Session {
                         nickname,
                         identity,
                         app_version,
+                        login,
                         closed,
                         requests,
                         changes,
@@ -399,6 +424,7 @@ async fn run(
     nickname: String,
     identity: String,
     app_version: Option<String>,
+    login: LoginOptions,
     mut closed: oneshot::Receiver<()>,
     mut requests: mpsc::Receiver<JoinRequest>,
     mut changes: mpsc::Receiver<channel_management::Request>,
@@ -420,6 +446,21 @@ async fn run(
         .name(nickname)
         .input_hardware_enabled(false)
         .output_hardware_enabled(false);
+    let options = if login.server_password.is_empty() {
+        options
+    } else {
+        options.password(login.server_password)
+    };
+    let options = if login.default_channel.is_empty() {
+        options
+    } else {
+        let options = options.channel(login.default_channel);
+        if login.channel_password.is_empty() {
+            options
+        } else {
+            options.channel_password(login.channel_password)
+        }
+    };
     // Keep the signed TS3 compatibility version and report the actual Apple platform.
     #[cfg(target_os = "macos")]
     let options = options.version(tsproto_types::versions::Version::OS_X_3_X_X);

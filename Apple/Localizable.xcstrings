@@ -1,6 +1,46 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Couldn’t access bookmark passwords in Keychain.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法访问钥匙串中的书签密码。"
+          }
+        }
+      }
+    },
+    "Default channel password": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认频道密码"
+          }
+        }
+      }
+    },
+    "Default channel": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认频道"
+          }
+        }
+      }
+    },
+    "Server password": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器密码"
+          }
+        }
+      }
+    },
     "Member": {
       "localizations": {
         "zh-Hans": {

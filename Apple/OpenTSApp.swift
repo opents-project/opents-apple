@@ -11,7 +11,17 @@ struct OpenTSApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        Window("OpenTS", id: "main") { ServerTabsView(tabs: tabs) }
+        Window("OpenTS", id: "main") {
+            ServerTabsView(tabs: tabs)
+                .alert("Bookmark", isPresented: Binding(
+                    get: { tabs.bookmarkConnectionError != nil },
+                    set: { if !$0 { tabs.bookmarkConnectionError = nil } }
+                )) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(verbatim: tabs.bookmarkConnectionError ?? "")
+                }
+        }
         .defaultSize(width: 820, height: 540)
         .commands {
             CommandGroup(after: .appInfo) { UpdateMenuItem(updater: updater) }

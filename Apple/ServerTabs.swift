@@ -16,11 +16,13 @@ final class ServerTabs: ObservableObject {
         var address: String
         var nickname: String
         var identityUID: String?
+        var login: ConnectionLogin
     }
 
     @Published private(set) var entries: [Tab]
     @Published private(set) var selected: Tab
     @Published var connection: Connection?
+    @Published var bookmarkConnectionError: String?
     private var observers: [Tab.ID: AnyCancellable] = [:]
     #if os(macOS)
     struct PermissionDirectory: Identifiable {
@@ -80,10 +82,17 @@ final class ServerTabs: ObservableObject {
         var draft = makeConnection(forceNewTab: hasActiveConnection)
         draft.address = bookmark.address
         draft.nickname = bookmark.nickname
+        do { draft.login = try bookmark.login() }
+        catch { bookmarkConnectionError = error.localizedDescription; return }
+        draft.identityUID = bookmark.connectionIdentity(fallingBackTo: draft.identityUID)
         connect(draft, inNewTab: draft.opensNewTab)
     }
 
     func connect(_ draft: Connection, inNewTab: Bool) {
+        prepareConnection(draft, inNewTab: inNewTab).connect()
+    }
+
+    func prepareConnection(_ draft: Connection, inNewTab: Bool) -> ServerModel {
         let model: ServerModel
         if inNewTab || selected.id != draft.sourceID {
             let tab = Tab(model: ServerModel())
@@ -101,9 +110,10 @@ final class ServerTabs: ObservableObject {
         }
         model.address = draft.address
         model.nickname = draft.nickname
+        model.login = draft.login
         model.selectedIdentityUID = draft.identityUID
         connection = nil
-        model.connect()
+        return model
     }
 
     func disconnectAll() {
@@ -192,7 +202,8 @@ final class ServerTabs: ObservableObject {
     private func makeConnection(forceNewTab: Bool) -> Connection {
         let model = selected.model
         return Connection(sourceID: selected.id, opensNewTab: forceNewTab || model.active, canReplace: model.active,
-                          address: model.address, nickname: model.nickname, identityUID: model.selectedIdentityUID)
+                          address: model.address, nickname: model.nickname, identityUID: model.selectedIdentityUID,
+                          login: model.login)
     }
 
     private func observe(_ tab: Tab) {
@@ -427,24 +438,21 @@ struct ServerConnectionSheet: View {
             }
             .padding(14)
         }
-        .frame(width: 480, height: 360)
+        .frame(width: 480, height: 450)
         #endif
     }
 
     private var form: some View {
         Form {
             Section("Connect to a server") {
-                TextField("Address or server nickname", text: $draft.address)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
+                ConnectionAddressField(address: $draft.address, login: $draft.login)
                 TextField("Your nickname", text: $draft.nickname)
+                ConnectionLoginFields(login: $draft.login)
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
                     .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $draft.identityUID) }
             }
-            BookmarkSection(address: $draft.address, nickname: $draft.nickname)
+            BookmarkSection(address: $draft.address, nickname: $draft.nickname,
+                            identityUID: $draft.identityUID, login: $draft.login)
             #if os(iOS)
             if draft.canReplace { Section { replaceButton } }
             #endif

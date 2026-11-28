@@ -43,6 +43,7 @@ struct ChannelNode: Identifiable {
 final class ServerModel: ObservableObject {
     @Published var address = UserDefaults.standard.string(forKey: "lastServer") ?? ""
     @Published var nickname = UserDefaults.standard.string(forKey: "lastNickname") ?? ServerModel.defaultNickname
+    @Published var login = ConnectionLogin()
     @Published var selectedIdentityUID = UserDefaults.standard.string(forKey: "connectionIdentityUID") {
         didSet { UserDefaults.standard.set(selectedIdentityUID, forKey: "connectionIdentityUID") }
     }
@@ -123,7 +124,8 @@ final class ServerModel: ObservableObject {
         catch { self.error = error.localizedDescription; return }
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let connection = Session(address: destination, nickname: nickname, identity: identity, appVersion: appVersion)
+        let connection = Session.withLoginOptions(address: destination, nickname: nickname, identity: identity,
+                                                  appVersion: appVersion, login: login.coreOptions)
         session = connection
         active = true
         observer = Task { [weak self] in
