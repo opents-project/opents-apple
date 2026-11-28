@@ -8,6 +8,8 @@ private extension RemoteChannelFile {
 struct ChannelFilesView: View {
     let session: Session
     let room: Room
+    let generation: UInt64
+    let isCurrent: () -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var parts: [String] = []
@@ -18,6 +20,11 @@ struct ChannelFilesView: View {
     @State private var picking = false
     @State private var exporting = false
     @State private var staged: URL?
+    @State private var editingName = false
+    @State private var confirmingDeletion = false
+    @State private var selectedEntry: RemoteChannelFile?
+    @State private var newName = ""
+    @State private var mutating = false
 
     var body: some View {
         NavigationStack {
@@ -28,6 +35,12 @@ struct ChannelFilesView: View {
                         .disabled(job != nil)
                 }
                 Section {
+                    Button("New Folder", systemImage: "folder.badge.plus") {
+                        selectedEntry = nil
+                        newName = ""
+                        editingName = true
+                    }
+                    .disabled(job != nil || !listed)
                     Button("Upload file", systemImage: "square.and.arrow.up") { picking = true }
                         .disabled(job != nil || !listed)
                     if !parts.isEmpty {
@@ -53,7 +66,21 @@ struct ChannelFilesView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                        }.disabled(job != nil)
+                        }
+                        .disabled(job != nil)
+                        .contextMenu {
+                            Button("Rename", systemImage: "pencil") {
+                                selectedEntry = item
+                                newName = item.name
+                                editingName = true
+                            }
+                            .disabled(job != nil)
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                selectedEntry = item
+                                confirmingDeletion = true
+                            }
+                            .disabled(job != nil)
+                        }
                     }
                     if listed && entries.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
                 } header: { Text(verbatim: room.name + "  /" + parts.joined(separator: "/")) }
@@ -70,11 +97,33 @@ struct ChannelFilesView: View {
                             }
                         }
                         Spacer()
-                        Button("Cancel", role: .cancel) { job.cancel() }
+                        if !mutating { Button("Cancel", role: .cancel) { job.cancel() } }
                     }
                 }
             }
             .navigationTitle("Channel files")
+            .alert(selectedEntry == nil ? String(localized: "New Folder") : String(localized: "Rename"),
+                   isPresented: $editingName) {
+                TextField("Name", text: $newName)
+                Button("Cancel", role: .cancel) {}
+                Button(selectedEntry == nil ? String(localized: "Create") : String(localized: "Rename")) {
+                    saveName()
+                }
+                .disabled(newName.isEmpty || selectedEntry?.wireName == Data(newName.utf8))
+            }
+            .alert("Delete Item?", isPresented: $confirmingDeletion, presenting: selectedEntry) { item in
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    let remote = path(item.name)
+                    mutate { await $0.delete(path: remote) }
+                }
+            } message: { item in
+                if item.directory {
+                    Text("Delete “\(item.name)” and its contents?")
+                } else {
+                    Text("Delete “\(item.name)”?")
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
@@ -87,12 +136,18 @@ struct ChannelFilesView: View {
         .frame(minWidth: 430, minHeight: 320)
         #endif
         .onAppear { if !room.passwordRequired { refresh() } }
-        .onDisappear { job?.cancel(); job = nil; clearStage() }
+        .onDisappear {
+            job?.cancel()
+            job = nil
+            mutating = false
+            clearStage()
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+            guard isCurrent() else { return }
             do { upload(try result.get()) } catch { self.error = error.localizedDescription }
         }
         .fileMover(isPresented: $exporting, file: staged) { result in
-            if case .failure(let failure) = result { error = failure.localizedDescription }
+            if isCurrent(), case .failure(let failure) = result { error = failure.localizedDescription }
             clearStage()
         } onCancellation: { clearStage() }
     }
@@ -106,21 +161,49 @@ struct ChannelFilesView: View {
         "/" + (parts + (leaf.map { [$0] } ?? [])).joined(separator: "/")
     }
 
-    private func begin() -> ChannelFileJob {
-        let next = session.channelFileJob(channel: room.id, password: password)
+    private func begin() -> ChannelFileJob? {
+        guard isCurrent(), job == nil else { return nil }
+        let next = session.channelFileJobForGeneration(channel: room.id, password: password, generation: generation)
         job = next
         error = nil
         return next
     }
 
+    private func saveName() {
+        let name = newName
+        if let item = selectedEntry {
+            let remote = path(item.name)
+            mutate { await $0.rename(path: remote, name: name) }
+        } else {
+            let parent = path()
+            mutate { await $0.createDirectory(parent: parent, name: name) }
+        }
+    }
+
+    private func mutate(_ apply: @escaping (ChannelFileJob) async -> ChannelFileResult) {
+        guard listed, let next = begin() else { return }
+        mutating = true
+        Task {
+            let result = await apply(next)
+            guard job === next, isCurrent() else { return }
+            job = nil
+            mutating = false
+            if let failure = result.error {
+                error = failure
+            } else {
+                refresh()
+            }
+        }
+    }
+
     private func refresh() {
-        let next = begin()
+        guard let next = begin() else { return }
         let remote = path()
         entries = []
         listed = false
         Task {
             let result = await next.listFiles(path: remote)
-            guard job === next else { return }
+            guard job === next, isCurrent() else { return }
             job = nil
             error = result.error
             listed = error == nil
@@ -132,20 +215,20 @@ struct ChannelFilesView: View {
     }
 
     private func upload(_ url: URL) {
-        let next = begin()
+        guard let next = begin() else { return }
         let remote = path(url.lastPathComponent)
         Task {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             let result = await next.upload(path: remote, source: url.path)
-            guard job === next else { return }
+            guard job === next, isCurrent() else { return }
             job = nil
             if let failure = result.error { error = failure } else { refresh() }
         }
     }
 
     private func download(_ name: String) {
-        let next = begin()
+        guard let next = begin() else { return }
         let remote = path(name)
         Task {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -153,16 +236,16 @@ struct ChannelFilesView: View {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
                 let result = await next.download(path: remote, destination: file.path)
-                if job === next && result.error == nil {
+                if job === next && isCurrent() && result.error == nil {
                     staged = file
                     exporting = true
                 } else {
                     try? FileManager.default.removeItem(at: directory)
                 }
-                guard job === next else { return }
+                guard job === next, isCurrent() else { return }
                 error = result.error
             } catch {
-                guard job === next else { return }
+                guard job === next, isCurrent() else { return }
                 self.error = error.localizedDescription
             }
             job = nil

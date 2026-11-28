@@ -19,7 +19,7 @@
 | 管理用户和虚拟服务器 | Mac 可将同一连接内的其他在线成员拖到目标频道。服务端决定该次移动是否获准 | 踢出频道或服务器、封禁和解封、投诉、离线客户列表；服务器属性、临时密码、权限密钥 |
 | 编辑群组、成员与权限 | Mac「工具 → 组权限」可管理群组、组权限和服务器组成员。成员右键可调整组归属，也可查询有效权限和五类赋值来源。隔离 TeamSpeak 3.13.9 上核对了客户端发言等级和访客拒绝 | 跨版本核对更多赋值组合。补齐客户端、频道、频道内客户端的权限编辑及 grant |
 | 查看服务器日志和客户端日志 | Mac「工具 → 服务器日志」读取虚拟服务器日志。隔离 TeamSpeak 3.13.9 上通过首读、刷新、翻页和访客拒绝验收 | 验收日志轮转；补筛选、搜索和客户端诊断日志 |
-| 浏览频道文件与管理传输 | Mac、iOS 频道详情可浏览远端目录，用系统选择器上传、另存下载，查看进度并取消。Rust TCP 回环与独立 TeamSpeak 3.13.9 实例均已验证上传后下载内容一致。rbq 能读取目录，上传返回 FileCouldNotOpenConnection | 服务器配额、官方客户端互通、断点续传、创建目录、改名、删除 |
+| 浏览频道文件与管理传输 | Mac、iOS 频道详情可浏览远端目录、新建文件夹、改名和删除文件或文件夹，也可用系统选择器上传、另存下载，查看进度并取消。隔离 TeamSpeak 3.13.9 已核对管理员操作和访客被拒后的目录状态，并验证虚拟服务器重启及网络恢复后的文件操作。此前在 Rust TCP 回环和隔离服上均已验证上传后下载内容一致 | 服务器配额、官方客户端互通、断点续传。RBQ 能列目录，非空文件上传曾返回 FileCouldNotOpenConnection |
 | 桌面快捷操作和个性化 | Mac 菜单栏、基础提示音、简中和英文界面 | 全局热键及配置档、按事件开关通知、声音包、自定义工具栏与外观、连接统计和诊断 |
 | 官方账号与扩展 | 尚未对接 | myTeamSpeak 同步、徽章、插件/ClientQuery、游戏覆盖层、电话集成分别调查服务可用性及平台限制；桌面插件的二进制兼容性需单列 |
 | 在移动设备上长期通话 | iOS 模拟器构建通过；Android 为独立仓库计划 | iPhone 真机通话、锁屏、音频路由、来电恢复；Android 真机上的连接、语音和功能清单独立验收 |
@@ -28,6 +28,8 @@
 
 1. 用 Mac 双连接验证按住全局 PTT 切换连接时的发包隔离，再用 iPhone 真机验证双向人声、锁屏、来电和蓝牙切换。
 2. 在测试服务器验证新版组权限窗口的修改、成员增删及官方客户端读回。用真实日志和有效权限查询定位授权拒绝的原因。
-3. 复查 RBQ 的非空文件上传和下载。身份迁移继续用官方客户端实际导出的文件验收。
+3. 实现并验收频道文件断点续传。
+4. 复查 RBQ 的非空文件上传和下载。
+5. 身份迁移继续用官方客户端实际导出的文件验收。
 
 实现与验证细节见[验收清单](ACCEPTANCE.zh-CN.md)及[协议调查](PLAN.zh-CN.md)。官方资料包括 [TS3 书签字段](https://support.teamspeak.com/hc/en-us/articles/360002712497-How-do-i-use-bookmarks)、[身份、书签和配置同步](https://support.teamspeak.com/hc/en-us/articles/360019524677-How-to-import-bookmarks-and-identities-from-TS3-to-TeamSpeak-6)、[语音激活](https://support.teamspeak.com/hc/en-us/articles/360002713638-How-do-I-configure-my-voice-activation-settings) 与[服务器默认权限](https://support.teamspeak.com/hc/en-us/articles/360002712237-What-is-the-default-permission-set-in-a-new-TeamSpeak-3-server-installation)。

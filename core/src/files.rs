@@ -17,7 +17,8 @@ use tokio::{
     time::{timeout, Instant},
 };
 use ts_bookkeeping::messages::c2s::{
-    OutFileListRequestPart, OutInitDownloadPart, OutInitUploadPart,
+    OutCreateDirectoryPart, OutDeleteFilePart, OutFileListRequestPart, OutInitDownloadPart,
+    OutInitUploadPart, OutRenameFilePart,
 };
 use tsclientlib::{prelude::*, ChannelId, Connection, InMessage, MessageHandle, StreamItem};
 
@@ -80,9 +81,18 @@ struct Progress {
 
 enum Operation {
     List,
+    CreateDirectory,
+    Rename(String),
+    Delete,
     Upload(std::fs::File, u64),
     Download(PathBuf),
 }
+impl Operation {
+    fn is_mutation(&self) -> bool {
+        matches!(self, Self::CreateDirectory | Self::Rename(_) | Self::Delete)
+    }
+}
+
 pub(crate) struct Request {
     channel: u64,
     password: String,
@@ -100,13 +110,13 @@ fn safe_component(name: &str) -> bool {
         && !name.contains(['/', '\\'])
         && !name.chars().any(char::is_control)
 }
+fn safe_path(path: &str) -> bool {
+    path.strip_prefix('/')
+        .is_some_and(|rest| rest.split('/').all(safe_component))
+}
 impl ChannelFileJob {
     async fn request(&self, path: String, op: Operation) -> ChannelFileResult {
-        if !(path == "/" && matches!(op, Operation::List)
-            || path
-                .strip_prefix('/')
-                .is_some_and(|p| p.split('/').all(safe_component)))
-        {
+        if !(path == "/" && matches!(op, Operation::List) || safe_path(&path)) {
             return Err("Invalid remote path".into()).into();
         }
         let (reply, rx) = oneshot::channel();
@@ -139,6 +149,29 @@ impl ChannelFileJob {
     }
     pub async fn list_files(&self, path: String) -> ChannelFileResult {
         self.request(path, Operation::List).await
+    }
+    pub async fn create_directory(&self, parent: String, name: String) -> ChannelFileResult {
+        if !safe_component(&name) {
+            return Err("Invalid file name".into()).into();
+        }
+        if parent != "/" && !safe_path(&parent) {
+            return Err("Invalid remote path".into()).into();
+        }
+        let path = if parent == "/" {
+            format!("/{name}")
+        } else {
+            format!("{parent}/{name}")
+        };
+        self.request(path, Operation::CreateDirectory).await
+    }
+    pub async fn rename(&self, path: String, name: String) -> ChannelFileResult {
+        if !safe_component(&name) {
+            return Err("Invalid file name".into()).into();
+        }
+        self.request(path, Operation::Rename(name)).await
+    }
+    pub async fn delete(&self, path: String) -> ChannelFileResult {
+        self.request(path, Operation::Delete).await
     }
     pub async fn download(&self, path: String, destination: String) -> ChannelFileResult {
         self.request(path, Operation::Download(destination.into()))
@@ -211,7 +244,7 @@ impl Worker {
                 );
             }
             let channel_id = ChannelId(r.channel);
-            let channel_password = if r.password.is_empty() {
+            let channel_password: std::borrow::Cow<'_, str> = if r.password.is_empty() {
                 String::new()
             } else {
                 tsproto_types::crypto::encode_password(r.password.as_bytes())
@@ -225,6 +258,31 @@ impl Worker {
                     channel_id,
                     channel_password,
                     path: name,
+                }
+                .send_with_result(con),
+                Operation::CreateDirectory => OutCreateDirectoryPart {
+                    channel_id,
+                    channel_password,
+                    directory_name: name,
+                }
+                .send_with_result(con),
+                Operation::Rename(new_leaf) => {
+                    let (parent, _) = r.path.rsplit_once('/').expect("validated absolute path");
+                    let new_path = format!("{parent}/{new_leaf}");
+                    OutRenameFilePart {
+                        channel_id,
+                        target_channel_id: Some(channel_id),
+                        target_channel_password: Some(channel_password.clone()),
+                        channel_password,
+                        old_name: name,
+                        new_name: new_path.as_str().into(),
+                    }
+                    .send_with_result(con)
+                }
+                Operation::Delete => OutDeleteFilePart {
+                    channel_id,
+                    channel_password,
+                    name,
                 }
                 .send_with_result(con),
                 Operation::Upload(_, size) => OutInitUploadPart {
@@ -326,6 +384,8 @@ impl Worker {
                     } else {
                         self.finish(Err(e.to_string()));
                     }
+                } else if a.request.op.is_mutation() {
+                    self.finish(Ok(vec![]));
                 }
             }
             StreamItem::MessageEvent(InMessage::FileList(msg))
@@ -361,7 +421,10 @@ impl Worker {
                     self.finish(Ok(rows.into_values().collect()));
                 }
             }
-            StreamItem::FiletransferFailed(id, error) if id.0 == a.id => {
+            StreamItem::FiletransferFailed(id, error)
+                if id.0 == a.id
+                    && matches!(a.request.op, Operation::Upload(..) | Operation::Download(_)) =>
+            {
                 if matches!(&error, tsclientlib::Error::CommandError(e) if e.error==tsclientlib::TsError::FileTransferComplete)
                 {
                     a.upload_confirmed.send_replace(true);
@@ -534,6 +597,59 @@ mod tests {
         StreamItem::MessageEvent(
             InMessage::new(&InHeader::new(Direction::S2C, &header), payload).unwrap(),
         )
+    }
+
+    #[tokio::test]
+    async fn reconnect_discards_pending_mutation() {
+        let (mut worker, _, reply) = active(Operation::CreateDirectory);
+        worker.disconnected();
+        worker.observe(StreamItem::MessageResult(MessageHandle(7), Ok(())));
+        assert_eq!(
+            reply.await.unwrap().err().as_deref(),
+            Some("Connection interrupted")
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_job_cannot_submit_to_a_reconnected_session() {
+        let (sender, mut requests) = mpsc::channel(1);
+        let stale = job(3, String::new(), 4, sender);
+        let reply =
+            tokio::spawn(async move { stale.create_directory("/".into(), "stale".into()).await });
+        let request = requests.recv().await.unwrap();
+        let mut connection = Connection::build("127.0.0.1:1").connect().unwrap();
+        let mut worker = Worker::default();
+        worker.start(request, &mut connection, true, 5);
+        assert_eq!(
+            reply.await.unwrap().error.as_deref(),
+            Some("Connection interrupted")
+        );
+        assert!(worker.active.is_none());
+    }
+
+    #[tokio::test]
+    async fn replies_are_scoped_to_the_session_and_command() {
+        let (mut previous, _, previous_rx) = active(Operation::CreateDirectory);
+        let (mut current, _, mut current_rx) = active(Operation::Rename("new".into()));
+        // Two live servers can have commands with the same handle.
+        previous.observe(StreamItem::MessageResult(MessageHandle(7), Ok(())));
+        assert!(previous_rx.await.unwrap().is_ok());
+
+        current.observe(StreamItem::MessageResult(MessageHandle(6), Ok(())));
+        current.observe(StreamItem::FiletransferFailed(
+            tsclientlib::FiletransferHandle(42),
+            tsclientlib::CommandError {
+                error: tsclientlib::TsError::DatabaseEmptyResult,
+                missing_permission: None,
+            }
+            .into(),
+        ));
+        assert!(matches!(
+            current_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        current.observe(StreamItem::MessageResult(MessageHandle(7), Ok(())));
+        assert!(current_rx.await.unwrap().unwrap().is_empty());
     }
 
     #[tokio::test]

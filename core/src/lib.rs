@@ -250,12 +250,17 @@ impl Session {
     }
 
     pub fn channel_file_job(&self, channel: u64, password: String) -> Arc<ChannelFileJob> {
-        files::job(
-            channel,
-            password,
-            self.state.lock().unwrap().audio_generation,
-            self.file_requests.clone(),
-        )
+        let generation = self.state.lock().unwrap().audio_generation;
+        self.channel_file_job_for_generation(channel, password, generation)
+    }
+
+    pub fn channel_file_job_for_generation(
+        &self,
+        channel: u64,
+        password: String,
+        generation: u64,
+    ) -> Arc<ChannelFileJob> {
+        files::job(channel, password, generation, self.file_requests.clone())
     }
 
     pub fn audio(&self) -> Arc<Voice> {
@@ -493,21 +498,22 @@ async fn run(
     let join_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(join_deadline);
     loop {
-        let current = if ready {
-            let book = con.get_state().map_err(|e| e.to_string())?;
+        // On server shutdown, tsclientlib can enqueue bookkeeping and audio changes before
+        // DisconnectedTemporarily, after it has already cleared the connection state.
+        let book = con.get_state().ok().filter(|_| ready);
+        let connected = book.is_some();
+        let current = book.and_then(|book| {
             book.clients
                 .get(&book.own_client)
                 .and_then(|me| book.channels.get(&me.channel))
                 .map(|room| (room.id.0, room.codec))
-        } else {
-            None
-        };
+        });
         if io.set_channel(capture_channel(&mut pending, current))? {
             last_codec = None;
         }
         let event = tokio::select! {
             stop = stop_or_timeout(&mut closed, deadline.as_mut(), ready) => { stop?; break; },
-            frame = io.capture.recv(), if ready => {
+            frame = io.capture.recv(), if connected => {
                 let Some(frame) = frame else { break };
                 if !con.can_send_audio() { continue; }
                 if let Some((codec, packet)) = io.packet(frame)? {
@@ -518,13 +524,13 @@ async fn run(
                 }
                 continue;
             }
-            _ = &mut end_talk, if last_codec.is_some() => {
+            _ = &mut end_talk, if connected && last_codec.is_some() => {
                 if let Some(codec) = last_codec.take() {
                     con.send_audio(OutAudio::new(&AudioData::C2S { id: 0, codec, data: &[] })).map_err(|e| e.to_string())?;
                 }
                 continue;
             }
-            Ok(()) = io.enabled.changed(), if ready => {
+            Ok(()) = io.enabled.changed(), if connected => {
                 let devices = *io.enabled.borrow_and_update();
                 let cmd = con.get_state().map_err(|e| e.to_string())?.client_update()
                     .set_input_hardware_enabled(devices.microphone).set_output_hardware_enabled(devices.output)
@@ -549,7 +555,7 @@ async fn run(
             request = group_receiver.recv() => {
                 let Some(request) = request else { break };
                 let idle = pending_group.is_none();
-                group_management::Pending::start(request, &mut con, ready, audio_generation, &mut pending_group);
+                group_management::Pending::start(request, &mut con, connected, audio_generation, &mut pending_group);
                 if idle {
                     group_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                 }
@@ -563,7 +569,7 @@ async fn run(
             }
             Some(request) = log_receiver.recv() => {
                 let idle = pending_log.is_none();
-                server_log::Pending::start(request, &mut con, ready, audio_generation, &mut pending_log);
+                server_log::Pending::start(request, &mut con, connected, audio_generation, &mut pending_log);
                 if idle && pending_log.is_some() {
                     log_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                 }
@@ -571,7 +577,7 @@ async fn run(
             }
             Ok(()) = member_details_rx.changed() => {
                 let request = *member_details_rx.borrow_and_update();
-                if let Some(request) = request.filter(|r| ready && r.generation == audio_generation) {
+                if let Some(request) = request.filter(|r| connected && r.generation == audio_generation) {
                     request.send(&mut con);
                 }
                 continue;
@@ -579,7 +585,7 @@ async fn run(
             request = chat_requests.recv(), if pending_chat.is_none() => {
                 let Some(request) = request else { break };
                 let sent = (|| {
-                    if !ready || request.generation != audio_generation { return Err("Connection interrupted".into()); }
+                    if !connected || request.generation != audio_generation { return Err("Connection interrupted".into()); }
                     let book = con.get_state().map_err(|e| e.to_string())?;
                     let me = book.clients.get(&book.own_client).ok_or("Client is not ready")?;
                     let uid = match &request.scope {
@@ -609,7 +615,7 @@ async fn run(
             }
             request = changes.recv(), if editing.is_none() => {
                 let Some(request) = request else { break };
-                if !ready || request.generation != audio_generation {
+                if !connected || request.generation != audio_generation {
                     let _ = request.reply.send(Some("Connection interrupted".into()));
                     continue;
                 }
@@ -639,7 +645,7 @@ async fn run(
                 continue;
             }
             Some(request) = file_rx.recv() => {
-                files.start(request, &mut con, ready, audio_generation);
+                files.start(request, &mut con, connected, audio_generation);
                 continue;
             }
             _ = files.poll() => continue,
@@ -648,6 +654,12 @@ async fn run(
         let event = event
             .ok_or("Connection closed")?
             .map_err(|e| e.to_string())?;
+        if ready
+            && !matches!(event, StreamItem::DisconnectedTemporarily(_))
+            && con.get_state().is_err()
+        {
+            continue;
+        }
         let Some(event) = files.observe(event) else {
             continue;
         };
