@@ -8,7 +8,7 @@ mod identity;
 pub use identity::{parse_identity_export, stored_identity_uid, ImportedIdentity};
 mod group_management;
 pub use group_management::{
-    GroupPermission, GroupPermissionResponse, PermissionDefinition, ServerGroupMember,
+    GroupPermission, GroupPermissionResponse, MemberModeration, PermissionDefinition, ServerBan, ServerBanResponse, ServerGroupMember,
 };
 mod member_quality;
 mod permissions;
@@ -674,7 +674,8 @@ async fn run(
                 | InMessage::ChannelGroupPermList(_)
                 | InMessage::ServerGroupClientList(_)
                 | InMessage::PermList(_)
-                | InMessage::PermOverview(_)),
+                | InMessage::PermOverview(_)
+                | InMessage::BanList(_)),
             ) => {
                 if let Some(p) = &mut pending_group {
                     p.observe(&message);

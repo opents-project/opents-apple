@@ -1,8 +1,9 @@
-//! Group permission commands share one ordered request stream. Permission-list notifications
-//! identify their group but carry no return code. The command's acknowledgement ends the list.
+//! Permission and moderation commands share one ordered request stream. The command's
+//! acknowledgement ends responses that arrive as separate list notifications.
 use super::{GroupKind, ListedGroup, PermissionOverviewResponse, Session};
 use crate::permissions::{OverviewRows, WireAssignment};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 use tokio::sync::oneshot;
 use tsclientlib::events::{Event, PropertyId};
 use tsclientlib::messages::c2s::*;
@@ -74,6 +75,29 @@ pub struct GroupPermissionResponse {
 }
 
 #[derive(uniffi::Record)]
+pub struct ServerBanResponse {
+    pub bans: Vec<ServerBan>,
+    pub error: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerBan {
+    pub id: u32,
+    pub nickname: String,
+    pub ip: String,
+    pub name: String,
+    pub uid: String,
+    pub reason: String,
+}
+
+#[derive(uniffi::Enum)]
+pub enum MemberModeration {
+    KickChannel,
+    KickServer,
+    BanOneHour,
+}
+
+#[derive(uniffi::Record)]
 pub struct ServerGroupMember {
     pub database_id: u64,
     pub name: String,
@@ -97,6 +121,13 @@ impl GroupPermissionResponse {
 }
 
 enum Action {
+    Moderate {
+        target: MemberTarget,
+        channel: ChannelId,
+        operation: MemberModeration,
+    },
+    ListBans,
+    RemoveBan(u32),
     Groups,
     AssignableGroups,
     DirectoryGroups,
@@ -170,6 +201,7 @@ impl MemberTarget {
 
 #[derive(Default)]
 struct PendingResponse {
+    bans: Vec<ServerBan>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
 }
@@ -178,7 +210,7 @@ impl From<GroupPermissionResponse> for PendingResponse {
     fn from(group: GroupPermissionResponse) -> Self {
         Self {
             group,
-            overview: None,
+            ..Default::default()
         }
     }
 }
@@ -193,6 +225,44 @@ pub(crate) struct Request {
 
 #[uniffi::export]
 impl Session {
+    pub async fn moderate_member(
+        &self,
+        operation: MemberModeration,
+        client_id: u16,
+        database_id: u64,
+        channel: u64,
+        generation: u64,
+    ) -> Option<String> {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::Moderate {
+                target: MemberTarget::new(client_id, database_id),
+                channel: ChannelId(channel),
+                operation,
+            },
+        )
+        .await
+        .error
+    }
+
+    pub async fn list_server_bans(&self, generation: u64) -> ServerBanResponse {
+        let response = self
+            .permission_request(GroupKind::Server, 0, generation, Action::ListBans)
+            .await;
+        ServerBanResponse {
+            bans: response.bans,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn remove_server_ban(&self, id: u32, generation: u64) -> Option<String> {
+        self.group_request(GroupKind::Server, 0, generation, Action::RemoveBan(id))
+            .await
+            .error
+    }
+
     pub async fn list_permission_directory_groups(
         &self,
         kind: GroupKind,
@@ -468,6 +538,9 @@ impl Request {
         if !matches!(
             self.action,
             Action::Groups
+                | Action::Moderate { .. }
+                | Action::ListBans
+                | Action::RemoveBan(_)
                 | Action::AssignableGroups
                 | Action::DirectoryGroups
                 | Action::Catalog
@@ -487,6 +560,7 @@ impl Request {
             }
             Action::RemoveServerGroupMember(ClientDbId(0)) => Err("Invalid member ID"),
             Action::Set(p) if p.id == 0 => Err("Invalid permission ID"),
+            Action::RemoveBan(0) => Err("Invalid ban ID"),
             Action::Remove(0) => Err("Invalid permission ID"),
             Action::Set(p) if matches!(self.kind, GroupKind::Channel) && (p.negated || p.skip) => {
                 Err("Channel group permissions do not support Negated or Skip")
@@ -560,6 +634,26 @@ impl Request {
     }
 
     fn validate_assignment(&self, con: &Connection) -> Result<(), String> {
+        if let Action::Moderate {
+            target,
+            channel,
+            operation,
+        } = &self.action
+        {
+            let book = con.get_state().map_err(|error| error.to_string())?;
+            if target.client_id == book.own_client || target.database_id.0 == 0 {
+                return Err("Invalid moderation target".into());
+            }
+            let client = book
+                .clients
+                .get(&target.client_id)
+                .map(|client| (client.database_id, client.channel, client.client_type));
+            let expected_channel =
+                matches!(operation, MemberModeration::KickChannel).then_some(*channel);
+            return target
+                .validate(client, expected_channel)
+                .map_err(str::to_owned);
+        }
         if let Action::Overview { target, channel } = &self.action {
             return target.validate_online(con, *channel);
         }
@@ -597,6 +691,31 @@ impl Request {
         let server_group_id = ServerGroupId(self.group);
         let channel_group = ChannelGroupId(self.group);
         Ok(match (&self.kind, &self.action) {
+            (_, Action::ListBans) => OutBanListRequestMessage::new(),
+            (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (
+                _,
+                Action::Moderate {
+                    target, operation, ..
+                },
+            ) => match operation {
+                MemberModeration::BanOneHour => OutBanClientPart {
+                    client_id: target.client_id,
+                    time: Some(Duration::from_secs(3600).try_into().expect("one hour fits")),
+                    ban_reason: None,
+                }
+                .to_packet(),
+                MemberModeration::KickChannel | MemberModeration::KickServer => OutClientKickPart {
+                    client_id: target.client_id,
+                    reason: if matches!(operation, MemberModeration::KickChannel) {
+                        tsproto_types::Reason::KickChannel
+                    } else {
+                        tsproto_types::Reason::KickServer
+                    },
+                    reason_message: None,
+                }
+                .to_packet(),
+            },
             (_, Action::Catalog) => OutPermListRequestMessage::new(),
             (_, Action::Overview { target, channel }) => OutPermOverviewRequestPart {
                 channel_id: *channel,
@@ -740,6 +859,7 @@ pub(crate) struct Pending {
     group: u64,
     action: Action,
     rows: Vec<GroupPermission>,
+    bans: BTreeMap<u32, ServerBan>,
     overview_rows: OverviewRows,
     definitions: Vec<PermissionDefinition>,
     next_permission_id: u32,
@@ -780,6 +900,7 @@ impl Pending {
                     group: request.group,
                     action: request.action,
                     rows: Vec::new(),
+                    bans: BTreeMap::new(),
                     overview_rows: OverviewRows::default(),
                     definitions: Vec::new(),
                     next_permission_id: 1,
@@ -827,6 +948,27 @@ impl Pending {
 
     pub fn observe(&mut self, message: &InMessage) {
         if !self.waiting() {
+            return;
+        }
+        if matches!(self.action, Action::ListBans) {
+            if let InMessage::BanList(list) = message {
+                if !self.matches_return_code(list.return_code.as_deref()) {
+                    return;
+                }
+                for row in list.iter() {
+                    self.bans.insert(
+                        row.ban_id,
+                        ServerBan {
+                            id: row.ban_id,
+                            nickname: row.last_nickname.clone(),
+                            ip: row.ip.clone(),
+                            name: row.name.clone(),
+                            uid: row.uid.to_string(),
+                            reason: row.reason.clone(),
+                        },
+                    );
+                }
+            }
             return;
         }
         if let Action::Overview { target, channel } = &self.action {
@@ -1004,6 +1146,31 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if matches!(self.action, Action::ListBans) {
+            let bans = match result {
+                Ok(()) if self.bans.is_empty() => {
+                    response.error = Some("Incomplete server ban list response".into());
+                    Vec::new()
+                }
+                Ok(()) => self.bans.into_values().collect(),
+                Err(e) if e.error == tsclientlib::TsError::DatabaseEmptyResult => Vec::new(),
+                Err(e) => {
+                    response.error = Some(moderation_error(e));
+                    Vec::new()
+                }
+            };
+            let _ = reply.send(PendingResponse {
+                bans,
+                group: response,
+                ..Default::default()
+            });
+            return;
+        }
+        if matches!(self.action, Action::Moderate { .. } | Action::RemoveBan(_)) {
+            response.error = result.err().map(moderation_error);
+            let _ = reply.send(response.into());
+            return;
+        }
         match result {
             Err(e)
                 if matches!(
@@ -1090,10 +1257,39 @@ impl Pending {
     }
 }
 
+fn moderation_error(error: tsclientlib::CommandError) -> String {
+    if let Some(permission) = error.missing_permission {
+        return format!("Server denied permission (#{})", permission.0);
+    }
+    match error.error {
+        tsclientlib::TsError::PermissionsClientInsufficient => "Server denied permission".into(),
+        tsclientlib::TsError::BanInvalidId => "Ban rule is no longer available".into(),
+        _ => error.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tsproto_packets::packets::{Direction, InHeader, PacketType};
+
+    #[test]
+    fn server_ban_list_accepts_empty_and_regex_ip_criteria() {
+        let mut bytes = [0u8; 11];
+        bytes[10] = PacketType::Command as u8;
+        let header = InHeader::new(Direction::S2C, &bytes);
+        for (wire_ip, expected) in [(r"192\\.0\\.2\\.17", r"192\.0\.2\.17"), ("", "")] {
+            let wire = format!(
+                "notifybanlist banid=7 ip={wire_ip} name= uid= lastnickname=QA created=1538835372 duration=60 invokercldbid=2 invokername=Admin reason= enforcements=0"
+            );
+            let InMessage::BanList(list) = InMessage::new(&header, wire.as_bytes()).unwrap() else {
+                panic!("expected a ban list");
+            };
+            let row = list.iter().next().unwrap();
+            assert_eq!(row.ban_id, 7);
+            assert_eq!(row.ip, expected);
+        }
+    }
 
     fn request(kind: GroupKind, action: Action) -> Request {
         Request {
@@ -1186,6 +1382,7 @@ mod tests {
             group: 17,
             action: Action::ListServerGroupMembers,
             rows: Vec::new(),
+            bans: BTreeMap::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1227,6 +1424,7 @@ mod tests {
             group: 17,
             action: Action::Delete,
             rows: Vec::new(),
+            bans: BTreeMap::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1268,6 +1466,7 @@ mod tests {
             group: 0,
             action: action(),
             rows: Vec::new(),
+            bans: BTreeMap::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1422,6 +1621,7 @@ mod tests {
             group: 0,
             action: Action::Catalog,
             rows: Vec::new(),
+            bans: BTreeMap::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1492,6 +1692,7 @@ mod tests {
             group: 17,
             action: Action::Read,
             rows: Vec::new(),
+            bans: BTreeMap::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,

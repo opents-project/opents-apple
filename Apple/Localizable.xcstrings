@@ -1,6 +1,186 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "IP pattern: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IP 匹配规则：%@"
+          }
+        }
+      }
+    },
+    "Name pattern: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称匹配规则：%@"
+          }
+        }
+      }
+    },
+    "Identity: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份：%@"
+          }
+        }
+      }
+    },
+    "Confirm Member Action": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认成员操作"
+          }
+        }
+      }
+    },
+    "Member Action Failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成员操作失败"
+          }
+        }
+      }
+    },
+    "Kick from Channel": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "踢出频道"
+          }
+        }
+      }
+    },
+    "Kick from Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "踢出服务器"
+          }
+        }
+      }
+    },
+    "Ban for One Hour": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封禁一小时"
+          }
+        }
+      }
+    },
+    "Manage Server Bans": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理服务器封禁"
+          }
+        }
+      }
+    },
+    "Server Bans": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器封禁"
+          }
+        }
+      }
+    },
+    "No Server Bans": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有服务器封禁"
+          }
+        }
+      }
+    },
+    "Unban…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解封…"
+          }
+        }
+      }
+    },
+    "Unban": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解封"
+          }
+        }
+      }
+    },
+    "Remove Server Ban?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器封禁？"
+          }
+        }
+      }
+    },
+    "Kick %@ to the server’s default channel?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %@ 踢到服务器的默认频道？"
+          }
+        }
+      }
+    },
+    "Disconnect %@ from this server?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %@ 从此服务器断开？"
+          }
+        }
+      }
+    },
+    "Disconnect %@ and apply a one-hour server ban? The server may also ban their IP address.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %@ 断开并封禁一小时？服务器也可能封禁其 IP 地址。"
+          }
+        }
+      }
+    },
+    "Remove %@? This removes the selected rule. Other rules may still prevent a connection.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 %@？此操作将删除所选规则，其他规则仍可能阻止连接。"
+          }
+        }
+      }
+    },
     "Couldn’t access bookmark passwords in Keychain.": {
       "localizations": {
         "zh-Hans": {

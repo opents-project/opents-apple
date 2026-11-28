@@ -36,3 +36,6 @@ required-features = ["bindgen"]
 [profile.dev]
 debug = 0
 incremental = false
+
+[patch."https://github.com/ReSpeak/tsclientlib"]
+ts-bookkeeping = { path = "vendor/ts-bookkeeping" }

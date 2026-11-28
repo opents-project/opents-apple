@@ -41,6 +41,10 @@ struct ConnectedServerView: View {
     @State private var changingChannelGroup = false
     @State private var channelGroupError: String?
     @State private var ownChannelGroupChange: ChannelGroupChange?
+    @State private var moderationTarget: MemberModerationTarget?
+    @State private var banListTarget: ServerBanListTarget?
+    @State private var moderationError: String?
+    @State private var moderatingMember = false
     @State private var showRecovery = false
     @State private var showingPushToTalk = false
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
@@ -346,6 +350,27 @@ struct ConnectedServerView: View {
     #if os(macOS)
     private var memberGroupDialogs: some View {
         observedConnection
+        .sheet(item: $banListTarget) { target in
+            ServerBanListView(target: target)
+        }
+        .alert("Confirm Member Action", isPresented: Binding(get: { tabSelected && moderationTarget != nil }, set: { visible in
+            if !visible { moderationTarget = nil }
+        }), presenting: moderationTarget) { target in
+            Button("Cancel", role: .cancel) { }
+            Button(target.title, role: .destructive) {
+                moderationTarget = nil
+                Task { await moderateMember(target) }
+            }
+        } message: { target in
+            target.confirmation
+        }
+        .alert("Member Action Failed", isPresented: Binding(get: { tabSelected && moderationError != nil }, set: { visible in
+            if !visible { moderationError = nil }
+        }), presenting: moderationError) { _ in
+            Button("OK", role: .cancel) { }
+        } message: { error in
+            Text(verbatim: error)
+        }
         .sheet(item: $memberGroupAssignment) { target in
             MemberGroupAssignmentView(model: model, target: target)
         }
@@ -358,6 +383,9 @@ struct ConnectedServerView: View {
                 memberPermissionTarget = nil
                 ownChannelGroupChange = nil
                 channelGroupError = nil
+                moderationTarget = nil
+                moderationError = nil
+                banListTarget = nil
             }
         }
         .alert("Change Your Groups?", isPresented: Binding(get: { tabSelected && ownChannelGroupChange != nil }, set: { visible in
@@ -406,6 +434,9 @@ struct ConnectedServerView: View {
                 memberPermissionTarget = nil
                 ownChannelGroupChange = nil
                 channelGroupError = nil
+                moderationTarget = nil
+                moderationError = nil
+                banListTarget = nil
                 #endif
                 playbackTarget = nil
                 fileTarget = nil
@@ -565,6 +596,14 @@ struct ConnectedServerView: View {
                         }
                     }
                     #if os(macOS)
+                    if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
+                        let target = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)
+                        Divider()
+                        moderationButton(.kickChannel, target: target, name: member.name)
+                        moderationButton(.kickServer, target: target, name: member.name)
+                        moderationButton(.banOneHour, target: target, name: member.name)
+                        banListButton
+                    }
                     if member.databaseId != 0, let session = model.groupPermissionSession {
                         let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)
                         Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
@@ -584,6 +623,40 @@ struct ConnectedServerView: View {
     }
 
     #if os(macOS)
+    private func moderationButton(_ operation: MemberModeration, target: MemberGroupAssignmentTarget, name: String) -> some View {
+        let action = MemberModerationTarget(operation: operation, target: target, name: name)
+        return Button(action.title, role: .destructive) {
+            guard tabSelected else { return }
+            moderationTarget = action
+        }
+        .disabled(moderatingMember || model.reconnecting)
+    }
+
+    private var banListButton: some View {
+        Button("Manage Server Bans", systemImage: "hand.raised") {
+            guard tabSelected, let session = model.groupPermissionSession else { return }
+            banListTarget = ServerBanListTarget(session: session, generation: model.groupPermissionGeneration)
+        }
+        .disabled(model.reconnecting)
+    }
+
+    @MainActor private func moderateMember(_ action: MemberModerationTarget) async {
+        let target = action.target
+        let member = target.member
+        guard tabSelected, !moderatingMember else { return }
+        guard model.groupPermissionSession === target.session, model.groupPermissionGeneration == member.generation else {
+            moderationError = String(localized: "Connection interrupted")
+            return
+        }
+        moderatingMember = true
+        defer { moderatingMember = false }
+        let error = await target.session.moderateMember(operation: action.operation, clientId: member.clientID,
+                                                         databaseId: member.databaseID, channel: target.channel,
+                                                         generation: member.generation)
+        guard tabSelected, model.groupPermissionSession === target.session else { return }
+        moderationError = error
+    }
+
     private func channelGroupMenu(for member: RoomMember, target: MemberGroupAssignmentTarget) -> some View {
         Menu("Set Channel Group", systemImage: "person.wave.2") {
             let groups = model.channelGroups
@@ -656,6 +729,9 @@ struct ConnectedServerView: View {
                 editorTarget = ChannelEditorTarget(parent: 0, room: nil, generation: generation)
             }
             .disabled(model.reconnecting)
+            #if os(macOS)
+            banListButton
+            #endif
             channelExpansionActions
         }
     }
