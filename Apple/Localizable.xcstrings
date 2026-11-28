@@ -4271,6 +4271,78 @@
         }
       }
     },
+    "Away Status": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离开状态"
+          }
+        }
+      }
+    },
+    "Away reason (optional)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离开原因（可选）"
+          }
+        }
+      }
+    },
+    "Clear Away Status": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除离开状态"
+          }
+        }
+      }
+    },
+    "Set Away": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为离开"
+          }
+        }
+      }
+    },
+    "The server rejected the length of the away reason.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离开原因的长度超出服务器限制。"
+          }
+        }
+      }
+    },
+    "Unable to queue the away status change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法提交离开状态更改。"
+          }
+        }
+      }
+    },
+    "The server did not confirm the away status change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认离开状态更改。"
+          }
+        }
+      }
+    },
     "Playback settings": {
       "localizations": {
         "zh-Hans": {

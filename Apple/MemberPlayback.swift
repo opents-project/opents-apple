@@ -236,7 +236,7 @@ private struct MemberRow: View {
             Text(verbatim: member.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if !member.isSelf, let awayMessage = member.awayMessage {
+            if let awayMessage = member.awayMessage {
                 Label("Away", systemImage: "moon.fill")
                     .labelStyle(.iconOnly)
                     .font(.caption2.weight(.semibold))

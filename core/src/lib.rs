@@ -36,7 +36,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tsclientlib::prelude::*;
 use tsclientlib::{Connection, DisconnectOptions, InMessage, StreamItem};
-use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
+use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutAudio, OutCommand, PacketType};
 pub use voice::{ConnectionQuality, SpeakerMix, Voice, VoiceDiagnostics};
 
 uniffi::setup_scaffolding!();
@@ -138,6 +138,12 @@ impl MemberDetailsRequest {
     }
 }
 
+struct AwayRequest {
+    reason: Option<String>,
+    generation: u64,
+    reply: oneshot::Sender<Option<String>>,
+}
+
 #[derive(uniffi::Object)]
 pub struct Session {
     state: Arc<Mutex<Snapshot>>,
@@ -150,6 +156,7 @@ pub struct Session {
     file_requests: mpsc::Sender<files::Request>,
     joins: mpsc::Sender<JoinRequest>,
     channel_changes: mpsc::Sender<channel_management::Request>,
+    away_requests: mpsc::Sender<AwayRequest>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -195,6 +202,7 @@ impl Session {
         let worker_inbox = inbox.clone();
         let (messages, chat_requests) = mpsc::channel(1);
         let (channel_changes, changes) = mpsc::channel(1);
+        let (away_requests, away_receiver) = mpsc::channel(1);
         let (group_requests, group_receiver) = mpsc::channel(1);
         let (log_requests, log_receiver) = mpsc::channel(1);
         let (member_details, member_details_rx) = watch::channel(None);
@@ -216,6 +224,7 @@ impl Session {
                         closed,
                         requests,
                         changes,
+                        away_receiver,
                         chat_requests,
                         group_receiver,
                         log_receiver,
@@ -245,6 +254,7 @@ impl Session {
             file_requests,
             joins,
             channel_changes,
+            away_requests,
             stop: Mutex::new(Some(stop)),
         })
     }
@@ -329,6 +339,15 @@ impl Session {
         result
             .await
             .unwrap_or_else(|_| Some("Connection closed".into()))
+    }
+
+    /// Some(reason) sets Away, including an empty reason. None clears Away.
+    pub async fn set_away(&self, reason: Option<String>, generation: u64) -> Option<String> {
+        let (reply, result) = oneshot::channel();
+        if self.away_requests.try_send(AwayRequest { reason, generation, reply }).is_err() {
+            return Some("Unable to queue the away status change.".into());
+        }
+        result.await.unwrap_or_else(|_| Some("Connection closed".into()))
     }
 
     pub async fn join_channel(&self, channel: u64, password: String) -> Option<JoinFailure> {
@@ -433,6 +452,7 @@ async fn run(
     mut closed: oneshot::Receiver<()>,
     mut requests: mpsc::Receiver<JoinRequest>,
     mut changes: mpsc::Receiver<channel_management::Request>,
+    mut away_receiver: mpsc::Receiver<AwayRequest>,
     mut chat_requests: mpsc::Receiver<chat::SendRequest>,
     mut group_receiver: mpsc::Receiver<group_management::Request>,
     mut log_receiver: mpsc::Receiver<server_log::Request>,
@@ -494,6 +514,11 @@ async fn run(
     let mut editing: Option<(tsclientlib::MessageHandle, oneshot::Sender<Option<String>>)> = None;
     let edit_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(edit_deadline);
+    let mut pending_away: Option<(String, AwayRequest)> = None;
+    let mut away_sequence = 0u64;
+    let mut confirmed_away = None;
+    let away_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(away_deadline);
     let mut pending = None;
     let join_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(join_deadline);
@@ -515,7 +540,7 @@ async fn run(
             stop = stop_or_timeout(&mut closed, deadline.as_mut(), ready) => { stop?; break; },
             frame = io.capture.recv(), if connected => {
                 let Some(frame) = frame else { break };
-                if !con.can_send_audio() { continue; }
+                if confirmed_away.is_some() || !con.can_send_audio() { continue; }
                 if let Some((codec, packet)) = io.packet(frame)? {
                     con.send_audio(packet).map_err(|e| e.to_string())?;
                     io.voice.audio_sent();
@@ -610,6 +635,39 @@ async fn run(
             _ = &mut edit_deadline, if editing.is_some() => {
                 if let Some((_, reply)) = editing.take() {
                     let _ = reply.send(Some("No confirmation. Check the channel list before retrying.".into()));
+                }
+                continue;
+            }
+            _ = &mut away_deadline, if pending_away.is_some() => {
+                if let Some((_, request)) = pending_away.take() {
+                    let _ = request.reply.send(Some("The server did not confirm the away status change.".into()));
+                }
+                continue;
+            }
+            Some(request) = away_receiver.recv(), if pending_away.is_none() => {
+                if !connected || request.generation != audio_generation {
+                    let _ = request.reply.send(Some("Connection interrupted".into()));
+                    continue;
+                }
+                away_sequence += 1;
+                let code = format!("opents-away-{away_sequence}");
+                // tsclientlib applies outgoing Away updates optimistically and replays them
+                // on reconnect, even when rejected. Send this command without those side effects.
+                let mut command = OutCommand::new(
+                    Direction::C2S, Flags::empty(), PacketType::Command, "clientupdate",
+                );
+                command.write_arg("client_away", &u8::from(request.reason.is_some()));
+                command.write_arg("client_away_message", &request.reason.as_deref().unwrap_or(""));
+                command.write_arg("return_code", &code);
+                let sent = con.get_tsproto_client_mut().map_err(|e| e.to_string()).and_then(|client|
+                    client.send_packet(command.into_packet()).map_err(|e| e.to_string())
+                );
+                match sent {
+                    Ok(_) => {
+                        pending_away = Some((code, request));
+                        away_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                    }
+                    Err(error) => { let _ = request.reply.send(Some(error)); }
                 }
                 continue;
             }
@@ -788,6 +846,20 @@ async fn run(
                 }
                 continue;
             }
+            StreamItem::MessageEvent(InMessage::CommandError(errors)) => {
+                let Some((code, _)) = &pending_away else { continue };
+                // Non-numeric return codes are delivered as CommandError messages by tsclientlib.
+                let Some(result) = errors.iter().find(|part| part.return_code.as_deref() == Some(code.as_str()))
+                    else { continue };
+                let (_, request) = pending_away.take().unwrap();
+                let failure = if result.id == tsclientlib::TsError::Ok {
+                    confirmed_away = request.reason;
+                    None
+                } else {
+                    Some(result.id.to_string())
+                };
+                let _ = request.reply.send(failure);
+            }
             StreamItem::MessageResult(handle, result) => {
                 io.voice.member_quality.lock().unwrap().reply(
                     handle,
@@ -823,12 +895,16 @@ async fn run(
                 if let Some((_, reply)) = editing.take() {
                     let _ = reply.send(Some("Connection interrupted".into()));
                 }
+                if let Some((_, request)) = pending_away.take() {
+                    let _ = request.reply.send(Some("Connection interrupted".into()));
+                }
                 if let Some(mut p) = pending_group.take() {
                     p.fail("Connection interrupted");
                 }
                 if let Some(mut log) = pending_log.take() {
                     log.fail("Connection interrupted");
                 }
+                confirmed_away = None;
                 deleted_channel_groups.clear();
                 ready = false;
                 last_codec = None;
@@ -872,7 +948,11 @@ async fn run(
                 name: client.name.clone(),
                 is_self: client.id == book.own_client,
                 uid: client.uid.as_ref().map(|uid| uid.to_string()),
-                away_message: client.away_message.clone(),
+                away_message: if client.id == book.own_client {
+                    confirmed_away.clone()
+                } else {
+                    client.away_message.clone()
+                },
                 server_groups,
                 channel_group: (channel_group.0 != 0).then(|| ListedGroup {
                     kind: GroupKind::Channel,

@@ -30,6 +30,7 @@ struct ConnectedServerView: View {
     @State private var fileTarget: ChannelFileTarget?
     @State private var playbackTarget: MemberSelection?
     @State private var showingIdentity = false
+    @State private var awayTarget: AwayStatusTarget?
     @State private var lockedRoom: Room?
     @State private var password = ""
     #if os(macOS)
@@ -339,6 +340,21 @@ struct ConnectedServerView: View {
         }
         .onChange(of: selection != nil && selectedRoom == nil && selectedMember == nil && !model.reconnecting) { _, missing in
             if missing, let current = model.currentChannel { locate(current) }
+        }
+        .onChange(of: canEditAwayStatus) { _, available in
+            if !available { awayTarget = nil }
+        }
+        .onChange(of: model.generation) { _, generation in
+            if let awayTarget, awayTarget.generation != generation { self.awayTarget = nil }
+        }
+        .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, session in
+            if let awayTarget, ObjectIdentifier(awayTarget.session) != session { self.awayTarget = nil }
+        }
+        .sheet(item: $awayTarget) { target in
+            AwayStatusView(target: target) {
+                awayTarget?.id == target.id && canEditAwayStatus
+                    && model.connectedSession === target.session && model.generation == target.generation
+            }
         }
         .sheet(item: $editorTarget) { target in
             ChannelManagementView(model: model, target: target)
@@ -807,6 +823,8 @@ struct ConnectedServerView: View {
             #endif
             Menu {
                 Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
+                Button("Away Status", systemImage: "moon.fill", action: editAwayStatus)
+                    .disabled(!canEditAwayStatus)
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
                     #if os(macOS)
@@ -1026,6 +1044,25 @@ struct ConnectedServerView: View {
         else { model.join(room) }
     }
 
+    private var selfMember: RoomMember? {
+        model.currentRoom?.memberDetails.first(where: \.isSelf)
+    }
+
+    private var canEditAwayStatus: Bool {
+        #if os(macOS)
+        let serverTabs = tabs
+        #else
+        let serverTabs = mobileTabs
+        #endif
+        return tabSelected && (serverTabs == nil || serverTabs?.selected.model === model)
+            && model.connectedSession != nil && selfMember != nil
+    }
+
+    private func editAwayStatus() {
+        guard canEditAwayStatus, let session = model.connectedSession, let member = selfMember else { return }
+        awayTarget = AwayStatusTarget(session: session, generation: model.generation, reason: member.awayMessage)
+    }
+
     private func isCurrentFileTarget(_ target: ChannelFileTarget) -> Bool {
         #if os(macOS)
         let serverTabs = tabs
@@ -1042,6 +1079,75 @@ struct ConnectedServerView: View {
     private func openChannelFiles(_ room: Room) {
         guard tabSelected, !model.reconnecting, let session = model.fileSession else { return }
         fileTarget = ChannelFileTarget(room: room, session: session, generation: model.generation)
+    }
+}
+
+private struct AwayStatusTarget: Identifiable {
+    let session: Session
+    let generation: UInt64
+    let reason: String?
+    let id = UUID()
+}
+
+private struct AwayStatusView: View {
+    let target: AwayStatusTarget
+    let isCurrent: () -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason: String
+    @State private var saving = false
+    @State private var error: String?
+
+    init(target: AwayStatusTarget, isCurrent: @escaping () -> Bool) {
+        self.target = target
+        self.isCurrent = isCurrent
+        _reason = State(initialValue: target.reason ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Away reason (optional)", text: $reason)
+                if let error {
+                    Text(error).foregroundStyle(.red)
+                }
+                if target.reason != nil {
+                    Button("Clear Away Status") { Task { await update(nil) } }
+                }
+            }
+            .formStyle(.grouped)
+            .disabled(saving)
+            .navigationTitle("Away Status")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Set Away") { Task { await update(reason) } }
+                        .disabled(saving)
+                }
+            }
+        }
+        .interactiveDismissDisabled(saving)
+        #if os(macOS)
+        .frame(minWidth: 400, minHeight: 220)
+        #endif
+    }
+
+    private func update(_ reason: String?) async {
+        guard !saving, isCurrent() else { return }
+        saving = true
+        error = nil
+        let failure = await target.session.setAway(reason: reason, generation: target.generation)
+        saving = false
+        guard isCurrent() else { return }
+        if let failure {
+            error = failure == "ParameterInvalidSize"
+                ? String(localized: "The server rejected the length of the away reason.")
+                : NSLocalizedString(failure, comment: "Away status change error")
+        } else {
+            dismiss()
+        }
     }
 }
 

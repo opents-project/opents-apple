@@ -477,30 +477,22 @@ impl Connection {
 	) -> Result<()> {
 		let client = self.get_mut_client(client_id)?;
 
-		if let Some(is_away) = msg.is_away {
-			if is_away != client.away_message.is_some() {
-				let away =
-					if is_away { Some(msg.away_message.clone().unwrap_or_default()) } else { None };
-				events.push(Event::PropertyChanged {
-					id: PropertyId::ClientAwayMessage(client_id),
-					old: PropertyValue::OptionString(client.away_message.take()),
-					invoker: msg.get_invoker(),
-					extra: ExtraInfo { reason: None },
-				});
-				client.away_message = away;
-			}
-		} else if let Some(away_message) = &msg.away_message {
-			if let Some(cur_msg) = &client.away_message {
-				if away_message != cur_msg {
-					events.push(Event::PropertyChanged {
-						id: PropertyId::ClientAwayMessage(client_id),
-						old: PropertyValue::OptionString(client.away_message.take()),
-						invoker: msg.get_invoker(),
-						extra: ExtraInfo { reason: None },
-					});
-					client.away_message = Some(away_message.clone());
-				}
-			}
+		let away = match (msg.is_away, &msg.away_message) {
+			(Some(false), _) => None,
+			(Some(true), reason) => Some(
+				reason.clone().or_else(|| client.away_message.clone()).unwrap_or_default(),
+			),
+			(None, Some(reason)) if client.away_message.is_some() => Some(reason.clone()),
+			_ => return Ok(()),
+		};
+		if client.away_message != away {
+			let old = std::mem::replace(&mut client.away_message, away);
+			events.push(Event::PropertyChanged {
+				id: PropertyId::ClientAwayMessage(client_id),
+				old: PropertyValue::OptionString(old),
+				invoker: msg.get_invoker(),
+				extra: ExtraInfo { reason: None },
+			});
 		}
 		Ok(())
 	}
