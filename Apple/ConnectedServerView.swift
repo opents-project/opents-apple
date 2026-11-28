@@ -22,7 +22,7 @@ struct ConnectedServerView: View {
     @State private var widePhoneSplit = false
     #endif
     @State private var showingChat = false
-    @State private var chatSelection: ChatScope?
+    @State private var chatSelection: ChatConversation?
     @State private var editorTarget: ChannelEditorTarget?
     @State private var channelPlacement: ChannelActionTarget?
     @State private var channelDeletion: ChannelActionTarget?
@@ -448,9 +448,11 @@ struct ConnectedServerView: View {
             if showingChat {
                 if alongside { Divider() }
                 ChatView(model: model, selection: $chatSelection)
+                    .id(model.chatAccount)
                     .frame(maxWidth: alongside ? 370 : .infinity, maxHeight: .infinity)
             }
         }
+        .onChange(of: model.chatAccount) { chatSelection = nil }
     }
 
     private var sidebar: some View {
@@ -702,7 +704,9 @@ struct ConnectedServerView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             #if os(macOS)
             HStack(spacing: 0) {
-                panelToggle("Text chat", systemImage: "text.bubble", isShowing: $showingChat, otherPanel: $showingPushToTalk)
+                panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
+                            isShowing: $showingChat, otherPanel: $showingPushToTalk)
+                    .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
                 if tabs != nil {
                     panelToggle("Push to Talk Panel", systemImage: "waveform", isShowing: $showingPushToTalk, otherPanel: $showingChat)
                 }
@@ -747,7 +751,7 @@ struct ConnectedServerView: View {
         let chatVisible = showingChat
         let returningToChannel = chatVisible && closeChatReplacesDetail
         let title: LocalizedStringKey = returningToChannel ? "Back to channel" : (chatVisible ? "Close chat" : "Text chat")
-        let icon = returningToChannel ? "chevron.left" : (chatVisible ? "text.bubble.fill" : "text.bubble")
+        let icon = returningToChannel ? "chevron.left" : (chatVisible || model.unreadChat ? "text.bubble.fill" : "text.bubble")
         let toggleChat = {
             showingChat.toggle()
             compactColumn = !showingChat && selection == nil && usesPhoneColumnNavigation
@@ -765,6 +769,7 @@ struct ConnectedServerView: View {
         } label: {
             Label(title, systemImage: icon).labelStyle(.iconOnly)
         }
+        .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
     }
     #endif
 
@@ -822,9 +827,7 @@ struct ConnectedServerView: View {
     }
 
     private func startPrivateChat(_ member: RoomMember) {
-        guard let uid = member.uid else { return }
-        let peer = ChatScope.direct(clientId: member.clientId, uid: uid)
-        model.chat.directNames[peer] = member.name
+        guard let peer = model.openPrivateChat(member) else { return }
         chatSelection = peer
         showingChat = true
         #if os(macOS)

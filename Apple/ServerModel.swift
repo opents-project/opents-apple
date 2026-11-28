@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -57,8 +58,17 @@ final class ServerModel: ObservableObject {
     @Published private(set) var currentChannel: UInt64?
     @Published private(set) var joining = false
     @Published var joinError: String?
-    @Published var chat = ChatState()
-    @Published private(set) var unreadChat = false
+    @Published private(set) var chat = ChatState()
+    @Published private(set) var chatSending: ChatConversation?
+    @Published private(set) var chatErrors: [ChatConversation: String] = [:]
+    private let chatHistory = ChatHistoryStore.shared
+    private(set) var chatAccount: ChatAccount?
+    private var chatObservation: AnyCancellable?
+    private var chatReading: ChatConversation?
+    private var connectionIdentity: String?
+
+    var unreadChatCount: Int { chat.unreadCount }
+    var unreadChat: Bool { unreadChatCount > 0 }
     private var tabSelected = true
     #if os(macOS)
     @Published private(set) var windowTitle = "OpenTS"
@@ -101,7 +111,7 @@ final class ServerModel: ObservableObject {
     func setTabSelected(_ selected: Bool) {
         guard tabSelected != selected else { return }
         tabSelected = selected
-        if selected { unreadChat = false }
+        if selected, let chatReading { markChatRead(chatReading) }
         audio.setTabSelected(selected)
     }
 
@@ -122,6 +132,7 @@ final class ServerModel: ObservableObject {
         let identity: String
         do { identity = try IdentityStore().forConnection(selectedUID: selectedIdentityUID) }
         catch { self.error = error.localizedDescription; return }
+        connectionIdentity = storedIdentityUid(credential: identity)
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let connection = Session.withLoginOptions(address: destination, nickname: nickname, identity: identity,
@@ -136,11 +147,6 @@ final class ServerModel: ObservableObject {
                     self?.disconnect()
                     self?.error = NSLocalizedString(failure, comment: "Connection error")
                     return
-                }
-                let batch = connection.takeChat()
-                if !batch.isEmpty, let self {
-                    self.chat.receive(batch)
-                    if !self.tabSelected { self.unreadChat = true }
                 }
                 if update != previous {
                     self?.applySnapshot(update, previous: previous)
@@ -160,6 +166,7 @@ final class ServerModel: ObservableObject {
                     }
                     previous = update
                 }
+                self?.receiveChat(connection.takeChat())
                 try? await Task.sleep(for: .milliseconds(350))
             }
         }
@@ -190,6 +197,9 @@ final class ServerModel: ObservableObject {
             server = update.server
             if channelTreeServerKey != update.serverKey { channelTreeServerKey = update.serverKey }
             identityUID = update.identityUid
+            if let key = update.serverKey, !update.identityUid.isEmpty {
+                loadChat(ChatAccount(server: key, identity: update.identityUid))
+            }
             currentChannel = update.currentChannel
             if update.rooms != previous?.rooms { channels = ChannelNode.tree(update.rooms) }
         }
@@ -233,22 +243,119 @@ final class ServerModel: ObservableObject {
         #endif
     }
 
-    func sendChat(_ scope: ChatScope) {
-        guard let session, !server.isEmpty, !reconnecting, chat.sending == nil, let text = chat.drafts[scope],
+    private func loadChat(_ account: ChatAccount) {
+        guard chatAccount != account else { return }
+        chatAccount = account
+        chatReading = nil
+        chatErrors = [:]
+        chatSending = nil
+        chat = chatHistory.load(account)
+        chatObservation = chatHistory.observe(account) { [weak self] in self?.chat = $0 }
+    }
+
+    private func receiveChat(_ batch: [ChatLine]) {
+        guard let identity = connectionIdentity, !batch.isEmpty else { return }
+        for (serverKey, lines) in Dictionary(grouping: batch, by: \.serverKey) where !serverKey.isEmpty {
+            let account = ChatAccount(server: serverKey, identity: identity)
+            let current = account == chatAccount
+            let reading = current && tabSelected ? chatReading : nil
+            var names: [ChatConversation: String] = [:]
+            if current {
+                for line in lines {
+                    switch line.scope {
+                    case .channel(let id):
+                        names[.channel(id: id)] = room(id)?.name
+                    case .direct(_, let uid) where line.outgoing:
+                        names[.direct(uid: uid)] = chatMember(uid)?.name
+                    default: break
+                    }
+                }
+            }
+            chatHistory.update(account) { $0.receive(lines, reading: reading, names: names) }
+        }
+    }
+
+    private func chatMember(_ uid: String) -> RoomMember? {
+        func lookup(_ nodes: [ChannelNode]) -> RoomMember? {
+            for node in nodes {
+                if let member = node.room.memberDetails.first(where: { $0.uid == uid && !$0.isSelf }) { return member }
+                if let children = node.children, let member = lookup(children) { return member }
+            }
+            return nil
+        }
+        return lookup(channels)
+    }
+
+    private func chatTarget(_ conversation: ChatConversation) -> ChatScope? {
+        switch conversation {
+        case .server:
+            return .server
+        case .channel(let id):
+            return id == currentChannel ? .channel(id: id) : nil
+        case .direct(let uid):
+            return chatMember(uid).map { .direct(clientId: $0.clientId, uid: uid) }
+        }
+    }
+
+    func openPrivateChat(_ member: RoomMember) -> ChatConversation? {
+        guard let account = chatAccount, let uid = member.uid, !uid.isEmpty else { return nil }
+        let conversation = ChatConversation.direct(uid: uid)
+        chatHistory.update(account) { $0.name(conversation, member.name) }
+        return conversation
+    }
+
+    func setChatDraft(_ text: String, for conversation: ChatConversation, account: ChatAccount) {
+        guard chatAccount == account, (chat[conversation].draft ?? "") != text else { return }
+        chatHistory.update(account) { state in
+            state.setDraft(text, for: conversation)
+            if case .channel(let id) = conversation, let room = room(id) { state.name(conversation, room.name) }
+        }
+    }
+
+    func setChatReading(_ conversation: ChatConversation, account: ChatAccount, reading: Bool) {
+        guard chatAccount == account else { return }
+        if reading {
+            chatReading = conversation
+            if tabSelected { markChatRead(conversation) }
+        } else if chatReading == conversation {
+            chatReading = nil
+        }
+    }
+
+    private func markChatRead(_ conversation: ChatConversation) {
+        guard let account = chatAccount, chat[conversation].unread > 0 else { return }
+        chatHistory.update(account) { $0.markRead(conversation) }
+    }
+
+    func canSendChat(_ conversation: ChatConversation) -> Bool {
+        connectedSession != nil && chatTarget(conversation) != nil
+    }
+
+    func sendChat(_ conversation: ChatConversation, account: ChatAccount) {
+        guard chatAccount == account, let session = connectedSession, chatSending == nil,
+              let scope = chatTarget(conversation), let text = chat[conversation].draft,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let expected = generation
-        chat.sending = scope
-        chat.errors[scope] = nil
+        chatSending = conversation
+        chatErrors[conversation] = nil
         Task {
             let failure = await session.sendChat(scope: scope, text: text, generation: expected)
-            guard self.session === session else { return }
-            chat.finish(scope, text: text, failure: failure)
+            guard self.session === session, chatAccount == account else { return }
+            receiveChat(session.takeChat())
+            chatSending = nil
+            chatErrors[conversation] = failure.map { NSLocalizedString($0, comment: "Chat delivery error") }
         }
     }
 
     func disconnect() {
+        if let session { receiveChat(session.takeChat()) }
+        chatAccount = nil
+        chatObservation = nil
+        chatReading = nil
+        connectionIdentity = nil
         chat = ChatState()
-        unreadChat = false
+        chatSending = nil
+        chatErrors = [:]
         #if os(macOS)
         updateWindowTitle("OpenTS")
         channelGroups = []

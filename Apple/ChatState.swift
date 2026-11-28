@@ -1,27 +1,163 @@
+import Combine
+import CryptoKit
+import Darwin
 import Foundation
+import OSLog
 
-struct ChatState {
-    private(set) var lines: [ChatLine] = []
-    var directNames: [ChatScope: String] = [:]
-    var drafts: [ChatScope: String] = [:]
-    var errors: [ChatScope: String] = [:]
-    var sending: ChatScope?
+enum ChatConversation: Codable, Hashable {
+    case server
+    case channel(id: UInt64)
+    case direct(uid: String)
 
-    mutating func receive(_ batch: [ChatLine]) {
-        for line in batch {
-            if case .direct = line.scope, directNames[line.scope] == nil {
-                directNames[line.scope] = line.sender
-            }
+    init(_ scope: ChatScope) {
+        switch scope {
+        case .server: self = .server
+        case .channel(let id): self = .channel(id: id)
+        case .direct(_, let uid): self = .direct(uid: uid)
         }
-        lines.append(contentsOf: batch)
-        if lines.count > 500 { lines.removeFirst(lines.count - 500) }
+    }
+}
+
+struct ChatAccount: Hashable {
+    let server: String
+    let identity: String
+
+    // The length prefix keeps the two identifiers unambiguous.
+    var fileName: String {
+        let key = "\(server.utf8.count).\(server)\(identity)"
+        let hash = SHA256.hash(data: Data(key.utf8))
+        return hash.map { String(format: "%02x", $0) }.joined() + ".json"
+    }
+}
+
+struct ChatState: Codable {
+    struct Entry: Codable, Identifiable {
+        let id: UUID
+        let sender: String
+        let text: String
+        let outgoing: Bool
+
+        init(_ line: ChatLine) {
+            id = UUID()
+            sender = line.sender
+            text = line.text
+            outgoing = line.outgoing
+        }
     }
 
-    mutating func finish(_ scope: ChatScope, text: String, failure: String?) {
-        sending = nil
-        errors[scope] = failure.map { NSLocalizedString($0, comment: "Chat delivery error") }
-        if failure == nil && drafts[scope] == text { drafts[scope] = nil }
+    struct Thread: Codable {
+        var name: String?
+        var lines: [Entry] = []
+        var draft: String?
+        var unread = 0
     }
 
-    func transcript(for scope: ChatScope) -> [ChatLine] { lines.filter { $0.scope == scope } }
+    private(set) var threads: [ChatConversation: Thread] = [:]
+
+    var unreadCount: Int { threads.values.reduce(0) { $0 + $1.unread } }
+
+    subscript(_ conversation: ChatConversation) -> Thread {
+        threads[conversation] ?? Thread()
+    }
+
+    mutating func receive(_ batch: [ChatLine], reading: ChatConversation?, names: [ChatConversation: String]) {
+        for line in batch {
+            let conversation = ChatConversation(line.scope)
+            var thread = self[conversation]
+            if let name = names[conversation] {
+                thread.name = name
+            } else if case .direct = conversation, !line.outgoing {
+                thread.name = line.sender
+            }
+            thread.lines.append(Entry(line))
+            if thread.lines.count > 500 { thread.lines.removeFirst() }
+            if line.outgoing {
+                if thread.draft == line.text { thread.draft = nil }
+            } else if reading != conversation {
+                thread.unread += 1
+            }
+            threads[conversation] = thread
+        }
+    }
+
+    mutating func setDraft(_ text: String, for conversation: ChatConversation) {
+        threads[conversation, default: Thread()].draft = text.isEmpty ? nil : text
+    }
+
+    mutating func name(_ conversation: ChatConversation, _ name: String) {
+        threads[conversation, default: Thread()].name = name
+    }
+
+    mutating func markRead(_ conversation: ChatConversation) {
+        threads[conversation]?.unread = 0
+    }
+}
+
+@MainActor
+final class ChatHistoryStore {
+    static let shared = ChatHistoryStore()
+    private let directory: URL
+    private let changed = PassthroughSubject<(ChatAccount, ChatState), Never>()
+    private var pendingWrites: [ChatAccount: ChatState] = [:]
+    private let logger = Logger(subsystem: "org.opents", category: "ChatHistory")
+
+    init(directory: URL = URL.applicationSupportDirectory.appending(path: "OpenTS/ChatHistory-v1")) {
+        self.directory = directory
+    }
+
+    func load(_ account: ChatAccount) -> ChatState {
+        if let pending = pendingWrites[account] { return pending }
+        do {
+            return try read(account)
+        } catch {
+            logger.error("Could not read chat history: \(error.localizedDescription, privacy: .private)")
+            return ChatState()
+        }
+    }
+
+    func update(_ account: ChatAccount, _ edit: (inout ChatState) -> Void) {
+        let persisted = Result { try read(account) }
+        var state = pendingWrites[account] ?? (try? persisted.get()) ?? ChatState()
+        edit(&state)
+        do {
+            // Preserve an existing file if it could not be read.
+            _ = try persisted.get()
+            let data = try JSONEncoder().encode(state)
+            try write(data, to: file(for: account))
+            pendingWrites[account] = nil
+        } catch {
+            pendingWrites[account] = state
+            logger.error("Could not save chat history: \(error.localizedDescription, privacy: .private)")
+        }
+        changed.send((account, state))
+    }
+
+    func observe(_ account: ChatAccount, receive: @escaping (ChatState) -> Void) -> AnyCancellable {
+        changed.filter { $0.0 == account }.sink { receive($0.1) }
+    }
+
+    private func read(_ account: ChatAccount) throws -> ChatState {
+        do {
+            return try JSONDecoder().decode(ChatState.self, from: Data(contentsOf: file(for: account)))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return ChatState()
+        }
+    }
+
+    private func write(_ data: Data, to destination: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+        // Stage the replacement beside the history file so the rename is atomic.
+        let temporary = directory.appending(path: ".\(UUID().uuidString).tmp", directoryHint: .notDirectory)
+        defer { try? manager.removeItem(at: temporary) }
+        try data.write(to: temporary, options: .withoutOverwriting)
+        guard rename(temporary.path, destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private func file(for account: ChatAccount) -> URL {
+        directory.appending(path: account.fileName, directoryHint: .notDirectory)
+    }
 }

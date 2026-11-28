@@ -85,7 +85,9 @@ struct MobileServerConnectionMenu: View {
                             tabs.select(tab)
                         } label: {
                             Label {
-                                Text(verbatim: label.subtitle.map { "\(label.title) · \($0)" } ?? label.title)
+                                let title = Text(verbatim: label.subtitle.map { "\(label.title) · \($0)" } ?? label.title)
+                                let count = tab.model.unreadChatCount
+                                count > 0 ? Text("\(title) (\(count))") : title
                             } icon: {
                                 Image(systemName: tab.id == selected.id ? "checkmark" : "server.rack")
                             }
@@ -181,8 +183,9 @@ struct MobileServerConnectionsSection: View {
                     .lineLimit(1)
                     Spacer(minLength: 0)
                     if model.unreadChat {
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5)
-                            .accessibilityLabel("Unread Messages")
+                        Text(model.unreadChatCount.formatted()).font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityLabel("\(model.unreadChatCount) unread messages")
                     }
                 }
                 .contentShape(Rectangle())

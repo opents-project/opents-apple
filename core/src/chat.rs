@@ -32,6 +32,8 @@ impl ChatScope {
 #[derive(Clone, uniffi::Record)]
 pub struct ChatLine {
     pub id: u64,
+    pub server_key: String,
+    pub outgoing: bool,
     pub scope: ChatScope,
     pub sender: String,
     pub text: String,
@@ -47,17 +49,24 @@ pub(crate) struct SendRequest {
 #[derive(Default)]
 pub(crate) struct Inbox {
     sequence: u64,
+    server_key: String,
     lines: VecDeque<ChatLine>,
 }
 
 impl Inbox {
-    fn append(&mut self, scope: ChatScope, sender: String, text: String) {
+    pub(crate) fn set_server(&mut self, key: String) {
+        self.server_key = key;
+    }
+
+    fn append(&mut self, scope: ChatScope, sender: String, text: String, outgoing: bool) {
         self.sequence += 1;
         if self.lines.len() == 500 {
             self.lines.pop_front();
         }
         self.lines.push_back(ChatLine {
             id: self.sequence,
+            server_key: self.server_key.clone(),
+            outgoing,
             scope,
             sender,
             text,
@@ -100,14 +109,14 @@ impl Inbox {
                     }
                     _ => continue,
                 };
-                self.append(scope, invoker.name, message);
+                self.append(scope, invoker.name, message, false);
             }
         }
     }
 
     pub fn finish(&mut self, request: SendRequest, sender: String, failure: Option<String>) {
         if failure.is_none() {
-            self.append(request.scope, sender, request.text);
+            self.append(request.scope, sender, request.text, true);
         }
         let _ = request.reply.send(failure);
     }
@@ -137,6 +146,7 @@ mod tests {
     #[test]
     fn incoming_targets_stay_separate_and_own_echo_is_ignored() {
         let mut inbox = Inbox::default();
+        inbox.set_server("original-server".into());
         inbox.receive(
             vec![
                 message(MessageTarget::Server, 2),
@@ -148,6 +158,7 @@ mod tests {
             Some(42),
             |_| Some("peer".into()),
         );
+        inbox.set_server("reconnected-server".into());
         inbox.receive(
             vec![message(MessageTarget::Channel, 2)],
             ClientId(1),
@@ -171,6 +182,9 @@ mod tests {
             ]
         );
         assert_eq!(lines[2].text, "测试 text");
+        assert!(lines.iter().all(|line| !line.outgoing));
+        assert_eq!(lines[2].server_key, "original-server");
+        assert_eq!(lines[3].server_key, "reconnected-server");
         assert!(inbox.drain().is_empty());
     }
 
@@ -212,6 +226,7 @@ mod tests {
         }
         let lines = inbox.drain();
         assert_eq!(lines.len(), 1);
+        assert!(lines[0].outgoing);
         assert_eq!(
             (lines[0].scope.clone(), lines[0].text.as_str()),
             (scope, "hello")

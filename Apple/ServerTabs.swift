@@ -316,8 +316,8 @@ private struct ServerConnectionRow: View {
                     .truncationMode(.tail)
                     Spacer(minLength: 0)
                     if model.unreadChat {
-                        Circle().fill(Color.accentColor)
-                            .frame(width: 5, height: 5)
+                        Text(model.unreadChatCount.formatted()).font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
                             .accessibilityHidden(true)
                     }
                 }
@@ -364,7 +364,7 @@ private struct ServerConnectionRow: View {
         if model.active && model.server.isEmpty { return Text("Connecting…") }
         if let error = model.error { return Text(verbatim: error) }
         if !model.active { return Text("Disconnected") }
-        if model.unreadChat { return Text("Unread Messages") }
+        if model.unreadChat { return Text("\(model.unreadChatCount) unread messages") }
         return Text(verbatim: "")
     }
 }

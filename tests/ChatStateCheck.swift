@@ -1,28 +1,84 @@
 import Foundation
 
-/// Standalone offline check using the same state that backs the SwiftUI chat window.
+/// Run once with "write" and once with "read" against the same empty scratch directory.
 @main struct ChatStateCheck {
-    static func main() {
-        let room = ChatScope.channel(id: 17)
-        let other = ChatScope.channel(id: 18)
-        var chat = ChatState()
-        chat.receive([
-            ChatLine(id: 1, scope: room, sender: "Member", text: "room only"),
-            ChatLine(id: 2, scope: .server, sender: "Admin", text: "server only"),
-            ChatLine(id: 3, scope: other, sender: "Member", text: "other room"),
-        ])
-        precondition(chat.transcript(for: room).map(\.text) == ["room only"])
-        precondition(chat.transcript(for: .server).map(\.text) == ["server only"])
-        chat.drafts[room] = "retry me"
-        chat.sending = room
-        chat.finish(room, text: "retry me", failure: "You lack permission to send this message.")
-        precondition(chat.sending == nil && chat.drafts[room] == "retry me")
-        precondition(chat.errors[room] != nil && chat.errors[.server] == nil)
-        chat.finish(room, text: "retry me", failure: nil)
-        precondition(chat.drafts[room] == nil && chat.errors[room] == nil)
-        chat.drafts[.server] = "next message"
-        chat.finish(.server, text: "previous message", failure: nil)
-        precondition(chat.drafts[.server] == "next message")
-        print("Scope filtering, rejection feedback, draft retention and acknowledgment passed.")
+    private static let account = ChatAccount(server: "ts3:server-a:1", identity: "local-a")
+    private static let room = ChatConversation.channel(id: 17)
+    private static let other = ChatConversation.channel(id: 18)
+    private static let peer = ChatConversation.direct(uid: "stable-peer")
+
+    @MainActor static func main() throws {
+        let arguments = CommandLine.arguments
+        precondition(arguments.count == 3, "Usage: ChatStateCheck write|read history-directory")
+        let directory = URL(fileURLWithPath: arguments[2], isDirectory: true)
+        let store = ChatHistoryStore(directory: directory)
+        switch arguments[1] {
+        case "write": write(store)
+        case "read": read(store)
+        default: preconditionFailure("Expected write or read")
+        }
+    }
+
+    @MainActor private static func write(_ store: ChatHistoryStore) {
+        let isolatedIdentity = ChatAccount(server: account.server, identity: "local-b")
+        let isolatedServer = ChatAccount(server: "ts3:server-a:2", identity: account.identity)
+        store.update(isolatedIdentity) { $0.setDraft("other identity", for: .server) }
+        store.update(isolatedServer) { $0.setDraft("other server", for: .server) }
+
+        var observedUnread: Int?
+        let observation = store.observe(account) { observedUnread = $0.unreadCount }
+        store.update(account) { state in
+            state.receive([
+                line(1, .channel(id: 17), "room only"),
+                line(2, .server, "server only"),
+                line(3, .channel(id: 18), "other room"),
+                line(4, .direct(clientId: 10, uid: "stable-peer"), "peer only"),
+                line(5, .direct(clientId: 10, uid: "different-peer"), "reused client ID"),
+            ], reading: room, names: [room: "Room A"])
+            state.setDraft("retry me", for: room)
+            state.setDraft("next message", for: .server)
+            state.setDraft("send this", for: peer)
+        }
+        precondition(observedUnread == 4)
+        store.update(account) { state in
+            // A new transport session may start at ID 1 and assign a new client ID.
+            state.receive([
+                line(1, .direct(clientId: 28, uid: "stable-peer"), "peer after reconnect"),
+                line(2, .direct(clientId: 28, uid: "stable-peer"), "send this", outgoing: true),
+                line(3, .server, "previous message", outgoing: true),
+            ], reading: nil, names: [:])
+        }
+        precondition(observedUnread == 5)
+        withExtendedLifetime(observation) {}
+        print("Wrote scoped history, unread counts, and drafts across two connection epochs.")
+    }
+
+    @MainActor private static func read(_ store: ChatHistoryStore) {
+        let state = store.load(account)
+        precondition(state[room].lines.map(\.text) == ["room only"] && state[room].name == "Room A")
+        precondition(state[other].lines.map(\.text) == ["other room"])
+        precondition(state[.server].lines.map(\.text) == ["server only", "previous message"])
+        precondition(state[peer].lines.map(\.text) == ["peer only", "peer after reconnect", "send this"])
+        precondition(state[.direct(uid: "different-peer")].lines.map(\.text) == ["reused client ID"])
+        let entries = state.threads.values.flatMap(\.lines)
+        precondition(Set(entries.map(\.id)).count == entries.count)
+        precondition(state[room].unread == 0 && state[peer].unread == 2 && state.unreadCount == 5)
+        precondition(state[room].draft == "retry me" && state[.server].draft == "next message" && state[peer].draft == nil)
+
+        for (account, draft) in [
+            (ChatAccount(server: account.server, identity: "local-b"), "other identity"),
+            (ChatAccount(server: "ts3:server-a:2", identity: account.identity), "other server"),
+        ] {
+            let isolated = store.load(account)
+            precondition(isolated[.server].draft == draft && isolated[.server].lines.isEmpty)
+        }
+        store.update(account) { $0.markRead(peer) }
+        let reloaded = store.load(account)
+        precondition(reloaded[peer].unread == 0 && reloaded[.server].unread == 1 && reloaded.unreadCount == 3)
+        print("Cross-process restoration, scope isolation, draft acknowledgement and selective unread clearing passed.")
+    }
+
+    private static func line(_ id: UInt64, _ scope: ChatScope, _ text: String, outgoing: Bool = false) -> ChatLine {
+        ChatLine(id: id, serverKey: account.server, outgoing: outgoing, scope: scope, sender: "Member", text: text)
     }
 }
