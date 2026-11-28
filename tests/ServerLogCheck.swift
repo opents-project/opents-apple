@@ -62,6 +62,43 @@ import Foundation
         log.complete(liveOlder, with: .page(.live(["B", "B", "C", "C"], olderCursor: nil, following: log.entries)))
         precondition(log.entries.map(\.message) == ["A", "B", "B", "C", "C"])
         precondition(log.entries.map(\.id) == [0, 1, 2, 3, 4] && log.finished)
-        print("Pagination, overlap, retries, empty, denied, disconnect and stale responses passed.")
+        checkFilters()
+        print("Pagination, overlap, retries, empty, denied, disconnect, stale responses and log filters passed.")
+    }
+
+    private static func checkFilters() {
+        var log = ServerLogState()
+        log.reset(server: "A")
+        let first = log.begin()!
+        log.complete(first, with: .page(.live([
+            "2026-11-28 09:00:00| INFO | Server |1| Client Café connected | from lobby",
+            "2026-11-28 08:59:00| WARNING | Server |1| Client Café disconnected",
+            "Unstructured client notice",
+            "2026-11-28 08:58:00| INFO | |1| No category"
+        ], olderCursor: 500, following: [])))
+        var filter = ServerLogFilter(search: "  CAFE  ", level: "INFO", category: "Server")
+        precondition(filter.matching(log.entries).map(\.id) == [0])
+        precondition(log.entries[0].fields?.detail == "Client Café connected | from lobby")
+        precondition(ServerLogFilter.options(in: log.entries, for: \.level, selection: nil) == ["INFO", "WARNING"])
+        precondition(ServerLogFilter.options(in: log.entries, for: \.category, selection: nil) == ["Server"])
+        precondition(ServerLogFilter(search: "client notice").matching(log.entries).map(\.id) == [2])
+        precondition(ServerLogFilter(search: "from lobby").matching(log.entries).map(\.id) == [0])
+        precondition(ServerLogFilter(search: "  ").matching(log.entries) == log.entries)
+
+        filter.category = "VirtualServer"
+        precondition(filter.matching(log.entries).isEmpty && log.entries.count == 4 && !log.finished)
+        let older = log.begin()!
+        precondition(older.cursor == 500)
+        log.complete(older, with: .page(.live([
+            "2026-11-28 08:00:00|INFO|VirtualServer|1|Café created",
+            "2026-11-28 07:59:00|INFO|VirtualServer|1|Café updated"
+        ], olderCursor: nil, following: log.entries)))
+        precondition(filter.matching(log.entries).map(\.id) == [4, 5] && log.finished)
+        precondition(ServerLogFilter.options(in: log.entries, for: \.category, selection: nil) ==
+                     ["Server", "VirtualServer"])
+        log.reset(server: "A")
+        precondition(filter.matching(log.entries).isEmpty)
+        precondition(ServerLogFilter.options(in: log.entries, for: \.category, selection: filter.category) ==
+                     ["VirtualServer"])
     }
 }

@@ -30,30 +30,18 @@ private struct LiveServerLogView: View {
     let generation: UInt64
     let server: String
     @State private var log = ServerLogState()
+    @State private var filter = ServerLogFilter()
 
     var body: some View {
         Group {
             if log.denied {
                 ContentUnavailableView("Permission denied.", systemImage: "lock", description: denialDetails)
-            } else if log.finished && log.entries.isEmpty {
-                ContentUnavailableView("No log entries.", systemImage: "doc.text")
             } else {
-                List {
-                    ForEach(log.entries) { entry in
-                        ServerLogRow(line: entry.message)
-                    }
-                    if let failure = log.failureMessage {
-                        Text(verbatim: failure).foregroundStyle(.red)
-                    } else if log.failed {
-                        Text("Could not read the server log.").foregroundStyle(.red)
-                    }
-                    if log.pending != nil {
-                        ProgressView().controlSize(.small)
-                    } else if !log.finished {
-                        Button(log.failed ? "Retry" : "Load older entries", action: load)
-                    }
+                VStack(spacing: 0) {
+                    filters
+                    Divider()
+                    results
                 }
-                .listStyle(.inset)
             }
         }
         .frame(minWidth: 460, minHeight: 300)
@@ -66,6 +54,64 @@ private struct LiveServerLogView: View {
         }
         .onAppear(perform: reload)
         .onDisappear { log.reset(server: nil) }
+    }
+
+    private var filters: some View {
+        let levels = ServerLogFilter.options(in: log.entries, for: \.level, selection: filter.level)
+        let categories = ServerLogFilter.options(in: log.entries, for: \.category, selection: filter.category)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search loaded entries", text: $filter.search)
+            }
+            HStack {
+                Picker("Level", selection: $filter.level) {
+                    Text("All levels").tag(nil as String?)
+                    ForEach(levels, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+                }
+                .disabled(levels.isEmpty)
+                Picker("Category", selection: $filter.category) {
+                    Text("All categories").tag(nil as String?)
+                    ForEach(categories, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+                }
+                .disabled(categories.isEmpty)
+                Spacer()
+                Button("Clear filters") { filter = ServerLogFilter() }
+                    .disabled(filter.search.isEmpty && !filter.isActive)
+            }
+            .pickerStyle(.menu)
+        }
+        .padding(10)
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        let matches = filter.matching(log.entries)
+        if log.finished && log.entries.isEmpty {
+            ContentUnavailableView("No log entries.", systemImage: "doc.text")
+        } else {
+            List {
+                ForEach(matches) { entry in
+                    ServerLogRow(entry: entry)
+                }
+                if filter.isActive && matches.isEmpty && !log.entries.isEmpty {
+                    Text("No matching loaded entries.").foregroundStyle(.secondary)
+                }
+                if let failure = log.failureMessage {
+                    Text(verbatim: failure).foregroundStyle(.red)
+                } else if log.failed {
+                    Text("Could not read the server log.").foregroundStyle(.red)
+                }
+                if log.pending != nil {
+                    ProgressView().controlSize(.small)
+                } else if !log.finished {
+                    Button(log.failed ? "Retry" : "Load older entries", action: load)
+                }
+            }
+            .listStyle(.inset)
+        }
     }
 
     private var denialDetails: Text? {
@@ -95,19 +141,18 @@ private struct LiveServerLogView: View {
 }
 
 private struct ServerLogRow: View {
-    let line: String
+    let entry: ServerLogEntry
 
     var body: some View {
-        let fields = line.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
         VStack(alignment: .leading, spacing: 4) {
-            if fields.count == 5 {
-                Text(verbatim: fields[0...2].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+            if let fields = entry.fields {
+                Text(verbatim: [fields.timestamp, fields.level, fields.category]
+                    .filter { !$0.isEmpty }.joined(separator: "  ·  "))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Text(verbatim: fields[4])
+                Text(verbatim: fields.detail)
             } else {
-                Text(verbatim: line)
+                Text(verbatim: entry.message)
             }
         }
         .padding(.vertical, 3)

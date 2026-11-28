@@ -4,6 +4,61 @@ struct ServerLogEntry: Identifiable, Equatable {
     let id: Int
     let time: Date?
     let message: String
+    let fields: Fields?
+
+    init(id: Int, time: Date?, message: String) {
+        self.id = id
+        self.time = time
+        self.message = message
+        self.fields = Fields(line: message)
+    }
+
+    struct Fields: Equatable {
+        let timestamp: String
+        let level: String
+        let category: String
+        let detail: String
+
+        init?(line: String) {
+            // TS3: timestamp | level | category | virtual server ID | detail
+            let parts = line.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 5 else { return nil }
+            timestamp = parts[0]
+            level = parts[1]
+            category = parts[2]
+            detail = parts[4]
+        }
+    }
+}
+
+struct ServerLogFilter {
+    var search = ""
+    var level: String?
+    var category: String?
+
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var isActive: Bool { !query.isEmpty || level != nil || category != nil }
+
+    func matching(_ entries: [ServerLogEntry]) -> [ServerLogEntry] {
+        guard isActive else { return entries }
+        let query = self.query
+        return entries.filter { entry in
+            (level == nil || level == entry.fields?.level) &&
+            (category == nil || category == entry.fields?.category) &&
+            (query.isEmpty || entry.message.localizedStandardContains(query))
+        }
+    }
+
+    static func options(
+        in entries: [ServerLogEntry], for field: KeyPath<ServerLogEntry.Fields, String>, selection: String?
+    ) -> [String] {
+        var values = Set(entries.compactMap { $0.fields?[keyPath: field] })
+        values.remove("")
+        if let selection { values.insert(selection) }
+        return values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 }
 
 struct ServerLogPage {
