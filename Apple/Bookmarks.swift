@@ -77,7 +77,13 @@ struct BookmarkSection: View {
     @Binding var identityUID: String?
     @Binding var login: ConnectionLogin
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
+    @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
     @State private var editing: Edit?
+    @State private var expandedFolders: Set<BookmarkFolder.ID> = []
+    @State private var editingFolderName = false
+    @State private var folderToRename: BookmarkFolder?
+    @State private var folderName = ""
+    @State private var folderToDelete: BookmarkFolder?
     @State private var failure: String?
 
     private struct Edit: Identifiable {
@@ -91,51 +97,21 @@ struct BookmarkSection: View {
     }
 
     var body: some View {
+        let folders = BookmarkFolders.saved(from: folderData)
+        let grouped = folders.groupedBookmarks(bookmarks)
         Section("Bookmarks") {
-            ForEach(bookmarks) { bookmark in
-                HStack {
-                    Button {
-                        perform {
-                            let options = try bookmark.login()
-                            address = bookmark.address
-                            nickname = bookmark.nickname
-                            login = options
-                            if bookmark.identity != nil {
-                                identityUID = bookmark.connectionIdentity(fallingBackTo: identityUID)
-                            }
-                        }
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(verbatim: bookmark.name)
-                            Text(verbatim: "\(bookmark.nickname) · \(bookmark.address)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    Menu {
-                        Button("Edit Bookmark") {
-                            perform {
-                                var draft = bookmark
-                                if draft.identity == nil { draft.identity = .init(uid: identityUID) }
-                                editing = Edit(bookmark: draft, login: try bookmark.login(allowMissingPasswords: true))
-                            }
-                        }
-                        Button("Delete Bookmark", role: .destructive) {
-                            perform {
-                                let encoded = try JSONEncoder().encode(bookmarks.filter { $0.id != bookmark.id })
-                                if bookmark.hasPasswords == true { try BookmarkPasswordStore().remove(bookmark.id) }
-                                data = encoded
-                            }
-                        }
-                    } label: { Label("Bookmark options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
-                }
+            ForEach(grouped[nil, default: []]) { bookmark in
+                bookmarkRow(bookmark, in: nil, folders: folders.entries)
+            }
+            ForEach(folders.entries) { folder in
+                folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders.entries)
             }
             Button("Add Bookmark", systemImage: "bookmark.badge.plus") {
                 let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
                                               identity: .init(uid: identityUID))
                 editing = Edit(bookmark: bookmark, login: login)
             }
+            Button("New Folder", systemImage: "folder.badge.plus") { editFolderName(nil) }
         }
         .sheet(item: $editing) { edit in
             BookmarkEditor(draft: edit.bookmark, login: edit.login) { result, options in
@@ -145,10 +121,129 @@ struct BookmarkSection: View {
                 editing = nil
             }
         }
+        .alert(folderToRename == nil ? String(localized: "New Folder") : String(localized: "Rename Folder"),
+               isPresented: $editingFolderName) {
+            TextField("Name", text: $folderName)
+            Button("Cancel", role: .cancel) {}
+            Button(folderToRename == nil ? String(localized: "Create") : String(localized: "Rename")) {
+                updateFolders { $0.saveName(folderName, for: folderToRename?.id) }
+            }
+            .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert("Delete Folder?", isPresented: Binding(
+            get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }
+        ), presenting: folderToDelete) { folder in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                updateFolders { $0.remove(folder.id) }
+                expandedFolders.remove(folder.id)
+            }
+        } message: { folder in
+            Text("Delete “\(folder.name)”? Its bookmarks will move to the main list.")
+        }
         .alert("Bookmark", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: failure ?? "")
+        }
+    }
+
+    private func folderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder]) -> some View {
+        DisclosureGroup(isExpanded: Binding(
+            get: { expandedFolders.contains(folder.id) },
+            set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } }
+        )) {
+            if bookmarks.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
+            ForEach(bookmarks) { bookmark in
+                bookmarkRow(bookmark, in: folder.id, folders: folders)
+            }
+        } label: {
+            HStack {
+                Label { Text(verbatim: folder.name) } icon: { Image(systemName: "folder") }
+                Spacer()
+                Menu {
+                    Button("Rename Folder", systemImage: "pencil") { editFolderName(folder) }
+                    Button("Delete Folder", systemImage: "trash", role: .destructive) { folderToDelete = folder }
+                } label: {
+                    Label("Folder options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
+            }
+        }
+    }
+
+    private func bookmarkRow(
+        _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
+    ) -> some View {
+        HStack {
+            Button {
+                perform {
+                    let options = try bookmark.login()
+                    address = bookmark.address
+                    nickname = bookmark.nickname
+                    login = options
+                    if bookmark.identity != nil {
+                        identityUID = bookmark.connectionIdentity(fallingBackTo: identityUID)
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(verbatim: bookmark.name)
+                    Text(verbatim: "\(bookmark.nickname) · \(bookmark.address)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Menu {
+                Button("Edit Bookmark") {
+                    perform {
+                        var draft = bookmark
+                        if draft.identity == nil { draft.identity = .init(uid: identityUID) }
+                        editing = Edit(bookmark: draft, login: try bookmark.login(allowMissingPasswords: true))
+                    }
+                }
+                if !folders.isEmpty {
+                    Menu("Move to Folder", systemImage: "folder") {
+                        if folderID != nil {
+                            Button("Ungrouped") { updateFolders { $0.move(bookmark.id, to: nil) } }
+                        }
+                        ForEach(folders.filter { $0.id != folderID }) { folder in
+                            Button {
+                                updateFolders { $0.move(bookmark.id, to: folder.id) }
+                                expandedFolders.insert(folder.id)
+                            } label: { Text(verbatim: folder.name) }
+                        }
+                    }
+                }
+                Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
+            } label: {
+                Label("Bookmark options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private func editFolderName(_ folder: BookmarkFolder?) {
+        folderToRename = folder
+        folderName = folder?.name ?? ""
+        editingFolderName = true
+    }
+
+    private func updateFolders(_ update: (inout BookmarkFolders) -> Void) {
+        perform {
+            var folders = BookmarkFolders.saved(from: folderData)
+            update(&folders)
+            folderData = try JSONEncoder().encode(folders)
+        }
+    }
+
+    private func deleteBookmark(_ bookmark: ServerBookmark) {
+        perform {
+            let encoded = try JSONEncoder().encode(bookmarks.filter { $0.id != bookmark.id })
+            var folders = BookmarkFolders.saved(from: folderData)
+            let updatedFolders = folders.move(bookmark.id, to: nil) ? try JSONEncoder().encode(folders) : nil
+            if bookmark.hasPasswords == true { try BookmarkPasswordStore().remove(bookmark.id) }
+            data = encoded
+            if let updatedFolders { folderData = updatedFolders }
         }
     }
 
