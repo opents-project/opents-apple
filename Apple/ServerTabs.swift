@@ -47,6 +47,7 @@ final class ServerTabs: ObservableObject {
         guard selected.id != tab.id, entries.contains(where: { $0.id == tab.id }) else { return }
         #if os(macOS)
         finishAudioLease(restoreSelection: false)
+        selected.model.audio.handoffAudio(to: tab.model.audio)
         #endif
         selected.model.setTabSelected(false)
         tab.model.setTabSelected(true)

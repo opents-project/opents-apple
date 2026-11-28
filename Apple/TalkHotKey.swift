@@ -3,20 +3,42 @@ import Carbon
 import CoreGraphics
 import Foundation
 
-/// Carbon delivers just this registered shortcut to the application's main event loop.
+/// Keep the Carbon registration stable while the active audio connection changes.
 @MainActor
 final class TalkHotKey {
+    static let shared = TalkHotKey()
+
     private static let signature: OSType = 0x4F545350 // OTSP
-    private static var sequence: UInt32 = 0
     private var registrationID: UInt32 = 0
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private weak var recipient: VoiceAudio?
+    private var pendingStop: Task<Void, Never>?
+    private var held = false
     private var spaceReleaseCheck: Timer?
-    private let changed: (Bool) -> Void
 
-    init(changed: @escaping (Bool) -> Void) { self.changed = changed }
+    private init() {}
 
-    func start() -> Bool {
+    func activate(for audio: VoiceAudio) -> Bool {
+        pendingStop?.cancel()
+        pendingStop = nil
+        recipient = audio
+        return start()
+    }
+
+    func deactivate(for audio: VoiceAudio) {
+        guard recipient === audio else { return }
+        recipient = nil
+        // Audio teardown and setup during a switch run in the same main-actor turn.
+        // Leave the registration in place so the new route can receive the release.
+        pendingStop = Task { [weak self] in
+            guard !Task.isCancelled, let self, self.recipient == nil else { return }
+            self.pendingStop = nil
+            self.stop()
+        }
+    }
+
+    private func start() -> Bool {
         if key != nil { return true }
         let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
@@ -33,17 +55,12 @@ final class TalkHotKey {
                 let owner = Unmanaged<TalkHotKey>.fromOpaque(context).takeUnretainedValue()
                 guard owner.key != nil, identifier.signature == TalkHotKey.signature,
                       identifier.id == owner.registrationID else { return OSStatus(eventNotHandledErr) }
-                if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
-                    owner.changed(false)
-                } else if owner.spaceReleaseCheck == nil {
-                    owner.changed(true)
-                }
+                owner.handle(released: GetEventKind(event) == UInt32(kEventHotKeyReleased))
                 return noErr
             }
         }, kinds.count, kinds, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return false }
-        Self.sequence &+= 1
-        registrationID = Self.sequence
+        registrationID &+= 1
         let id = EventHotKeyID(signature: Self.signature, id: registrationID)
         if RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | shiftKey), id, target,
                                OptionBits(kEventHotKeyExclusive), &key) == noErr {
@@ -54,9 +71,10 @@ final class TalkHotKey {
         return false
     }
 
-    func stop() {
+    private func stop() {
         spaceReleaseCheck?.invalidate()
         spaceReleaseCheck = nil
+        held = false
         if let key { UnregisterEventHotKey(key) }
         key = nil
         if let handler { RemoveEventHandler(handler) }
@@ -69,13 +87,27 @@ final class TalkHotKey {
         if let handler { RemoveEventHandler(handler) }
     }
 
+    private func handle(released: Bool) {
+        if released {
+            spaceReleaseCheck?.invalidate()
+            spaceReleaseCheck = nil
+            held = false
+            recipient?.setShortcutHeld(false)
+        } else if !held {
+            held = true
+            recipient?.setShortcutHeld(true)
+        }
+    }
+
     private func waitForHeldSpaceRelease() {
         guard Self.spaceIsDown else { return }
+        held = true
         let check = Timer(timeInterval: 0.02, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard !Self.spaceIsDown else { return }
                 timer.invalidate()
                 self?.spaceReleaseCheck = nil
+                self?.held = false
             }
         }
         spaceReleaseCheck = check

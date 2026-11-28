@@ -171,6 +171,7 @@ final class VoiceAudio: ObservableObject {
     #if os(macOS)
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
+    private var captureRoute: MacVoiceCaptureRoute?
 
     var hasInputRoute: Bool { installedTap }
     var hasOutputRoute: Bool { player != nil }
@@ -191,6 +192,70 @@ final class VoiceAudio: ObservableObject {
         }
     }
 
+    func handoffAudio(to target: VoiceAudio) {
+        let targetMic = target.resumeMicrophone && MicrophoneCapture.isAuthorized
+        guard tabSelected, !target.tabSelected, target.engine == nil,
+              let engine, engine.isRunning, let player, let targetVoice = target.voice,
+              installedTap == targetMic,
+              devices.preferred == MacDeviceSelection().preferred else { return }
+
+        // Stop submitting or playing the old connection before changing either route.
+        tabSelected = false
+        resumeMicrophone = microphone
+        gate.configure(held: false, threshold: nil)
+        captureRoute?.replace(nil)
+        voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
+        playbackPump?.stop()
+        player.stop()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        deviceMonitor = nil
+
+        target.tabSelected = true
+        target.engine = engine
+        target.player = player
+        target.installedTap = installedTap
+        target.microphone = targetMic
+        target.output = target.requestedOutput
+        target.standardInput = standardInput
+        target.message = standardInput ? String(localized: "Voice processing unavailable. Using standard microphone input.") : nil
+        target.devices = devices
+        target.captureRoute = captureRoute
+        target.gate = CaptureGate()
+        captureRoute?.replace(.init(voice: targetVoice, gate: target.gate))
+
+        self.engine = nil
+        self.player = nil
+        installedTap = false
+        microphone = false
+        output = false
+        captureRoute = nil
+        playbackPump = nil
+        playbackMeter = PlaybackQueueMeter()
+        devices.actual = [:]
+        resetTalkControls()
+
+        let shortcutEnabled = UserDefaults.standard.bool(forKey: "globalTalkShortcut")
+        if target.globalShortcut != shortcutEnabled { target.globalShortcut = shortcutEnabled }
+        player.volume = target.output ? 1 : 0
+        target.startPlayback(player, voice: targetVoice)
+        target.publishDevices()
+        target.observeMacAudio(engine)
+    }
+
+    private func observeMacAudio(_ engine: AVAudioEngine) {
+        if deviceMonitor == nil {
+            deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
+        }
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) {
+            [weak self, weak engine] _ in
+            Task { @MainActor in
+                guard let self, let engine, self.engine === engine else { return }
+                self.configure(mic: self.microphone, play: self.output)
+            }
+        }
+    }
+
     @Published var globalShortcut = UserDefaults.standard.bool(forKey: "globalTalkShortcut") {
         didSet {
             UserDefaults.standard.set(globalShortcut, forKey: "globalTalkShortcut")
@@ -198,9 +263,9 @@ final class VoiceAudio: ObservableObject {
         }
     }
     @Published private(set) var shortcutUnavailable = false
-    private lazy var hotKey = TalkHotKey { [weak self] held in
-        self?.shortcutHeld = held
-        self?.updateTransmission()
+    func setShortcutHeld(_ held: Bool) {
+        shortcutHeld = held
+        updateTransmission()
     }
     #endif
 
@@ -212,9 +277,9 @@ final class VoiceAudio: ObservableObject {
         shortcutHeld = false
         #if os(macOS)
         if tabSelected && channelAllowsTransmission && globalShortcut && microphone && output && !voiceActivated {
-            shortcutUnavailable = !hotKey.start()
+            shortcutUnavailable = !TalkHotKey.shared.activate(for: self)
         } else {
-            hotKey.stop()
+            TalkHotKey.shared.deactivate(for: self)
             shortcutUnavailable = false
         }
         #endif
@@ -357,6 +422,8 @@ final class VoiceAudio: ObservableObject {
         previous?.stop()
         engine = nil
         #if os(macOS)
+        captureRoute?.replace(nil)
+        captureRoute = nil
         devices.actual = [:]
         #endif
         microphone = false
@@ -423,10 +490,18 @@ final class VoiceAudio: ObservableObject {
         if processing { try engine.inputNode.setVoiceProcessingEnabled(true) }
         try bind(engine)
         if mic {
+            #if os(macOS)
+            let route = MacVoiceCaptureRoute(voice: voice, gate: gate)
+            try MicrophoneCapture.install(on: engine) { buffer, converter in
+                route.receive(buffer, converter: converter)
+            }
+            captureRoute = route
+            #else
             try MicrophoneCapture.install(on: engine) { [gate] buffer, converter in
                 let epoch = voice.captureEpoch()
                 gate.consume(buffer, converter: converter, epoch: epoch) { voice.submitPcm(epoch: epoch, samples: $0) }
             }
+            #endif
             installedTap = true
         }
         engine.connect(player, to: engine.mainMixerNode, format: stereo)
@@ -441,16 +516,16 @@ final class VoiceAudio: ObservableObject {
         player.volume = play ? 1 : 0
         startPlayback(player, voice: voice)
         publishDevices()
+        #if os(macOS)
+        observeMacAudio(engine)
+        #else
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
-                #if os(iOS)
                 self.recoverEngine(engine, inputFormat: inputFormat, voice: voice)
-                #else
-                self.configure(mic: self.microphone, play: self.output)
-                #endif
             }
         }
+        #endif
     }
 
     private func startPlayback(_ player: AVAudioPlayerNode, voice: Voice) {
@@ -461,3 +536,33 @@ final class VoiceAudio: ObservableObject {
         pump.start()
     }
 }
+
+#if os(macOS)
+// A tap can finish on its original connection while the main actor changes routes.
+// Each route has its own gate, which is closed before it is detached.
+private final class MacVoiceCaptureRoute: @unchecked Sendable {
+    struct Target {
+        let voice: Voice
+        let gate: CaptureGate
+    }
+
+    private let lock = NSLock()
+    private var target: Target?
+
+    init(voice: Voice, gate: CaptureGate) {
+        target = Target(voice: voice, gate: gate)
+    }
+
+    func replace(_ target: Target?) {
+        lock.withLock { self.target = target }
+    }
+
+    func receive(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
+        guard let target = lock.withLock({ self.target }) else { return }
+        let epoch = target.voice.captureEpoch()
+        target.gate.consume(buffer, converter: converter, epoch: epoch) {
+            target.voice.submitPcm(epoch: epoch, samples: $0)
+        }
+    }
+}
+#endif
