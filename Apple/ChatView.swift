@@ -165,7 +165,7 @@ private struct ChatTranscript: View {
                         ForEach(lines) { line in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: line.sender).font(.caption).foregroundStyle(.secondary)
-                                Text(verbatim: line.text).textSelection(.enabled)
+                                Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
                             }
                         }
                     }
