@@ -1,6 +1,166 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Couldn’t Change Channel Subscription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改频道订阅"
+          }
+        }
+      }
+    },
+    "Channel Subscriptions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "频道订阅"
+          }
+        }
+      }
+    },
+    "Subscription": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅状态"
+          }
+        }
+      }
+    },
+    "Subscribed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已订阅"
+          }
+        }
+      }
+    },
+    "Not subscribed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未订阅"
+          }
+        }
+      }
+    },
+    "Subscribe": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅频道"
+          }
+        }
+      }
+    },
+    "Unsubscribe": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消订阅频道"
+          }
+        }
+      }
+    },
+    "Subscribe to Channel and Subchannels": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "订阅此频道及子频道"
+          }
+        }
+      }
+    },
+    "Unsubscribe from Channel and Subchannels": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消订阅此频道及子频道"
+          }
+        }
+      }
+    },
+    "Member count unavailable. Channel not subscribed.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未订阅此频道，无法获取成员人数。"
+          }
+        }
+      }
+    },
+    "The server denied this subscription change (permission ID: %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改订阅（权限编号：%@）。"
+          }
+        }
+      }
+    },
+    "The server denied this subscription change.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改订阅。"
+          }
+        }
+      }
+    },
+    "The server declined the subscription change: %@ (error code: %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改订阅：%1$@（错误编号：%2$@）。"
+          }
+        }
+      }
+    },
+    "The server did not confirm all subscription changes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认全部订阅更改。"
+          }
+        }
+      }
+    },
+    "A subscription change is already in progress.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更改频道订阅。"
+          }
+        }
+      }
+    },
+    "This channel is no longer available.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此频道已不可用。"
+          }
+        }
+      }
+    },
     "Load invite link": {
       "localizations": {
         "zh-Hans": {

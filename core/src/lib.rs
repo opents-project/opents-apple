@@ -1,5 +1,7 @@
 mod app_metadata;
 mod channel_management;
+mod channel_subscriptions;
+pub use channel_subscriptions::SubscriptionFailure;
 mod chat;
 pub use channel_management::{ChannelCapacity, ChannelChange, ChannelLifetime, ManagedCodec};
 mod files;
@@ -169,6 +171,7 @@ pub struct Session {
     file_requests: mpsc::Sender<files::Request>,
     joins: mpsc::Sender<JoinRequest>,
     channel_changes: mpsc::Sender<channel_management::Request>,
+    subscription_changes: mpsc::Sender<channel_subscriptions::Request>,
     away_requests: mpsc::Sender<AwayRequest>,
     nickname_requests: mpsc::Sender<NicknameRequest>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
@@ -216,6 +219,7 @@ impl Session {
         let worker_inbox = inbox.clone();
         let (messages, chat_requests) = mpsc::channel(1);
         let (channel_changes, changes) = mpsc::channel(1);
+        let (subscription_changes, subscription_receiver) = mpsc::channel(1);
         let (away_requests, away_receiver) = mpsc::channel(1);
         let (nickname_requests, nickname_receiver) = mpsc::channel(1);
         let (group_requests, group_receiver) = mpsc::channel(1);
@@ -239,6 +243,7 @@ impl Session {
                         closed,
                         requests,
                         changes,
+                        subscription_receiver,
                         away_receiver,
                         nickname_receiver,
                         chat_requests,
@@ -270,6 +275,7 @@ impl Session {
             file_requests,
             joins,
             channel_changes,
+            subscription_changes,
             away_requests,
             nickname_requests,
             stop: Mutex::new(Some(stop)),
@@ -355,6 +361,28 @@ impl Session {
         result
             .await
             .unwrap_or_else(|_| Some("Connection closed".into()))
+    }
+
+    pub async fn change_channel_subscription(
+        &self,
+        channel: u64,
+        subtree: bool,
+        subscribed: bool,
+        generation: u64,
+    ) -> Option<SubscriptionFailure> {
+        let (reply, result) = oneshot::channel();
+        let request = channel_subscriptions::Request {
+            channel,
+            subtree,
+            subscribed,
+            generation,
+            reply,
+        };
+        match self.subscription_changes.try_send(request) {
+            Ok(()) => result.await.unwrap_or(Some(SubscriptionFailure::Interrupted)),
+            Err(mpsc::error::TrySendError::Full(_)) => Some(SubscriptionFailure::Busy),
+            Err(mpsc::error::TrySendError::Closed(_)) => Some(SubscriptionFailure::Interrupted),
+        }
     }
 
     /// Some(reason) sets Away, including an empty reason. None clears Away.
@@ -507,6 +535,7 @@ async fn run(
     mut closed: oneshot::Receiver<()>,
     mut requests: mpsc::Receiver<JoinRequest>,
     mut changes: mpsc::Receiver<channel_management::Request>,
+    mut subscription_receiver: mpsc::Receiver<channel_subscriptions::Request>,
     mut away_receiver: mpsc::Receiver<AwayRequest>,
     mut nickname_receiver: mpsc::Receiver<NicknameRequest>,
     mut chat_requests: mpsc::Receiver<chat::SendRequest>,
@@ -570,6 +599,10 @@ async fn run(
     let mut editing: Option<(tsclientlib::MessageHandle, oneshot::Sender<Option<String>>)> = None;
     let edit_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(edit_deadline);
+    let mut subscription_policy = channel_subscriptions::Policy::default();
+    let mut pending_subscription: Option<channel_subscriptions::Pending> = None;
+    let subscription_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(subscription_deadline);
     let mut pending_away: Option<(String, AwayRequest)> = None;
     let mut away_sequence = 0u64;
     let mut confirmed_away = None;
@@ -697,6 +730,25 @@ async fn run(
                 }
                 continue;
             }
+            _ = &mut subscription_deadline, if pending_subscription.is_some() => {
+                if let Some(pending) = pending_subscription.take() {
+                    pending.finish(&con, &mut subscription_policy, Some(SubscriptionFailure::NotConfirmed));
+                }
+                continue;
+            }
+            Some(request) = subscription_receiver.recv() => {
+                if !connected || request.generation != audio_generation {
+                    let _ = request.reply.send(Some(SubscriptionFailure::Interrupted));
+                } else if pending_subscription.is_some() {
+                    let _ = request.reply.send(Some(SubscriptionFailure::Busy));
+                } else {
+                    pending_subscription = request.start(&mut con, &mut subscription_policy);
+                    if pending_subscription.is_some() {
+                        subscription_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                    }
+                }
+                continue;
+            }
             _ = &mut away_deadline, if pending_away.is_some() => {
                 if let Some((_, request)) = pending_away.take() {
                     let _ = request.reply.send(Some("The server did not confirm the away status change.".into()));
@@ -821,9 +873,8 @@ async fn run(
                 let key = format!("ts3:{}:{}", server.public_key.get_uid(), server.id);
                 files.set_server_key(&key);
                 inbox.lock().unwrap().set_server(key.clone());
+                subscription_policy.connect(&mut con, &key).map_err(|e| e.to_string())?;
                 server_key = Some(key);
-                let subscription = server.set_subscribed(true);
-                subscription.send(&mut con).map_err(|e| e.to_string())?;
             }
             StreamItem::MessageEvent(
                 message @ (InMessage::ServerGroupPermList(_)
@@ -945,6 +996,34 @@ async fn run(
                     }
                 }
             }
+            StreamItem::MessageResult(handle, result)
+                if pending_subscription.as_ref().is_some_and(|p| p.handle == handle) =>
+            {
+                if let Some(mut pending) = pending_subscription.take() {
+                    match result {
+                        Ok(_) => {
+                            pending.accepted = true;
+                            pending_subscription = Some(pending);
+                            // The server can acknowledge a batch while leaving some
+                            // channels unchanged, without supplying per-channel errors.
+                            subscription_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
+                        }
+                        Err(error) => {
+                            let failure = if error.error == tsclientlib::TsError::PermissionsClientInsufficient {
+                                SubscriptionFailure::PermissionDenied {
+                                    permission: error.missing_permission.map(|permission| permission.0),
+                                }
+                            } else {
+                                SubscriptionFailure::ServerRejected {
+                                    code: error.error as u32,
+                                    reason: error.error.to_string(),
+                                }
+                            };
+                            pending.finish(&con, &mut subscription_policy, Some(failure));
+                        }
+                    }
+                }
+            }
             StreamItem::MessageEvent(InMessage::CommandError(errors)) => {
                 let Some((code, _)) = &pending_away else { continue };
                 // Non-numeric return codes are delivered as CommandError messages by tsclientlib.
@@ -968,6 +1047,7 @@ async fn run(
                 continue;
             }
             StreamItem::BookEvents(events) if ready => {
+                subscription_policy.observe(&mut con, &events);
                 if let Some(p) = &mut pending_group {
                     p.observe_book_events(&events);
                 }
@@ -993,6 +1073,9 @@ async fn run(
                 }
                 if let Some((_, reply)) = editing.take() {
                     let _ = reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(pending) = pending_subscription.take() {
+                    pending.finish(&con, &mut subscription_policy, Some(SubscriptionFailure::Interrupted));
                 }
                 if let Some((_, request)) = pending_away.take() {
                     let _ = request.reply.send(Some("Connection interrupted".into()));
@@ -1027,7 +1110,13 @@ async fn run(
             }
             _ => continue,
         }
+        if pending_subscription.as_ref().is_some_and(|pending| pending.confirmed(&con)) {
+            if let Some(pending) = pending_subscription.take() {
+                pending.finish(&con, &mut subscription_policy, None);
+            }
+        }
         let book = con.get_state().map_err(|e| e.to_string())?;
+        let current_channel = channel_subscriptions::current_channel(book);
         let mut members = std::collections::HashMap::<_, Vec<RoomMember>>::new();
         for client in book.clients.values() {
             let mut server_groups: Vec<_> = client
@@ -1100,7 +1189,11 @@ async fn run(
             .channels
             .values()
             .map(|room| {
-                let member_details = members.remove(&room.id).unwrap_or_default();
+                let member_details = if room.subscribed || Some(room.id) == current_channel {
+                    members.remove(&room.id).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 Room {
                     id: room.id.0,
                     parent: room.parent.0,
@@ -1122,7 +1215,6 @@ async fn run(
             })
             .collect();
         let self_client = book.clients.get(&book.own_client);
-        let current_channel = self_client.map(|me| me.channel);
         let mut peer_ids: Vec<_> = book
             .clients
             .values()

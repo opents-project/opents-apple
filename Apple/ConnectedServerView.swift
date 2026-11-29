@@ -510,6 +510,13 @@ struct ConnectedServerView: View {
             Button("Join") { model.join(room, password: password); password = "" }
             Button("Cancel", role: .cancel) { password = "" }
         } message: { Text($0.name) }
+        .alert("Couldn’t Change Channel Subscription", isPresented: Binding {
+            tabSelected && model.subscriptionError != nil
+        } set: { visible in
+            if !visible { model.subscriptionError = nil }
+        }) {
+            Button("OK") { model.subscriptionError = nil }
+        } message: { Text(model.subscriptionError ?? "") }
         .alert("Couldn’t Join Channel", isPresented: showingJoinError) {
             Button("OK") { model.joinError = nil }
         } message: { Text(model.joinError ?? "") }
@@ -800,6 +807,38 @@ struct ConnectedServerView: View {
         }
     }
 
+    @ViewBuilder private func channelSubscriptionMenu(_ room: Room) -> some View {
+        let hasSubchannels = model.hasSubchannels(room.id)
+        let isCurrent = room.id == model.currentChannel
+        let generation = model.generation
+        if !isCurrent || hasSubchannels {
+            Menu {
+                if !isCurrent {
+                    if room.subscribed {
+                        Button("Unsubscribe", systemImage: "eye.slash") {
+                            model.changeChannelSubscription(room.id, subtree: false, subscribed: false, generation: generation)
+                        }
+                    } else {
+                        Button("Subscribe", systemImage: "eye") {
+                            model.changeChannelSubscription(room.id, subtree: false, subscribed: true, generation: generation)
+                        }
+                    }
+                }
+                if hasSubchannels {
+                    Button("Subscribe to Channel and Subchannels", systemImage: "eye") {
+                        model.changeChannelSubscription(room.id, subtree: true, subscribed: true, generation: generation)
+                    }
+                    Button("Unsubscribe from Channel and Subchannels", systemImage: "eye.slash") {
+                        model.changeChannelSubscription(room.id, subtree: true, subscribed: false, generation: generation)
+                    }
+                }
+            } label: {
+                Label("Channel Subscriptions", systemImage: "eye")
+            }
+            .disabled(model.reconnecting || model.changingSubscription)
+        }
+    }
+
     private func channelRowActions(_ room: Room) -> some View {
         let generation = model.generation
         func liveRoom() -> Room? {
@@ -813,6 +852,7 @@ struct ConnectedServerView: View {
                 }
                 .disabled(model.joining || model.reconnecting)
             }
+            channelSubscriptionMenu(room)
             Button("Edit channel", systemImage: "pencil") {
                 guard let room = liveRoom() else { return }
                 editorTarget = ChannelEditorTarget(parent: room.parent, room: room, generation: generation)
@@ -950,6 +990,7 @@ struct ConnectedServerView: View {
                 } else {
                     Button("Join Channel") { requestJoin(room) }.disabled(model.joining || model.reconnecting)
                 }
+                channelSubscriptionMenu(room)
                 ChannelDescription(model: model, room: room).id(room.id)
                 Button("Channel files", systemImage: "folder") { openChannelFiles(room) }
                     .disabled(model.reconnecting || model.fileSession == nil)
@@ -957,6 +998,13 @@ struct ConnectedServerView: View {
                     LabeledContent("Audio codec", value: room.codec.replacingOccurrences(of: "Opus", with: "Opus "))
                     if !room.audioSupported { Label("Audio unavailable for this codec", systemImage: "speaker.slash") }
                     LabeledContent("Channel type", value: NSLocalizedString(room.kind, comment: "Channel type"))
+                    LabeledContent("Subscription") {
+                        if room.subscribed || model.currentChannel == room.id {
+                            Text("Subscribed")
+                        } else {
+                            Text("Not subscribed")
+                        }
+                    }
                     LabeledContent("Maximum clients") {
                         switch room.capacity {
                         case .unlimited: Text("Unlimited")

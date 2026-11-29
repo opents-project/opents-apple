@@ -58,6 +58,8 @@ final class ServerModel: ObservableObject {
     @Published private(set) var currentChannel: UInt64?
     @Published private(set) var joining = false
     @Published var joinError: String?
+    @Published private(set) var changingSubscription = false
+    @Published var subscriptionError: String?
     @Published private(set) var chat = ChatState()
     @Published private(set) var chatSending: ChatConversation?
     @Published private(set) var chatErrors: [ChatConversation: String] = [:]
@@ -183,10 +185,14 @@ final class ServerModel: ObservableObject {
 
     var currentRoom: Room? { currentChannel.flatMap { room($0) } }
 
-    func room(_ id: UInt64) -> Room? {
-        func lookup(_ nodes: [ChannelNode]) -> Room? {
+    func room(_ id: UInt64) -> Room? { channelNode(id)?.room }
+
+    func hasSubchannels(_ id: UInt64) -> Bool { channelNode(id)?.children?.isEmpty == false }
+
+    private func channelNode(_ id: UInt64) -> ChannelNode? {
+        func lookup(_ nodes: [ChannelNode]) -> ChannelNode? {
             for node in nodes {
-                if node.id == id { return node.room }
+                if node.id == id { return node }
                 if let children = node.children, let match = lookup(children) { return match }
             }
             return nil
@@ -237,6 +243,21 @@ final class ServerModel: ObservableObject {
         let failure = await target.changeNickname(nickname: name, generation: expected)
         if failure == nil, session === target, generation == expected { nickname = name }
         return failure
+    }
+
+    func changeChannelSubscription(_ channel: UInt64, subtree: Bool, subscribed: Bool, generation expected: UInt64) {
+        guard tabSelected, let session = connectedSession, generation == expected,
+              !changingSubscription, room(channel) != nil else { return }
+        changingSubscription = true
+        subscriptionError = nil
+        Task {
+            let failure = await session.changeChannelSubscription(channel: channel, subtree: subtree,
+                                                                  subscribed: subscribed, generation: expected)
+            guard self.session === session else { return }
+            changingSubscription = false
+            guard generation == expected, !reconnecting, tabSelected else { return }
+            subscriptionError = failure?.userMessage
+        }
     }
 
     func join(_ room: Room, password: String = "") {
@@ -394,6 +415,8 @@ final class ServerModel: ObservableObject {
         audio.voiceActivated = false
         joining = false
         joinError = nil
+        changingSubscription = false
+        subscriptionError = nil
         currentChannel = nil
         observer?.cancel()
         observer = nil
@@ -419,6 +442,30 @@ extension JoinFailure {
             return String(localized: "The server declined the channel change: \(reason) (error code: \(String(code))).")
         case .other(let message):
             return NSLocalizedString(message, comment: "Channel error")
+        }
+    }
+}
+
+extension SubscriptionFailure {
+    var userMessage: String {
+        switch self {
+        case .permissionDenied(let permission):
+            if let permission {
+                return String(localized: "The server denied this subscription change (permission ID: \(String(permission))).")
+            }
+            return String(localized: "The server denied this subscription change.")
+        case .serverRejected(let code, let reason):
+            return String(localized: "The server declined the subscription change: \(reason) (error code: \(String(code))).")
+        case .notConfirmed:
+            return String(localized: "The server did not confirm all subscription changes.")
+        case .interrupted:
+            return String(localized: "Connection interrupted")
+        case .busy:
+            return String(localized: "A subscription change is already in progress.")
+        case .unavailable:
+            return String(localized: "This channel is no longer available.")
+        case .other(let message):
+            return NSLocalizedString(message, comment: "Channel subscription error")
         }
     }
 }

@@ -191,8 +191,8 @@ struct ChannelRows: View {
                     }
                 } else {
                     Text(verbatim: "—").foregroundStyle(.secondary)
-                        .accessibilityLabel("Member count unavailable")
-                        .help("Member count unavailable")
+                        .accessibilityLabel("Member count unavailable. Channel not subscribed.")
+                        .help("Member count unavailable. Channel not subscribed.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
