@@ -225,7 +225,9 @@ final class ServerModel: ObservableObject {
     }
 
     private func refreshTransmission() {
-        audio.setChannelAllowsTransmission(!reconnecting && !joining && currentRoom?.audioSupported == true)
+        let room = currentRoom
+        let allowed = room?.audioSupported == true && room?.localMemberHasTalkPower == true
+        audio.setChannelAllowsTransmission(!reconnecting && !joining && allowed)
     }
 
     func readChannelDescription(_ id: UInt64) async -> String? {

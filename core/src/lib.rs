@@ -21,6 +21,8 @@ pub use permissions::{
 mod receive_audio;
 mod server_log;
 pub use server_log::ServerLogResponse;
+mod talk_power;
+pub use talk_power::{TalkPowerChange, TalkPowerFailure};
 mod voice;
 pub use chat::{ChatLine, ChatScope, ClientPoke};
 use futures::StreamExt;
@@ -51,6 +53,9 @@ pub struct RoomMember {
     pub is_self: bool,
     pub uid: Option<String>,
     pub away_message: Option<String>,
+    pub talk_power: i32,
+    pub talk_power_granted: bool,
+    pub talk_power_request: Option<String>,
     pub server_groups: Vec<ListedGroup>,
     pub channel_group: Option<ListedGroup>,
     pub client_version: Option<String>,
@@ -79,6 +84,7 @@ pub struct Room {
     pub password_required: bool,
     pub description: Option<String>,
     pub capacity: Option<ChannelCapacity>,
+    pub needed_talk_power: Option<i32>,
 }
 
 #[derive(Clone, Default, uniffi::Record)]
@@ -174,6 +180,7 @@ pub struct Session {
     subscription_changes: mpsc::Sender<channel_subscriptions::Request>,
     away_requests: mpsc::Sender<AwayRequest>,
     nickname_requests: mpsc::Sender<NicknameRequest>,
+    talk_power_requests: mpsc::Sender<talk_power::Request>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -222,6 +229,7 @@ impl Session {
         let (subscription_changes, subscription_receiver) = mpsc::channel(1);
         let (away_requests, away_receiver) = mpsc::channel(1);
         let (nickname_requests, nickname_receiver) = mpsc::channel(1);
+        let (talk_power_requests, talk_power_receiver) = mpsc::channel(1);
         let (group_requests, group_receiver) = mpsc::channel(1);
         let (log_requests, log_receiver) = mpsc::channel(1);
         let (member_details, member_details_rx) = watch::channel(None);
@@ -246,6 +254,7 @@ impl Session {
                         subscription_receiver,
                         away_receiver,
                         nickname_receiver,
+                        talk_power_receiver,
                         chat_requests,
                         group_receiver,
                         log_receiver,
@@ -278,6 +287,7 @@ impl Session {
             subscription_changes,
             away_requests,
             nickname_requests,
+            talk_power_requests,
             stop: Mutex::new(Some(stop)),
         })
     }
@@ -405,6 +415,21 @@ impl Session {
             return Some("Unable to queue the nickname change.".into());
         }
         result.await.unwrap_or_else(|_| Some("Connection closed".into()))
+    }
+
+    pub async fn change_talk_power(
+        &self,
+        change: TalkPowerChange,
+        channel: u64,
+        generation: u64,
+    ) -> Option<TalkPowerFailure> {
+        let (reply, result) = oneshot::channel();
+        let request = talk_power::Request { change, channel, generation, reply };
+        match self.talk_power_requests.try_send(request) {
+            Ok(()) => result.await.unwrap_or(Some(TalkPowerFailure::Interrupted)),
+            Err(mpsc::error::TrySendError::Full(_)) => Some(TalkPowerFailure::Busy),
+            Err(mpsc::error::TrySendError::Closed(_)) => Some(TalkPowerFailure::Interrupted),
+        }
     }
 
     pub async fn join_channel(&self, channel: u64, password: String) -> Option<JoinFailure> {
@@ -538,6 +563,7 @@ async fn run(
     mut subscription_receiver: mpsc::Receiver<channel_subscriptions::Request>,
     mut away_receiver: mpsc::Receiver<AwayRequest>,
     mut nickname_receiver: mpsc::Receiver<NicknameRequest>,
+    mut talk_power_receiver: mpsc::Receiver<talk_power::Request>,
     mut chat_requests: mpsc::Receiver<chat::SendRequest>,
     mut group_receiver: mpsc::Receiver<group_management::Request>,
     mut log_receiver: mpsc::Receiver<server_log::Request>,
@@ -611,6 +637,9 @@ async fn run(
     let mut pending_nickname: Option<PendingNickname> = None;
     let nickname_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(nickname_deadline);
+    let mut pending_talk_power: Option<talk_power::Pending> = None;
+    let talk_power_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(talk_power_deadline);
     let mut pending = None;
     let join_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(join_deadline);
@@ -805,6 +834,25 @@ async fn run(
                         nickname_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                     }
                     Err(error) => { let _ = request.reply.send(Some(error.to_string())); }
+                }
+                continue;
+            }
+            _ = &mut talk_power_deadline, if pending_talk_power.is_some() => {
+                if let Some(change) = pending_talk_power.take() {
+                    change.finish(Some(TalkPowerFailure::NotConfirmed));
+                }
+                continue;
+            }
+            Some(request) = talk_power_receiver.recv() => {
+                if !connected || request.generation != audio_generation {
+                    let _ = request.reply.send(Some(TalkPowerFailure::Interrupted));
+                } else if pending_talk_power.is_some() {
+                    let _ = request.reply.send(Some(TalkPowerFailure::Busy));
+                } else {
+                    pending_talk_power = request.start(&mut con);
+                    if pending_talk_power.is_some() {
+                        talk_power_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                    }
                 }
                 continue;
             }
@@ -1024,6 +1072,14 @@ async fn run(
                     }
                 }
             }
+            StreamItem::MessageResult(handle, result)
+                if pending_talk_power.as_ref().is_some_and(|change| change.handle == handle) =>
+            {
+                match result {
+                    Ok(()) => pending_talk_power.as_mut().unwrap().accepted = true,
+                    Err(error) => pending_talk_power.take().unwrap().finish(Some(talk_power::server_failure(error))),
+                }
+            }
             StreamItem::MessageEvent(InMessage::CommandError(errors)) => {
                 let Some((code, _)) = &pending_away else { continue };
                 // Non-numeric return codes are delivered as CommandError messages by tsclientlib.
@@ -1082,6 +1138,9 @@ async fn run(
                 }
                 if let Some(change) = pending_nickname.take() {
                     let _ = change.request.reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(change) = pending_talk_power.take() {
+                    change.finish(Some(TalkPowerFailure::Interrupted));
                 }
                 if let Some(mut p) = pending_group.take() {
                     p.fail("Connection interrupted");
@@ -1145,6 +1204,9 @@ async fn run(
                 } else {
                     client.away_message.clone()
                 },
+                talk_power: client.talk_power,
+                talk_power_granted: client.talk_power_granted,
+                talk_power_request: client.talk_power_request.as_ref().map(|request| request.message.clone()),
                 server_groups,
                 channel_group: (channel_group.0 != 0).then(|| ListedGroup {
                     kind: GroupKind::Channel,
@@ -1211,6 +1273,7 @@ async fn run(
                     password_required: room.has_password.unwrap_or(false),
                     description: room.optional_data.as_ref().map(|data| data.description.clone()),
                     capacity: room.client_limit().map(ChannelCapacity::from_book),
+                    needed_talk_power: room.needed_talk_power,
                 }
             })
             .collect();
@@ -1245,6 +1308,9 @@ async fn run(
         }) {
             let change = pending_nickname.take().unwrap();
             let _ = change.request.reply.send(None);
+        }
+        if let Some(result) = pending_talk_power.as_ref().and_then(|change| change.observed(book)) {
+            pending_talk_power.take().unwrap().finish(result);
         }
     }
     if con.get_state().is_ok() {

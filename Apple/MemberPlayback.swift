@@ -251,6 +251,22 @@ private struct MemberRow: View {
                     .foregroundStyle(.green)
                     .fixedSize()
             }
+            if let request = member.talkPowerRequest {
+                Label("Talk Power Requested", systemImage: "hand.raised.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help(request.isEmpty ? Text("Talk Power Requested") : Text(verbatim: request))
+                    .accessibilityValue(Text(verbatim: request))
+            } else if member.talkPowerGranted {
+                Label("Talk Power Granted", systemImage: "mic.badge.plus")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help("Talk Power Granted")
+            }
             if member.isSelf && !audio.microphone {
                 Image(systemName: "mic.slash.fill")
                     .font(.caption2)
@@ -361,6 +377,12 @@ struct ServerMemberDetails: View {
                 LabeledContent("Channel", value: channel)
                 if let away = member.awayMessage {
                     LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
+                }
+                if let request = member.talkPowerRequest {
+                    LabeledContent("Talk Power Requested") { Text(verbatim: request.isEmpty ? "—" : request) }
+                }
+                if member.talkPowerGranted {
+                    Label("Talk Power Granted", systemImage: "mic.badge.plus").foregroundStyle(.secondary)
                 }
                 let clientVersion = member.opentsVersion.map { "OpenTS \($0)" } ?? member.clientVersion
                 if let version = clientVersion, !version.isEmpty {

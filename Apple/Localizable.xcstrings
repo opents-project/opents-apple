@@ -6643,6 +6643,156 @@
         }
       }
     },
+    "Request Talk Power": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "申请发言权"
+          }
+        }
+      }
+    },
+    "Cancel Talk Power Request": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消发言申请"
+          }
+        }
+      }
+    },
+    "Grant Talk Power": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授予发言权"
+          }
+        }
+      }
+    },
+    "Revoke Talk Power": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤回发言权"
+          }
+        }
+      }
+    },
+    "Talk Power Requested": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已申请发言"
+          }
+        }
+      }
+    },
+    "Talk Power Granted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已获准发言"
+          }
+        }
+      }
+    },
+    "Required talk power": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发言所需等级"
+          }
+        }
+      }
+    },
+    "Reason (optional)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原因（可选）"
+          }
+        }
+      }
+    },
+    "Talk power required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需先获得发言权"
+          }
+        }
+      }
+    },
+    "Couldn’t Change Talk Power": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更改发言权"
+          }
+        }
+      }
+    },
+    "The server denied this talk power change (permission ID: %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改发言权（权限编号：%@）。"
+          }
+        }
+      }
+    },
+    "The server denied this talk power change.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改发言权。"
+          }
+        }
+      }
+    },
+    "The server declined the talk power change: %@ (error code: %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更改发言权：%@（错误码：%@）。"
+          }
+        }
+      }
+    },
+    "The server did not confirm the talk power change.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认发言权更改。"
+          }
+        }
+      }
+    },
+    "A talk power change is already in progress.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在更改发言权。"
+          }
+        }
+      }
+    },
     "Member is no longer available": {
       "localizations": {
         "zh-Hans": {

@@ -33,6 +33,9 @@ struct ConnectedServerView: View {
     @State private var showingIdentity = false
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
+    @State private var talkPowerRequestTarget: TalkPowerTarget?
+    @State private var talkPowerChanging = false
+    @State private var talkPowerError: TalkPowerFailure?
     @State private var lockedRoom: Room?
     @State private var password = ""
     #if os(macOS)
@@ -351,16 +354,19 @@ struct ConnectedServerView: View {
             if !available {
                 awayTarget = nil
                 nicknameTarget = nil
+                talkPowerRequestTarget = nil
             }
         }
         .onChange(of: model.generation) { _, generation in
             if let awayTarget, awayTarget.generation != generation { self.awayTarget = nil }
             if let nicknameTarget, nicknameTarget.generation != generation { self.nicknameTarget = nil }
+            if let talkPowerRequestTarget, talkPowerRequestTarget.generation != generation { self.talkPowerRequestTarget = nil }
             if let pokeTarget, pokeTarget.member.generation != generation { self.pokeTarget = nil }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, session in
             if let awayTarget, ObjectIdentifier(awayTarget.session) != session { self.awayTarget = nil }
             if let nicknameTarget, ObjectIdentifier(nicknameTarget.session) != session { self.nicknameTarget = nil }
+            if let talkPowerRequestTarget, ObjectIdentifier(talkPowerRequestTarget.session) != session { self.talkPowerRequestTarget = nil }
             if let pokeTarget, ObjectIdentifier(pokeTarget.session) != session { self.pokeTarget = nil }
         }
         .sheet(item: $awayTarget) { target in
@@ -375,6 +381,24 @@ struct ConnectedServerView: View {
                 return await model.changeNickname(name, session: target.session, generation: target.generation)
             }
         }
+        .onChange(of: model.currentChannel) { _, channel in
+            if let talkPowerRequestTarget, talkPowerRequestTarget.channel != channel {
+                self.talkPowerRequestTarget = nil
+            }
+        }
+        .sheet(item: $talkPowerRequestTarget) { target in
+            TalkPowerRequestView { reason in
+                guard talkPowerRequestTarget?.id == target.id else { return .interrupted }
+                return await changeTalkPower(.request(reason: reason), in: target)
+            }
+        }
+        .alert("Couldn’t Change Talk Power", isPresented: Binding(get: { isSelectedConnection && talkPowerError != nil }, set: { visible in
+            if !visible { talkPowerError = nil }
+        }), presenting: talkPowerError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { error in
+            Text(verbatim: error.userMessage)
+        }
         .sheet(item: $editorTarget) { target in
             ChannelManagementView(model: model, target: target)
         }
@@ -382,6 +406,8 @@ struct ConnectedServerView: View {
             if !selected {
                 fileTarget = nil
                 pokeTarget = nil
+                talkPowerRequestTarget = nil
+                talkPowerError = nil
             }
         }
         .onChange(of: model.fileSession.map(ObjectIdentifier.init)) { _, session in
@@ -666,6 +692,7 @@ struct ConnectedServerView: View {
                             if findMember(target) != nil { playbackTarget = target }
                         }
                     }
+                    memberTalkPowerAction(member, in: match.room)
                     #if os(macOS)
                     if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
                         let target = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)
@@ -911,6 +938,7 @@ struct ConnectedServerView: View {
                     .disabled(!canEditSelf)
                 Button("Change Nickname", systemImage: "pencil", action: editNickname)
                     .disabled(!canEditSelf)
+                selfTalkPowerAction
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 if model.connectedSession != nil {
                     ServerInviteCopyButton(address: model.address)
@@ -998,6 +1026,9 @@ struct ConnectedServerView: View {
                     LabeledContent("Audio codec", value: room.codec.replacingOccurrences(of: "Opus", with: "Opus "))
                     if !room.audioSupported { Label("Audio unavailable for this codec", systemImage: "speaker.slash") }
                     LabeledContent("Channel type", value: NSLocalizedString(room.kind, comment: "Channel type"))
+                    if let power = room.neededTalkPower, power != 0 {
+                        LabeledContent("Required talk power") { Text(power, format: .number) }
+                    }
                     LabeledContent("Subscription") {
                         if room.subscribed || model.currentChannel == room.id {
                             Text("Subscribed")
@@ -1181,6 +1212,63 @@ struct ConnectedServerView: View {
     private func editNickname() {
         guard canEditSelf, let session = model.connectedSession, let member = selfMember else { return }
         nicknameTarget = NicknameEditTarget(session: session, generation: model.generation, nickname: member.name)
+    }
+
+    @ViewBuilder private var selfTalkPowerAction: some View {
+        if let member = selfMember, let room = model.currentRoom,
+           let session = model.connectedSession {
+            let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
+            if member.talkPowerRequest != nil {
+                Button("Cancel Talk Power Request", systemImage: "hand.raised.slash") {
+                    performTalkPowerChange(.request(reason: nil), in: target)
+                }
+                .disabled(talkPowerChanging || model.joining)
+            } else if !member.hasTalkPower(required: room.neededTalkPower) {
+                Button("Request Talk Power", systemImage: "hand.raised") {
+                    if isCurrentTalkPowerTarget(target) { talkPowerRequestTarget = target }
+                }
+                .disabled(talkPowerChanging || model.joining)
+            }
+        }
+    }
+
+    @ViewBuilder private func memberTalkPowerAction(_ member: RoomMember, in room: Room) -> some View {
+        if !member.isSelf, member.databaseId != 0, let uid = member.uid, !uid.isEmpty,
+           room.id == model.currentChannel, let session = model.connectedSession,
+           member.talkPowerGranted || member.talkPowerRequest != nil ||
+                !member.hasTalkPower(required: room.neededTalkPower) {
+            let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
+            let granted = !member.talkPowerGranted
+            let title: LocalizedStringKey = granted ? "Grant Talk Power" : "Revoke Talk Power"
+            Button(title, systemImage: granted ? "mic" : "mic.slash") {
+                performTalkPowerChange(
+                    .member(clientId: member.clientId, databaseId: member.databaseId, uid: uid, granted: granted),
+                    in: target
+                )
+            }
+            .disabled(talkPowerChanging || model.joining)
+        }
+    }
+
+    private func isCurrentTalkPowerTarget(_ target: TalkPowerTarget) -> Bool {
+        isSelectedConnection && model.connectedSession === target.session
+            && model.generation == target.generation && model.currentChannel == target.channel
+    }
+
+    private func performTalkPowerChange(_ change: TalkPowerChange, in target: TalkPowerTarget) {
+        Task {
+            talkPowerError = nil
+            let failure = await changeTalkPower(change, in: target)
+            if isCurrentTalkPowerTarget(target) { talkPowerError = failure }
+        }
+    }
+
+    private func changeTalkPower(_ change: TalkPowerChange, in target: TalkPowerTarget) async -> TalkPowerFailure? {
+        guard isCurrentTalkPowerTarget(target), !model.joining else { return .interrupted }
+        guard !talkPowerChanging else { return .busy }
+        talkPowerChanging = true
+        defer { talkPowerChanging = false }
+        return await target.session.changeTalkPower(change: change, channel: target.channel, generation: target.generation)
     }
 
     private func isCurrentFileTarget(_ target: ChannelFileTarget) -> Bool {

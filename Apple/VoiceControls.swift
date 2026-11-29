@@ -100,6 +100,7 @@ struct VoiceControls: View {
         if model.joining { return "Switching channel…" }
         guard let room = model.currentRoom else { return "No current channel" }
         if !room.audioSupported { return "Audio unavailable for this codec" }
+        if !room.localMemberHasTalkPower { return "Talk power required" }
         if audio.voice == nil { return "Audio unavailable" }
         if !audio.microphone { return "Microphone off" }
         if !audio.output { return "Output off" }
