@@ -13,7 +13,7 @@ struct OpenTSApp: App {
     var body: some Scene {
         #if os(macOS)
         Window("OpenTS", id: "main") {
-            ServerTabsView(tabs: tabs)
+            openingInvites(ServerTabsView(tabs: tabs))
                 .alert("Bookmark", isPresented: Binding(
                     get: { tabs.bookmarkConnectionError != nil },
                     set: { if !$0 { tabs.bookmarkConnectionError = nil } }
@@ -24,6 +24,7 @@ struct OpenTSApp: App {
                 }
         }
         .defaultSize(width: 820, height: 540)
+        .handlesExternalEvents(matching: ServerInvite.schemes)
         .commands {
             CommandGroup(after: .appInfo) { UpdateMenuItem(updater: updater) }
             CommandGroup(after: .sidebar) {
@@ -71,8 +72,20 @@ struct OpenTSApp: App {
             StatusMenu(tabs: tabs, model: tabs.selected.model, updater: updater)
         }
         #else
-        WindowGroup { MobileServerTabsView(tabs: tabs) }
+        WindowGroup { openingInvites(MobileServerTabsView(tabs: tabs)) }
+            .handlesExternalEvents(matching: ServerInvite.schemes)
         #endif
+    }
+
+    private func openingInvites(_ content: some View) -> some View {
+        content
+            .onOpenURL(perform: tabs.openInvite)
+            .handlesExternalEvents(preferring: ServerInvite.schemes, allowing: ServerInvite.schemes)
+            .alert("TeamSpeak invite link", isPresented: $tabs.invalidInvite) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("This TeamSpeak invite link is invalid.")
+            }
     }
 
     #if os(macOS)

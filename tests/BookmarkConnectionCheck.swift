@@ -32,7 +32,9 @@ enum BookmarkConnectionCheck {
 
         try checkWriteFailure(bookmark: bookmark, original: legacy, existing: metadata)
         checkConnectionRouting()
+        checkInviteRouting()
         print("PASS: bookmark identity fallback, password failure, and replacement/new/stale draft isolation")
+        print("PASS: system invite review, pending draft isolation, and invalid link handling")
         if CommandLine.arguments.contains("--without-keychain") { return }
 
         let store = BookmarkPasswordStore(service: "org.opents-project.tests.bookmarks." + UUID().uuidString)
@@ -65,6 +67,34 @@ enum BookmarkConnectionCheck {
                 precondition(data == previous)
             }
         }
+    }
+
+    @MainActor
+    private static func checkInviteRouting() {
+        let tabs = ServerTabs()
+        let source = tabs.selected
+        source.model.address = "voice.example.org"
+        source.model.nickname = "Local Nickname"
+        source.model.login = ConnectionLogin(serverPassword: "original", defaultChannel: "Old Room")
+        let identity = source.model.selectedIdentityUID
+
+        tabs.requestConnection()
+        let originalDraft = tabs.connection!
+        tabs.openInvite(URL(string: "ts3server://new.example.org?port=10000&cid=5&token=ignored")!)
+        precondition(tabs.connection?.id == originalDraft.id)
+        precondition(!tabs.hasActiveConnection && tabs.entries.count == 1 && tabs.selected.id == source.id)
+
+        tabs.connection = nil
+        tabs.presentPendingInvite()
+        let invite = tabs.connection!
+        precondition(invite.id != originalDraft.id && invite.sourceID == source.id && !invite.canReplace)
+        precondition(invite.address == "new.example.org:10000" && invite.nickname == "Local Nickname")
+        precondition(invite.identityUID == identity && invite.login.defaultChannel == "/5")
+        precondition(invite.login.serverPassword.isEmpty && invite.includesInvitePrivilegeKey)
+        precondition(source.model.address == "voice.example.org" && source.model.login.serverPassword == "original")
+
+        tabs.openInvite(URL(string: "ts3server://new.example.org?port=0")!)
+        precondition(tabs.invalidInvite && tabs.connection?.id == invite.id)
     }
 
     @MainActor

@@ -76,7 +76,8 @@ struct ServerView: View {
     private var connectionForm: some View {
         Form {
             Section("Connect to a server") {
-                ConnectionAddressField(address: $model.address, login: $model.login)
+                ConnectionAddressField(address: $model.address, nickname: $model.nickname,
+                                       login: $model.login)
                 TextField("Your nickname", text: $model.nickname)
                 ConnectionLoginFields(login: $model.login)
                 #if os(iOS)
@@ -93,7 +94,9 @@ struct ServerView: View {
                 Button("Cancel", action: model.disconnect)
             } else {
                 Button("Connect", action: model.connect)
-                    .disabled([model.address, model.nickname].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                    .disabled(ServerInvite.matches(model.address) || [model.address, model.nickname].contains {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    })
                     .keyboardShortcut(.defaultAction)
             }
             BookmarkSection(address: $model.address, nickname: $model.nickname,

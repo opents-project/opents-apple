@@ -17,7 +17,7 @@ struct MobileServerTabsView: View {
                     .zIndex(selected ? 1 : 0)
             }
         }
-        .sheet(item: $tabs.connection) { draft in
+        .sheet(item: $tabs.connection, onDismiss: tabs.presentPendingInvite) { draft in
             ServerConnectionSheet(draft: draft, connect: tabs.connect)
         }
     }

@@ -37,6 +37,10 @@ targets:
     info:
       path: Config/macOS-Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: org.opents.serverinvite
+            CFBundleURLSchemes: [ts3server, tsserver]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
@@ -59,6 +63,10 @@ targets:
       path: Config/iOS-Info.plist
       properties:
         UIBackgroundModes: [audio]
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: org.opents.serverinvite
+            CFBundleURLSchemes: [ts3server, tsserver]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
     settings:

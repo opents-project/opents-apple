@@ -828,6 +828,9 @@ struct ConnectedServerView: View {
                 channelPlacement = ChannelActionTarget(room: room, generation: generation)
             }
             .disabled(model.reconnecting)
+            if !model.reconnecting {
+                ServerInviteCopyButton(address: model.address, channelID: room.id)
+            }
             Button("Open channel files", systemImage: "folder") {
                 if let room = liveRoom() { openChannelFiles(room) }
             }
@@ -838,6 +841,11 @@ struct ConnectedServerView: View {
             }
             .disabled(model.reconnecting)
         }
+    }
+
+    private var inviteChannel: Room? {
+        if case .channel(let id)? = selection, let room = model.room(id) { return room }
+        return model.currentRoom
     }
 
     @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false) -> some ToolbarContent {
@@ -864,6 +872,12 @@ struct ConnectedServerView: View {
                 Button("Change Nickname", systemImage: "pencil", action: editNickname)
                     .disabled(!canEditSelf)
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
+                if model.connectedSession != nil {
+                    ServerInviteCopyButton(address: model.address)
+                    if let room = inviteChannel {
+                        ServerInviteCopyButton(address: model.address, channelID: room.id)
+                    }
+                }
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
                     #if os(macOS)
                     if let tabs { tabs.disconnect(model) } else { model.disconnect() }

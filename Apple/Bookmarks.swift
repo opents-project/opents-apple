@@ -265,7 +265,7 @@ private struct BookmarkEditor: View {
         NavigationStack {
             Form {
                 TextField("Bookmark name", text: $draft.name)
-                ConnectionAddressField(address: $draft.address, login: $login)
+                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login)
                 TextField("Your nickname", text: $draft.nickname)
                 ConnectionLoginFields(login: $login)
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
@@ -286,7 +286,8 @@ private struct BookmarkEditor: View {
                         do { try save(draft.normalized, login) }
                         catch { failure = error.localizedDescription }
                     }
-                    .disabled(draft.normalized.address.isEmpty || draft.normalized.nickname.isEmpty)
+                    .disabled(draft.normalized.address.isEmpty || draft.normalized.nickname.isEmpty
+                              || ServerInvite.matches(draft.address))
                 }
             }
         }

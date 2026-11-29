@@ -129,6 +129,10 @@ final class ServerModel: ObservableObject {
 
     func connect() {
         guard !active else { return }
+        guard !ServerInvite.matches(address) else {
+            error = String(localized: "Load the TeamSpeak invite link before connecting.")
+            return
+        }
         error = nil
         let identity: String
         do { identity = try IdentityStore().forConnection(selectedUID: selectedIdentityUID) }

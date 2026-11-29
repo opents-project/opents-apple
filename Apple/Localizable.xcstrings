@@ -1,6 +1,76 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Load invite link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "载入邀请链接"
+          }
+        }
+      }
+    },
+    "This TeamSpeak invite link is invalid.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 TeamSpeak 邀请链接无效。"
+          }
+        }
+      }
+    },
+    "Invite privilege keys are unavailable in OpenTS.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenTS 暂不支持使用邀请链接中的权限密钥。"
+          }
+        }
+      }
+    },
+    "TeamSpeak invite link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TeamSpeak 邀请链接"
+          }
+        }
+      }
+    },
+    "Copy server invite link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制服务器邀请链接"
+          }
+        }
+      }
+    },
+    "Copy channel invite link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制频道邀请链接"
+          }
+        }
+      }
+    },
+    "Load the TeamSpeak invite link before connecting.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先载入 TeamSpeak 邀请链接，再连接服务器。"
+          }
+        }
+      }
+    },
     "New Folder": {
       "localizations": {
         "zh-Hans": {

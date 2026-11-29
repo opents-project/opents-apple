@@ -17,12 +17,15 @@ final class ServerTabs: ObservableObject {
         var nickname: String
         var identityUID: String?
         var login: ConnectionLogin
+        var includesInvitePrivilegeKey = false
     }
 
     @Published private(set) var entries: [Tab]
     @Published private(set) var selected: Tab
     @Published var connection: Connection?
     @Published var bookmarkConnectionError: String?
+    @Published var invalidInvite = false
+    private var pendingInvite: ServerInvite?
     private var observers: [Tab.ID: AnyCancellable] = [:]
     #if os(macOS)
     struct PermissionDirectory: Identifiable {
@@ -78,6 +81,26 @@ final class ServerTabs: ObservableObject {
         connection = makeConnection(forceNewTab: forceNewTab)
     }
 
+    func openInvite(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ServerInvite.schemes.contains(scheme) else { return }
+        guard let invite = ServerInvite(url.absoluteString) else {
+            invalidInvite = true
+            return
+        }
+        pendingInvite = invite
+        presentPendingInvite()
+    }
+
+    func presentPendingInvite() {
+        guard connection == nil, let invite = pendingInvite else { return }
+        pendingInvite = nil
+        let model = selected.model
+        connection = Connection(sourceID: selected.id, opensNewTab: hasActiveConnection || entries.count > 1,
+                                canReplace: false, address: invite.address, nickname: invite.nickname ?? model.nickname,
+                                identityUID: model.selectedIdentityUID, login: ConnectionLogin(invite: invite),
+                                includesInvitePrivilegeKey: invite.includesPrivilegeKey)
+    }
+
     func connect(to bookmark: ServerBookmark) {
         var draft = makeConnection(forceNewTab: hasActiveConnection)
         draft.address = bookmark.address
@@ -94,7 +117,7 @@ final class ServerTabs: ObservableObject {
 
     func prepareConnection(_ draft: Connection, inNewTab: Bool) -> ServerModel {
         let model: ServerModel
-        if inNewTab || selected.id != draft.sourceID {
+        if inNewTab || selected.id != draft.sourceID || (selected.model.active && !draft.canReplace) {
             let tab = Tab(model: ServerModel())
             tab.model.setTabSelected(false)
             entries.append(tab)
@@ -234,7 +257,7 @@ struct ServerTabsView: View {
             }
         }
         .navigationTitle(tabs.selected.model.windowTitle)
-        .sheet(item: $tabs.connection) { draft in
+        .sheet(item: $tabs.connection, onDismiss: tabs.presentPendingInvite) { draft in
             ServerConnectionSheet(draft: draft, connect: tabs.connect)
         }
     }
@@ -412,7 +435,9 @@ struct ServerConnectionSheet: View {
     @State private var managingIdentities = false
 
     private var canConnect: Bool {
-        ![draft.address, draft.nickname].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        !ServerInvite.matches(draft.address) && ![draft.address, draft.nickname].contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     var body: some View {
@@ -445,7 +470,8 @@ struct ServerConnectionSheet: View {
     private var form: some View {
         Form {
             Section("Connect to a server") {
-                ConnectionAddressField(address: $draft.address, login: $draft.login)
+                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname,
+                                       login: $draft.login, includesPrivilegeKey: draft.includesInvitePrivilegeKey)
                 TextField("Your nickname", text: $draft.nickname)
                 ConnectionLoginFields(login: $draft.login)
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
