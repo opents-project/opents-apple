@@ -88,6 +88,9 @@ struct VoiceControls: View {
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
+    #if os(macOS)
+    @State private var showingPlaybackVolume = false
+    #endif
     @GestureState private var holding = false
     private var reason: LocalizedStringKey? {
         #if os(iOS)
@@ -194,6 +197,9 @@ struct VoiceControls: View {
     private var settings: some View {
         Menu {
             VoiceMenu(audio: audio, includesMuteControls: false)
+            #if os(macOS)
+            Button("Voice playback volume", systemImage: "speaker.wave.2") { showingPlaybackVolume = true }
+            #endif
             if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
             Divider()
             Button("Voice diagnostics") { showingDiagnostics = true }
@@ -201,6 +207,11 @@ struct VoiceControls: View {
         .labelStyle(.iconOnly)
         .fixedSize()
         .disabled(audio.voice == nil || model.reconnecting)
+        #if os(macOS)
+        .popover(isPresented: $showingPlaybackVolume) {
+            MacVoicePlaybackVolumeControl()
+        }
+        #endif
     }
 
     @ViewBuilder private var talk: some View {
@@ -234,3 +245,21 @@ struct VoiceControls: View {
         }
     }
 }
+
+#if os(macOS)
+private struct MacVoicePlaybackVolumeControl: View {
+    @ObservedObject private var volume = MacVoicePlaybackVolume.shared
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            LabeledContent("Voice playback volume") {
+                Text(volume.gain, format: .percent.precision(.fractionLength(0)))
+            }
+            Slider(value: Binding(get: { volume.gain }, set: volume.setGain), in: 0...1, step: 0.01)
+                .accessibilityLabel("Voice playback volume")
+        }
+        .padding()
+        .frame(width: 260)
+    }
+}
+#endif

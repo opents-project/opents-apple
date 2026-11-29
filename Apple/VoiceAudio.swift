@@ -1,5 +1,8 @@
 import AVFoundation
 import SwiftUI
+#if os(macOS)
+import Combine
+#endif
 
 @MainActor
 final class VoiceAudio: ObservableObject {
@@ -172,6 +175,7 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
     private var captureRoute: MacVoiceCaptureRoute?
+    private var playbackVolumeObservation: AnyCancellable?
 
     var hasInputRoute: Bool { installedTap }
     var hasOutputRoute: Bool { player != nil }
@@ -205,6 +209,7 @@ final class VoiceAudio: ObservableObject {
         gate.configure(held: false, threshold: nil)
         captureRoute?.replace(nil)
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
+        playbackVolumeObservation = nil
         playbackPump?.stop()
         player.stop()
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -422,6 +427,7 @@ final class VoiceAudio: ObservableObject {
         previous?.stop()
         engine = nil
         #if os(macOS)
+        playbackVolumeObservation = nil
         captureRoute?.replace(nil)
         captureRoute = nil
         devices.actual = [:]
@@ -529,6 +535,11 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func startPlayback(_ player: AVAudioPlayerNode, voice: Voice) {
+        #if os(macOS)
+        if let mixer = engine?.mainMixerNode {
+            playbackVolumeObservation = MacVoicePlaybackVolume.shared.bind(to: mixer)
+        }
+        #endif
         let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) {
             voice.playbackFrame()
         }

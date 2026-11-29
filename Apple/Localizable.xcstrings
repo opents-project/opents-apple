@@ -5169,6 +5169,23 @@
         }
       }
     },
+    "Voice playback volume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice playback volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音播放音量"
+          }
+        }
+      }
+    },
     "Voice processing unavailable. Using standard microphone input.": {
       "extractionState": "manual",
       "localizations": {
