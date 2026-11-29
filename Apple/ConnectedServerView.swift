@@ -32,6 +32,7 @@ struct ConnectedServerView: View {
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
     @State private var awayTarget: AwayStatusTarget?
+    @State private var nicknameTarget: NicknameEditTarget?
     @State private var lockedRoom: Room?
     @State private var password = ""
     #if os(macOS)
@@ -346,21 +347,32 @@ struct ConnectedServerView: View {
         .onChange(of: selection != nil && selectedRoom == nil && selectedMember == nil && !model.reconnecting) { _, missing in
             if missing, let current = model.currentChannel { locate(current) }
         }
-        .onChange(of: canEditAwayStatus) { _, available in
-            if !available { awayTarget = nil }
+        .onChange(of: canEditSelf) { _, available in
+            if !available {
+                awayTarget = nil
+                nicknameTarget = nil
+            }
         }
         .onChange(of: model.generation) { _, generation in
             if let awayTarget, awayTarget.generation != generation { self.awayTarget = nil }
+            if let nicknameTarget, nicknameTarget.generation != generation { self.nicknameTarget = nil }
             if let pokeTarget, pokeTarget.member.generation != generation { self.pokeTarget = nil }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, session in
             if let awayTarget, ObjectIdentifier(awayTarget.session) != session { self.awayTarget = nil }
+            if let nicknameTarget, ObjectIdentifier(nicknameTarget.session) != session { self.nicknameTarget = nil }
             if let pokeTarget, ObjectIdentifier(pokeTarget.session) != session { self.pokeTarget = nil }
         }
         .sheet(item: $awayTarget) { target in
             AwayStatusView(target: target) {
-                awayTarget?.id == target.id && canEditAwayStatus
+                awayTarget?.id == target.id && canEditSelf
                     && model.connectedSession === target.session && model.generation == target.generation
+            }
+        }
+        .sheet(item: $nicknameTarget) { target in
+            NicknameEditView(target: target) { name in
+                guard nicknameTarget?.id == target.id, isSelectedConnection else { return "Connection interrupted" }
+                return await model.changeNickname(name, session: target.session, generation: target.generation)
             }
         }
         .sheet(item: $editorTarget) { target in
@@ -848,7 +860,9 @@ struct ConnectedServerView: View {
             Menu {
                 Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
                 Button("Away Status", systemImage: "moon.fill", action: editAwayStatus)
-                    .disabled(!canEditAwayStatus)
+                    .disabled(!canEditSelf)
+                Button("Change Nickname", systemImage: "pencil", action: editNickname)
+                    .disabled(!canEditSelf)
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
                     #if os(macOS)
@@ -1088,7 +1102,7 @@ struct ConnectedServerView: View {
         return tabSelected && (serverTabs == nil || serverTabs?.selected.model === model)
     }
 
-    private var canEditAwayStatus: Bool {
+    private var canEditSelf: Bool {
         isSelectedConnection && model.connectedSession != nil && selfMember != nil
     }
 
@@ -1098,8 +1112,13 @@ struct ConnectedServerView: View {
     }
 
     private func editAwayStatus() {
-        guard canEditAwayStatus, let session = model.connectedSession, let member = selfMember else { return }
+        guard canEditSelf, let session = model.connectedSession, let member = selfMember else { return }
         awayTarget = AwayStatusTarget(session: session, generation: model.generation, reason: member.awayMessage)
+    }
+
+    private func editNickname() {
+        guard canEditSelf, let session = model.connectedSession, let member = selfMember else { return }
+        nicknameTarget = NicknameEditTarget(session: session, generation: model.generation, nickname: member.name)
     }
 
     private func isCurrentFileTarget(_ target: ChannelFileTarget) -> Bool {

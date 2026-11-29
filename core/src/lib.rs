@@ -145,6 +145,18 @@ struct AwayRequest {
     reply: oneshot::Sender<Option<String>>,
 }
 
+struct NicknameRequest {
+    nickname: String,
+    generation: u64,
+    reply: oneshot::Sender<Option<String>>,
+}
+
+struct PendingNickname {
+    handle: tsclientlib::MessageHandle,
+    request: NicknameRequest,
+    accepted: bool,
+}
+
 #[derive(uniffi::Object)]
 pub struct Session {
     state: Arc<Mutex<Snapshot>>,
@@ -158,6 +170,7 @@ pub struct Session {
     joins: mpsc::Sender<JoinRequest>,
     channel_changes: mpsc::Sender<channel_management::Request>,
     away_requests: mpsc::Sender<AwayRequest>,
+    nickname_requests: mpsc::Sender<NicknameRequest>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -204,6 +217,7 @@ impl Session {
         let (messages, chat_requests) = mpsc::channel(1);
         let (channel_changes, changes) = mpsc::channel(1);
         let (away_requests, away_receiver) = mpsc::channel(1);
+        let (nickname_requests, nickname_receiver) = mpsc::channel(1);
         let (group_requests, group_receiver) = mpsc::channel(1);
         let (log_requests, log_receiver) = mpsc::channel(1);
         let (member_details, member_details_rx) = watch::channel(None);
@@ -226,6 +240,7 @@ impl Session {
                         requests,
                         changes,
                         away_receiver,
+                        nickname_receiver,
                         chat_requests,
                         group_receiver,
                         log_receiver,
@@ -256,6 +271,7 @@ impl Session {
             joins,
             channel_changes,
             away_requests,
+            nickname_requests,
             stop: Mutex::new(Some(stop)),
         })
     }
@@ -346,6 +362,19 @@ impl Session {
         let (reply, result) = oneshot::channel();
         if self.away_requests.try_send(AwayRequest { reason, generation, reply }).is_err() {
             return Some("Unable to queue the away status change.".into());
+        }
+        result.await.unwrap_or_else(|_| Some("Connection closed".into()))
+    }
+
+    pub async fn change_nickname(&self, nickname: String, generation: u64) -> Option<String> {
+        let nickname = nickname.trim();
+        if nickname.is_empty() {
+            return Some("Enter a nickname.".into());
+        }
+        let (reply, result) = oneshot::channel();
+        let request = NicknameRequest { nickname: nickname.into(), generation, reply };
+        if self.nickname_requests.try_send(request).is_err() {
+            return Some("Unable to queue the nickname change.".into());
         }
         result.await.unwrap_or_else(|_| Some("Connection closed".into()))
     }
@@ -479,6 +508,7 @@ async fn run(
     mut requests: mpsc::Receiver<JoinRequest>,
     mut changes: mpsc::Receiver<channel_management::Request>,
     mut away_receiver: mpsc::Receiver<AwayRequest>,
+    mut nickname_receiver: mpsc::Receiver<NicknameRequest>,
     mut chat_requests: mpsc::Receiver<chat::SendRequest>,
     mut group_receiver: mpsc::Receiver<group_management::Request>,
     mut log_receiver: mpsc::Receiver<server_log::Request>,
@@ -545,6 +575,9 @@ async fn run(
     let mut confirmed_away = None;
     let away_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(away_deadline);
+    let mut pending_nickname: Option<PendingNickname> = None;
+    let nickname_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(nickname_deadline);
     let mut pending = None;
     let join_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(join_deadline);
@@ -694,6 +727,32 @@ async fn run(
                         away_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                     }
                     Err(error) => { let _ = request.reply.send(Some(error)); }
+                }
+                continue;
+            }
+            _ = &mut nickname_deadline, if pending_nickname.is_some() => {
+                if let Some(change) = pending_nickname.take() {
+                    let _ = change.request.reply.send(Some("The server did not confirm the nickname change.".into()));
+                }
+                continue;
+            }
+            Some(request) = nickname_receiver.recv(), if pending_nickname.is_none() => {
+                if !connected || request.generation != audio_generation {
+                    let _ = request.reply.send(Some("Connection interrupted".into()));
+                    continue;
+                }
+                let book = con.get_state().map_err(|e| e.to_string())?;
+                if book.clients.get(&book.own_client).is_some_and(|me| me.name == request.nickname) {
+                    let _ = request.reply.send(None);
+                    continue;
+                }
+                let command = book.client_update().set_name(request.nickname.as_str());
+                match command.send_with_result(&mut con) {
+                    Ok(handle) => {
+                        pending_nickname = Some(PendingNickname { handle, request, accepted: false });
+                        nickname_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                    }
+                    Err(error) => { let _ = request.reply.send(Some(error.to_string())); }
                 }
                 continue;
             }
@@ -868,6 +927,24 @@ async fn run(
                 }
                 continue;
             }
+            StreamItem::MessageResult(handle, result)
+                if pending_nickname.as_ref().is_some_and(|change| change.handle == handle) =>
+            {
+                match result {
+                    Ok(()) => pending_nickname.as_mut().unwrap().accepted = true,
+                    Err(error) => {
+                        let change = pending_nickname.take().unwrap();
+                        let failure = match error.error {
+                            tsclientlib::TsError::ParameterInvalidSize => "The server rejected the nickname length.".into(),
+                            tsclientlib::TsError::ClientNicknameInuse => "This nickname is already in use.".into(),
+                            tsclientlib::TsError::PermissionsClientInsufficient => "The server did not allow this nickname change.".into(),
+                            other => other.to_string(),
+                        };
+                        let _ = change.request.reply.send(Some(failure));
+                        continue;
+                    }
+                }
+            }
             StreamItem::MessageEvent(InMessage::CommandError(errors)) => {
                 let Some((code, _)) = &pending_away else { continue };
                 // Non-numeric return codes are delivered as CommandError messages by tsclientlib.
@@ -919,6 +996,9 @@ async fn run(
                 }
                 if let Some((_, request)) = pending_away.take() {
                     let _ = request.reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(change) = pending_nickname.take() {
+                    let _ = change.request.reply.send(Some("Connection interrupted".into()));
                 }
                 if let Some(mut p) = pending_group.take() {
                     p.fail("Connection interrupted");
@@ -1041,7 +1121,8 @@ async fn run(
                 }
             })
             .collect();
-        let current_channel = book.clients.get(&book.own_client).map(|me| me.channel);
+        let self_client = book.clients.get(&book.own_client);
+        let current_channel = self_client.map(|me| me.channel);
         let mut peer_ids: Vec<_> = book
             .clients
             .values()
@@ -1066,6 +1147,13 @@ async fn run(
             peer_ids,
             error: None,
         };
+        // ClientUpdated supplies the confirmed name and also updates tsclientlib's reconnect options.
+        if pending_nickname.as_ref().is_some_and(|change| {
+            change.accepted && self_client.is_some_and(|me| me.name == change.request.nickname)
+        }) {
+            let change = pending_nickname.take().unwrap();
+            let _ = change.request.reply.send(None);
+        }
     }
     if con.get_state().is_ok() {
         con.disconnect(DisconnectOptions::new())

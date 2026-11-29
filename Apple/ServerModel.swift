@@ -135,8 +135,9 @@ final class ServerModel: ObservableObject {
         catch { self.error = error.localizedDescription; return }
         connectionIdentity = storedIdentityUid(credential: identity)
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let initialNickname = nickname
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let connection = Session.withLoginOptions(address: destination, nickname: nickname, identity: identity,
+        let connection = Session.withLoginOptions(address: destination, nickname: initialNickname, identity: identity,
                                                   appVersion: appVersion, login: login.coreOptions)
         session = connection
         active = true
@@ -160,7 +161,7 @@ final class ServerModel: ObservableObject {
                         if previous?.server.isEmpty != false || previous?.audioGeneration != update.audioGeneration {
                             self?.audio.connect(connection.audio(), serverKey: update.serverKey ?? "address:\(destination)")
                             UserDefaults.standard.set(destination, forKey: "lastServer")
-                            UserDefaults.standard.set(self?.nickname, forKey: "lastNickname")
+                            UserDefaults.standard.set(initialNickname, forKey: "lastNickname")
                         }
                         self?.refreshTransmission()
                         for cue in ChannelSound.changes(from: previous, to: update) { self?.play(cue) }
@@ -225,6 +226,13 @@ final class ServerModel: ObservableObject {
     func changeChannel(_ change: ChannelChange, generation expected: UInt64) async -> String? {
         guard let session, !reconnecting, generation == expected else { return String(localized: "Connection interrupted") }
         return await session.changeChannel(change: change, generation: expected)
+    }
+
+    func changeNickname(_ name: String, session target: Session, generation expected: UInt64) async -> String? {
+        guard connectedSession === target, generation == expected else { return "Connection interrupted" }
+        let failure = await target.changeNickname(nickname: name, generation: expected)
+        if failure == nil, session === target, generation == expected { nickname = name }
+        return failure
     }
 
     func join(_ room: Room, password: String = "") {
