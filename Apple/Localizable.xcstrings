@@ -1152,6 +1152,77 @@
         }
       }
     },
+    "Poke": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "戳一戳"
+          }
+        }
+      }
+    },
+    "Poke %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "戳一戳 %@"
+          }
+        }
+      }
+    },
+    "Poke message (optional)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附言（选填）"
+          }
+        }
+      }
+    },
+    "Poke sent.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已发送戳一戳。"
+          }
+        }
+      }
+    },
+    "Poke from %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 戳了你一下"
+          }
+        }
+      }
+    },
+    "Dismiss Poke": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭戳一戳通知"
+          }
+        }
+      }
+    },
+    "You lack permission to poke this member.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你没有戳这位成员的权限。"
+          }
+        }
+      }
+    },
     "Reconnected": {
       "localizations": {
         "zh-Hans": {

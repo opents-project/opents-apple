@@ -29,6 +29,7 @@ struct ConnectedServerView: View {
     @State private var channelDeletionError: String?
     @State private var fileTarget: ChannelFileTarget?
     @State private var playbackTarget: MemberSelection?
+    @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
     @State private var awayTarget: AwayStatusTarget?
     @State private var lockedRoom: Room?
@@ -276,6 +277,10 @@ struct ConnectedServerView: View {
             let sidebarIdealWidth = splitWidth.map { $0 * 0.565 } ?? 245
             let sidebarMaximumWidth = splitWidth.map { $0 * 0.58 } ?? 440
             VStack(spacing: 0) {
+                if tabSelected, let poke = model.pendingPokes.first {
+                    ClientPokeBanner(poke: poke, dismiss: model.dismissPoke)
+                    Divider()
+                }
                 NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
                     splitSidebar(alongside: alongside, minWidth: sidebarMinimumWidth,
                                  idealWidth: sidebarIdealWidth, maxWidth: sidebarMaximumWidth)
@@ -346,9 +351,11 @@ struct ConnectedServerView: View {
         }
         .onChange(of: model.generation) { _, generation in
             if let awayTarget, awayTarget.generation != generation { self.awayTarget = nil }
+            if let pokeTarget, pokeTarget.member.generation != generation { self.pokeTarget = nil }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, session in
             if let awayTarget, ObjectIdentifier(awayTarget.session) != session { self.awayTarget = nil }
+            if let pokeTarget, ObjectIdentifier(pokeTarget.session) != session { self.pokeTarget = nil }
         }
         .sheet(item: $awayTarget) { target in
             AwayStatusView(target: target) {
@@ -360,7 +367,10 @@ struct ConnectedServerView: View {
             ChannelManagementView(model: model, target: target)
         }
         .onChange(of: tabSelected) { _, selected in
-            if !selected { fileTarget = nil }
+            if !selected {
+                fileTarget = nil
+                pokeTarget = nil
+            }
         }
         .onChange(of: model.fileSession.map(ObjectIdentifier.init)) { _, session in
             if let target = fileTarget, ObjectIdentifier(target.session) != session { fileTarget = nil }
@@ -450,6 +460,13 @@ struct ConnectedServerView: View {
         .sheet(item: $playbackTarget) { target in
             if let member = findMember(target)?.member, let voice = model.audio.voice {
                 MemberPlaybackSettings(member: member, voice: voice)
+            }
+        }
+        .sheet(item: $pokeTarget) { target in
+            MemberPokeView(target: target) {
+                isCurrentPokeTarget(target)
+            } isRecipientAvailable: {
+                findMember(target.member)?.member.uid == target.uid
             }
         }
         .onChange(of: playbackTarget.flatMap { findMember($0)?.member.clientId }) { _, client in
@@ -615,6 +632,14 @@ struct ConnectedServerView: View {
                     if !member.isSelf, member.uid != nil {
                         Button("Private message", systemImage: "bubble.left") {
                             if let current = findMember(target)?.member { startPrivateChat(current) }
+                        }
+                        if let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
+                            let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
+                            Button("Poke", systemImage: "hand.tap") {
+                                guard isSelectedConnection, model.connectedSession === session,
+                                      findMember(target)?.member.uid == uid else { return }
+                                pokeTarget = recipient
+                            }
                         }
                     }
                     if !member.isSelf, member.databaseId != 0, model.audio.voice != nil {
@@ -1047,14 +1072,22 @@ struct ConnectedServerView: View {
         model.currentRoom?.memberDetails.first(where: \.isSelf)
     }
 
-    private var canEditAwayStatus: Bool {
+    private var isSelectedConnection: Bool {
         #if os(macOS)
         let serverTabs = tabs
         #else
         let serverTabs = mobileTabs
         #endif
         return tabSelected && (serverTabs == nil || serverTabs?.selected.model === model)
-            && model.connectedSession != nil && selfMember != nil
+    }
+
+    private var canEditAwayStatus: Bool {
+        isSelectedConnection && model.connectedSession != nil && selfMember != nil
+    }
+
+    private func isCurrentPokeTarget(_ target: MemberPokeTarget) -> Bool {
+        pokeTarget?.id == target.id && isSelectedConnection
+            && model.connectedSession === target.session && model.generation == target.member.generation
     }
 
     private func editAwayStatus() {

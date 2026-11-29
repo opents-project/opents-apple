@@ -18,15 +18,17 @@ impl ChatScope {
         match self {
             Self::Server => Ok(MessageTarget::Server),
             Self::Channel { id } if current == Some(*id) => Ok(MessageTarget::Channel),
-            Self::Direct { client_id, uid }
-                if !uid.is_empty() && peer_uid == Some(uid.as_str()) =>
-            {
+            Self::Direct { client_id, uid } if same_peer(uid, peer_uid) => {
                 Ok(MessageTarget::Client(ClientId(*client_id)))
             }
             Self::Direct { .. } => Err("The recipient is no longer available.".into()),
             Self::Channel { .. } => Err("Your current channel has changed.".into()),
         }
     }
+}
+
+fn same_peer(expected: &str, current: Option<&str>) -> bool {
+    !expected.is_empty() && current == Some(expected)
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -39,8 +41,62 @@ pub struct ChatLine {
     pub text: String,
 }
 
+#[derive(Clone, uniffi::Record)]
+pub struct ClientPoke {
+    pub sender: String,
+    pub message: String,
+}
+
+const POKE_INBOX_LIMIT: usize = 20;
+
+pub(crate) enum SendTarget {
+    Chat(ChatScope),
+    Poke { client_id: u16, uid: String },
+}
+
+impl SendTarget {
+    pub(crate) fn resolve(
+        &self,
+        own: ClientId,
+        current_channel: u64,
+        peer_uid: impl Fn(ClientId) -> Option<String>,
+    ) -> Result<MessageTarget, String> {
+        match self {
+            Self::Chat(scope) => {
+                let uid = match scope {
+                    ChatScope::Direct { client_id, .. } => peer_uid(ClientId(*client_id)),
+                    _ => None,
+                };
+                scope.target(Some(current_channel), uid.as_deref())
+            }
+            Self::Poke { client_id, uid } => {
+                let id = ClientId(*client_id);
+                if id != own && same_peer(uid, peer_uid(id).as_deref()) {
+                    Ok(MessageTarget::Poke(id))
+                } else {
+                    Err("The recipient is no longer available.".into())
+                }
+            }
+        }
+    }
+
+    pub(crate) fn command_error(&self, error: tsclientlib::CommandError) -> String {
+        match self {
+            Self::Chat(_) if error.error == tsclientlib::TsError::PermissionsClientInsufficient => {
+                "You lack permission to send this message.".into()
+            }
+            Self::Poke { .. }
+                if error.error == tsclientlib::TsError::PermissionsClientInsufficient =>
+            {
+                "You lack permission to poke this member.".into()
+            }
+            _ => error.to_string(),
+        }
+    }
+}
+
 pub(crate) struct SendRequest {
-    pub scope: ChatScope,
+    pub target: SendTarget,
     pub text: String,
     pub generation: u64,
     pub reply: oneshot::Sender<Option<String>>,
@@ -51,6 +107,8 @@ pub(crate) struct Inbox {
     sequence: u64,
     server_key: String,
     lines: VecDeque<ChatLine>,
+    poke_generation: u64,
+    pokes: VecDeque<ClientPoke>,
 }
 
 impl Inbox {
@@ -91,6 +149,16 @@ impl Inbox {
                     continue;
                 }
                 let scope = match (target, channel) {
+                    (MessageTarget::Poke(_), _) => {
+                        if self.pokes.len() == POKE_INBOX_LIMIT {
+                            self.pokes.pop_front();
+                        }
+                        self.pokes.push_back(ClientPoke {
+                            sender: invoker.name,
+                            message,
+                        });
+                        continue;
+                    }
                     (MessageTarget::Server, _) => ChatScope::Server,
                     (MessageTarget::Channel, Some(id)) => ChatScope::Channel { id },
                     (MessageTarget::Client(to), _) if to == own => {
@@ -115,14 +183,27 @@ impl Inbox {
     }
 
     pub fn finish(&mut self, request: SendRequest, sender: String, failure: Option<String>) {
-        if failure.is_none() {
-            self.append(request.scope, sender, request.text, true);
+        if let (None, SendTarget::Chat(scope)) = (&failure, request.target) {
+            self.append(scope, sender, request.text, true);
         }
         let _ = request.reply.send(failure);
     }
 
     pub fn drain(&mut self) -> Vec<ChatLine> {
         self.lines.drain(..).collect()
+    }
+
+    pub(crate) fn reset_pokes(&mut self, generation: u64) {
+        self.pokes.clear();
+        self.poke_generation = generation;
+    }
+
+    pub(crate) fn drain_pokes(&mut self, generation: u64) -> Vec<ClientPoke> {
+        if generation == self.poke_generation {
+            self.pokes.drain(..).collect()
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -153,6 +234,8 @@ mod tests {
                 message(MessageTarget::Channel, 2),
                 message(MessageTarget::Client(ClientId(1)), 2),
                 message(MessageTarget::Channel, 1),
+                message(MessageTarget::Poke(ClientId(2)), 2),
+                message(MessageTarget::Poke(ClientId(1)), 1),
             ],
             ClientId(1),
             Some(42),
@@ -186,6 +269,32 @@ mod tests {
         assert_eq!(lines[2].server_key, "original-server");
         assert_eq!(lines[3].server_key, "reconnected-server");
         assert!(inbox.drain().is_empty());
+        let pokes = inbox.drain_pokes(0);
+        assert_eq!(pokes.len(), 1);
+        assert_eq!(pokes[0].sender, "Guest");
+        assert_eq!(pokes[0].message, "测试 text");
+    }
+
+    #[test]
+    fn poke_queue_is_bounded_and_scoped_to_its_connection_generation() {
+        let mut inbox = Inbox::default();
+        let receive = |inbox: &mut Inbox, count| {
+            inbox.receive(
+                (0..count)
+                    .map(|_| message(MessageTarget::Poke(ClientId(2)), 2))
+                    .collect(),
+                ClientId(1),
+                None,
+                |_| None,
+            );
+        };
+        receive(&mut inbox, 1);
+        inbox.reset_pokes(1);
+        assert!(inbox.drain_pokes(1).is_empty());
+        receive(&mut inbox, POKE_INBOX_LIMIT + 3);
+        assert!(inbox.drain_pokes(0).is_empty());
+        assert_eq!(inbox.drain_pokes(1).len(), POKE_INBOX_LIMIT);
+        assert!(inbox.drain_pokes(1).is_empty());
     }
 
     #[test]
@@ -214,7 +323,7 @@ mod tests {
             let (reply, mut result) = oneshot::channel();
             inbox.finish(
                 SendRequest {
-                    scope: scope.clone(),
+                    target: SendTarget::Chat(scope.clone()),
                     text: "hello".into(),
                     generation: 0,
                     reply,

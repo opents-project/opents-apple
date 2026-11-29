@@ -20,7 +20,7 @@ mod receive_audio;
 mod server_log;
 pub use server_log::ServerLogResponse;
 mod voice;
-pub use chat::{ChatLine, ChatScope};
+pub use chat::{ChatLine, ChatScope, ClientPoke};
 use futures::StreamExt;
 use tsclientlib::Identity;
 
@@ -296,6 +296,10 @@ impl Session {
         self.inbox.lock().unwrap().drain()
     }
 
+    pub fn take_pokes(&self, generation: u64) -> Vec<ClientPoke> {
+        self.inbox.lock().unwrap().drain_pokes(generation)
+    }
+
     pub async fn send_chat(
         &self,
         scope: ChatScope,
@@ -305,22 +309,17 @@ impl Session {
         if text.trim().is_empty() {
             return Some("Enter a message.".into());
         }
-        let (reply, result) = oneshot::channel();
-        if self
-            .messages
-            .try_send(chat::SendRequest {
-                scope,
-                text,
-                generation,
-                reply,
-            })
-            .is_err()
-        {
-            return Some("Unable to queue the message.".into());
-        }
-        result
-            .await
-            .unwrap_or_else(|_| Some("Connection closed".into()))
+        self.send_message(chat::SendTarget::Chat(scope), text, generation).await
+    }
+
+    pub async fn send_poke(
+        &self,
+        client_id: u16,
+        uid: String,
+        message: String,
+        generation: u64,
+    ) -> Option<String> {
+        self.send_message(chat::SendTarget::Poke { client_id, uid }, message, generation).await
     }
 
     pub async fn change_channel(&self, change: ChannelChange, generation: u64) -> Option<String> {
@@ -373,6 +372,32 @@ impl Session {
         if let Some(sender) = self.stop.lock().unwrap().take() {
             let _ = sender.send(());
         }
+    }
+}
+
+impl Session {
+    async fn send_message(
+        &self,
+        target: chat::SendTarget,
+        text: String,
+        generation: u64,
+    ) -> Option<String> {
+        let (reply, result) = oneshot::channel();
+        if self
+            .messages
+            .try_send(chat::SendRequest {
+                target,
+                text,
+                generation,
+                reply,
+            })
+            .is_err()
+        {
+            return Some("Unable to queue the message.".into());
+        }
+        result
+            .await
+            .unwrap_or_else(|_| Some("Connection closed".into()))
     }
 }
 
@@ -616,12 +641,9 @@ async fn run(
                     if !connected || request.generation != audio_generation { return Err("Connection interrupted".into()); }
                     let book = con.get_state().map_err(|e| e.to_string())?;
                     let me = book.clients.get(&book.own_client).ok_or("Client is not ready")?;
-                    let uid = match &request.scope {
-                        ChatScope::Direct { client_id, .. } => book.clients.get(&tsclientlib::ClientId(*client_id))
-                            .and_then(|client| client.uid.as_ref()).map(|uid| uid.to_string()),
-                        _ => None,
-                    };
-                    let target = request.scope.target(Some(me.channel.0), uid.as_deref())?;
+                    let target = request.target.resolve(book.own_client, me.channel.0, |id| {
+                        book.clients.get(&id).and_then(|client| client.uid.as_ref()).map(|uid| uid.to_string())
+                    })?;
                     let sender = me.name.clone();
                     let handle = book.send_message(target, &request.text).send_with_result(&mut con).map_err(|e| e.to_string())?;
                     Ok((handle, sender))
@@ -826,12 +848,7 @@ async fn run(
                 if pending_chat.as_ref().is_some_and(|p| p.0 == handle) =>
             {
                 if let Some((_, request, sender)) = pending_chat.take() {
-                    let failure = result.err().map(|e| match e.error {
-                        tsclientlib::TsError::PermissionsClientInsufficient => {
-                            "You lack permission to send this message.".into()
-                        }
-                        _ => e.to_string(),
-                    });
+                    let failure = result.err().map(|error| request.target.command_error(error));
                     inbox.lock().unwrap().finish(request, sender, failure);
                 }
                 continue;
@@ -918,6 +935,7 @@ async fn run(
                 }
                 io = replace_audio(&io, current_voice);
                 audio_generation += 1;
+                inbox.lock().unwrap().reset_pokes(audio_generation);
                 *state.lock().unwrap() = Snapshot {
                     server_key: server_key.clone(),
                     reconnecting: true,

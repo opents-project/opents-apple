@@ -61,6 +61,7 @@ final class ServerModel: ObservableObject {
     @Published private(set) var chat = ChatState()
     @Published private(set) var chatSending: ChatConversation?
     @Published private(set) var chatErrors: [ChatConversation: String] = [:]
+    @Published private(set) var pendingPokes: [ClientPoke] = []
     private let chatHistory = ChatHistoryStore.shared
     private(set) var chatAccount: ChatAccount?
     private var chatObservation: AnyCancellable?
@@ -167,6 +168,9 @@ final class ServerModel: ObservableObject {
                     previous = update
                 }
                 self?.receiveChat(connection.takeChat())
+                if !update.reconnecting, !update.server.isEmpty {
+                    self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
+                }
                 try? await Task.sleep(for: .milliseconds(350))
             }
         }
@@ -186,6 +190,9 @@ final class ServerModel: ObservableObject {
     }
 
     func applySnapshot(_ update: Snapshot, previous: Snapshot?) {
+        if update.audioGeneration != generation || update.reconnecting {
+            if !pendingPokes.isEmpty { pendingPokes = [] }
+        }
         generation = update.audioGeneration
         reconnecting = update.reconnecting
         #if os(macOS)
@@ -347,6 +354,15 @@ final class ServerModel: ObservableObject {
         }
     }
 
+    private func receivePokes(_ pokes: [ClientPoke]) {
+        guard !pokes.isEmpty else { return }
+        pendingPokes = Array((pendingPokes + pokes).suffix(20))
+    }
+
+    func dismissPoke() {
+        if !pendingPokes.isEmpty { pendingPokes.removeFirst() }
+    }
+
     func disconnect() {
         if let session { receiveChat(session.takeChat()) }
         chatAccount = nil
@@ -356,6 +372,7 @@ final class ServerModel: ObservableObject {
         chat = ChatState()
         chatSending = nil
         chatErrors = [:]
+        pendingPokes = []
         #if os(macOS)
         updateWindowTitle("OpenTS")
         channelGroups = []
