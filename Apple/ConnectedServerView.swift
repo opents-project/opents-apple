@@ -929,6 +929,13 @@ struct ConnectedServerView: View {
                     LabeledContent("Audio codec", value: room.codec.replacingOccurrences(of: "Opus", with: "Opus "))
                     if !room.audioSupported { Label("Audio unavailable for this codec", systemImage: "speaker.slash") }
                     LabeledContent("Channel type", value: NSLocalizedString(room.kind, comment: "Channel type"))
+                    LabeledContent("Maximum clients") {
+                        switch room.capacity {
+                        case .unlimited: Text("Unlimited")
+                        case .limited(let maximum): Text(maximum, format: .number)
+                        case nil: Text("Unknown")
+                        }
+                    }
                 }
             }.formStyle(.grouped)
         } else {

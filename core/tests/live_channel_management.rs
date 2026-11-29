@@ -1,6 +1,7 @@
 // Run ignored cases explicitly against an authorized server.
 use opents_core::{
-    generate_identity, ChannelChange, ChannelLifetime, ManagedCodec, Session, Snapshot,
+    generate_identity, ChannelCapacity, ChannelChange, ChannelLifetime, JoinFailure, ManagedCodec,
+    Session, Snapshot,
 };
 use std::{io::Read, time::Duration};
 
@@ -117,6 +118,7 @@ async fn create_edit_and_verify_password() {
                 } else {
                     password.clone()
                 },
+                capacity: None,
             },
             original.audio_generation,
         )
@@ -142,6 +144,7 @@ async fn create_edit_and_verify_password() {
                 codec: Some(ManagedCodec::Music),
                 description: Some("喵喵\nSecond line".into()),
                 password: set_password_on_edit.then(|| password.clone()),
+                capacity: None,
             },
             snapshot.audio_generation,
         )
@@ -164,6 +167,7 @@ async fn create_edit_and_verify_password() {
                     codec: None,
                     password: None,
                     description: Some(String::new()),
+                    capacity: None,
                 },
                 owner.snapshot().audio_generation,
             )
@@ -176,4 +180,210 @@ async fn create_edit_and_verify_password() {
     peer.disconnect();
     owner.disconnect();
     eprintln!("Created and edited temporary channel {id}; independent client verified codec, descriptions, password rejection and successful join.");
+}
+
+fn capacity_checkpoint(action: &str, channel: u64) {
+    println!("CHECKPOINT {action} {channel}");
+    let mut line = String::new();
+    assert!(std::io::stdin().read_line(&mut line).unwrap() > 0);
+}
+
+async fn create_with_capacity(
+    session: &Session,
+    name: &str,
+    capacity: Option<ChannelCapacity>,
+) -> u64 {
+    let change = ChannelChange::Create {
+        parent: 0,
+        name: name.into(),
+        lifetime: ChannelLifetime::Temporary,
+        codec: None,
+        password: String::new(),
+        description: String::new(),
+        capacity,
+    };
+    assert_eq!(
+        session
+            .change_channel(change, session.snapshot().audio_generation)
+            .await,
+        None
+    );
+    wait_for(session, |snapshot| {
+        snapshot
+            .rooms
+            .iter()
+            .any(|room| room.name == name && Some(room.id) == snapshot.current_channel)
+    })
+    .await
+    .current_channel
+    .unwrap()
+}
+
+async fn change_capacity(
+    session: &Session,
+    channel: u64,
+    name: Option<String>,
+    capacity: Option<ChannelCapacity>,
+) -> Option<String> {
+    let change = ChannelChange::Edit {
+        channel,
+        name,
+        lifetime: None,
+        codec: None,
+        password: None,
+        description: None,
+        capacity,
+    };
+    session
+        .change_channel(change, session.snapshot().audio_generation)
+        .await
+}
+
+async fn verify_capacity(session: &Session, channel: u64, capacity: ChannelCapacity) {
+    wait_for(session, |snapshot| {
+        snapshot
+            .rooms
+            .iter()
+            .any(|room| room.id == channel && room.capacity == Some(capacity))
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable TS3 instance and a ServerQuery driver"]
+async fn channel_capacity_and_permissions() {
+    const CHANNEL_MAXCLIENTS_REACHED: u32 = 0x0309;
+    let address = std::env::var("OPENTS_TEST_SERVER").expect("specify authorized test server");
+    let owner = Session::new(
+        address.clone(),
+        "OpenTS-Capacity-Owner".into(),
+        generate_identity(),
+        None,
+    );
+    let peer = Session::new(
+        address.clone(),
+        "OpenTS-Capacity-Peer".into(),
+        generate_identity(),
+        None,
+    );
+    let lobby = wait_for(&owner, |snapshot| snapshot.current_channel.is_some())
+        .await
+        .current_channel
+        .unwrap();
+    wait_for(&peer, |snapshot| snapshot.current_channel.is_some()).await;
+    capacity_checkpoint("grant", 0);
+
+    let default_channel = create_with_capacity(&owner, "OpenTS-Capacity-Default", None).await;
+    capacity_checkpoint("default", default_channel);
+    let unlimited = ChannelCapacity::Unlimited;
+    let explicit = create_with_capacity(&owner, "OpenTS-Capacity-Unlimited", Some(unlimited)).await;
+    verify_capacity(&peer, explicit, unlimited).await;
+    capacity_checkpoint("explicit-unlimited", explicit);
+
+    let one = ChannelCapacity::Limited { maximum: 1 };
+    let limited = create_with_capacity(&owner, "OpenTS-Capacity-Limited", Some(one)).await;
+    verify_capacity(&peer, limited, one).await;
+    capacity_checkpoint("finite-create", limited);
+    assert!(matches!(
+        peer.join_channel(limited, String::new()).await,
+        Some(JoinFailure::ServerRejected {
+            code: CHANNEL_MAXCLIENTS_REACHED,
+            ..
+        })
+    ));
+    let denied = change_capacity(&peer, limited, None, Some(unlimited))
+        .await
+        .expect("guest edit accepted");
+    assert!(denied.to_lowercase().contains("permission"), "{denied}");
+    println!("Guest capacity edit rejected: {denied}");
+    capacity_checkpoint("guest-edit-denied", limited);
+
+    let renamed = "OpenTS-Capacity-Renamed";
+    assert_eq!(
+        change_capacity(&owner, limited, Some(renamed.into()), None).await,
+        None
+    );
+    wait_for(&peer, |snapshot| {
+        snapshot
+            .rooms
+            .iter()
+            .any(|room| room.id == limited && room.name == renamed && room.capacity == Some(one))
+    })
+    .await;
+    capacity_checkpoint("renamed", limited);
+
+    // TS3 rejects a zero limit on a temporary channel through the voice protocol.
+    let promote = ChannelChange::Edit {
+        channel: limited,
+        name: None,
+        lifetime: Some(ChannelLifetime::Permanent),
+        codec: None,
+        password: None,
+        description: None,
+        capacity: None,
+    };
+    assert_eq!(
+        owner
+            .change_channel(promote, owner.snapshot().audio_generation)
+            .await,
+        None
+    );
+    assert!(owner.join_channel(lobby, String::new()).await.is_none());
+    for (label, capacity) in [
+        ("zero", ChannelCapacity::Limited { maximum: 0 }),
+        (
+            "maximum",
+            ChannelCapacity::Limited {
+                maximum: i32::MAX as u32,
+            },
+        ),
+        ("edit-unlimited", unlimited),
+    ] {
+        assert_eq!(
+            change_capacity(&owner, limited, None, Some(capacity)).await,
+            None
+        );
+        verify_capacity(&peer, limited, capacity).await;
+        capacity_checkpoint(label, limited);
+    }
+
+    // The Query driver edits only the numeric wire field and the name. Wait for the name
+    // so the assertion is checking the new notification with the old unlimited flag.
+    capacity_checkpoint("numeric-only", limited);
+    wait_for(&peer, |snapshot| {
+        snapshot.rooms.iter().any(|room| {
+            room.id == limited
+                && room.name == "OpenTS-Capacity-Numeric-Only"
+                && room.capacity == Some(unlimited)
+        })
+    })
+    .await;
+
+    let two = ChannelCapacity::Limited { maximum: 2 };
+    assert_eq!(
+        change_capacity(&owner, limited, None, Some(two)).await,
+        None
+    );
+    verify_capacity(&peer, limited, two).await;
+    capacity_checkpoint("edit-finite", limited);
+
+    let new_client = Session::new(
+        address,
+        "OpenTS-Capacity-Reopen".into(),
+        generate_identity(),
+        None,
+    );
+    verify_capacity(&new_client, limited, two).await;
+    assert!(owner.join_channel(limited, String::new()).await.is_none());
+    assert!(peer.join_channel(limited, String::new()).await.is_none());
+    assert!(matches!(
+        new_client.join_channel(limited, String::new()).await,
+        Some(JoinFailure::ServerRejected {
+            code: CHANNEL_MAXCLIENTS_REACHED,
+            ..
+        })
+    ));
+    new_client.disconnect();
+    peer.disconnect();
+    owner.disconnect();
 }

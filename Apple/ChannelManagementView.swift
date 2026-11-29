@@ -23,12 +23,26 @@ struct ChannelManagementView: View {
     @State private var loadingDescription = false
     @State private var lifetime: ChannelLifetime
     @State private var codec: ManagedCodec?
+    @State private var capacityMode: CapacityMode
+    @State private var maximumClients = ""
     @State private var passwordAction = PasswordAction.preserve
     @State private var password = ""
     @State private var saving = false
     @State private var error: String?
 
     private enum PasswordAction { case preserve, replace, clear }
+
+    private enum CapacityMode {
+        case unchanged, unlimited, limited
+
+        init(_ capacity: ChannelCapacity?) {
+            switch capacity {
+            case nil: self = .unchanged
+            case .unlimited: self = .unlimited
+            case .limited: self = .limited
+            }
+        }
+    }
 
     init(model: ServerModel, target: ChannelEditorTarget) {
         self.model = model
@@ -37,6 +51,10 @@ struct ChannelManagementView: View {
         _descriptionDraft = State(initialValue: target.room == nil ? "" : nil)
         _lifetime = State(initialValue: Self.lifetime(for: target.room))
         _codec = State(initialValue: Self.codec(for: target.room))
+        _capacityMode = State(initialValue: CapacityMode(target.room?.capacity))
+        if case .limited(let maximum) = target.room?.capacity {
+            _maximumClients = State(initialValue: String(maximum))
+        }
     }
 
     private static func lifetime(for room: Room?) -> ChannelLifetime {
@@ -57,8 +75,11 @@ struct ChannelManagementView: View {
 
     private var change: ChannelChange? {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let capacity = requestedCapacity
+        guard capacityMode != .limited || capacity != nil else { return nil }
         guard let room = target.room else {
-            return .create(parent: target.parent, name: name, lifetime: lifetime, codec: codec, password: password, description: descriptionDraft ?? "")
+            return .create(parent: target.parent, name: name, lifetime: lifetime, codec: codec, password: password,
+                           description: descriptionDraft ?? "", capacity: capacity)
         }
         let newPassword: String?
         switch passwordAction {
@@ -72,8 +93,21 @@ struct ChannelManagementView: View {
         let newLifetime = lifetime == Self.lifetime(for: room) ? nil : lifetime
         let newCodec = codec == Self.codec(for: room) ? nil : codec
         let newDescription = descriptionDraft == initialDescription ? nil : descriptionDraft
-        guard newName != nil || newLifetime != nil || newCodec != nil || newPassword != nil || newDescription != nil else { return nil }
-        return .edit(channel: room.id, name: newName, lifetime: newLifetime, codec: newCodec, password: newPassword, description: newDescription)
+        let newCapacity = capacity == room.capacity ? nil : capacity
+        guard newName != nil || newLifetime != nil || newCodec != nil || newPassword != nil
+            || newDescription != nil || newCapacity != nil else { return nil }
+        return .edit(channel: room.id, name: newName, lifetime: newLifetime, codec: newCodec, password: newPassword,
+                     description: newDescription, capacity: newCapacity)
+    }
+
+    private var requestedCapacity: ChannelCapacity? {
+        switch capacityMode {
+        case .unchanged: return nil
+        case .unlimited: return .unlimited
+        case .limited:
+            guard let maximum = UInt32(maximumClients), maximum <= UInt32(Int32.max) else { return nil }
+            return .limited(maximum: maximum)
+        }
     }
 
     private var initialDescription: String? {
@@ -106,6 +140,24 @@ struct ChannelManagementView: View {
                     }
                     Text("Opus Voice").tag(Optional(ManagedCodec.voice))
                     Text("Opus Music").tag(Optional(ManagedCodec.music))
+                }
+                Picker("Maximum clients", selection: $capacityMode) {
+                    if target.room == nil {
+                        Text("Server default").tag(CapacityMode.unchanged)
+                    } else if target.room?.capacity == nil {
+                        Text("Keep current setting").tag(CapacityMode.unchanged)
+                    }
+                    Text("Unlimited").tag(CapacityMode.unlimited)
+                    Text("Limited").tag(CapacityMode.limited)
+                }
+                if capacityMode == .limited {
+                    TextField("Client limit", text: $maximumClients)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    if !maximumClients.isEmpty, requestedCapacity == nil {
+                        Text("Enter a whole number from 0 to 2,147,483,647.").foregroundStyle(.secondary)
+                    }
                 }
                 if let room = target.room {
                     Picker("Channel Password", selection: $passwordAction) {

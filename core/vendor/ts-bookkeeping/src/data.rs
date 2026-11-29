@@ -24,6 +24,18 @@ pub mod exts {
 	include!(concat!(env!("OUT_DIR"), "/b2mdecls.rs"));
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+struct ChannelClientLimitFields {
+	maximum: Option<i32>,
+	unlimited: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ChannelClientLimit {
+	Unlimited,
+	Limited(i32),
+}
+
 macro_rules! max_clients {
 	($msg:ident) => {{
 		if $msg.is_max_clients_unlimited.unwrap_or_default() {
@@ -350,15 +362,22 @@ impl Connection {
 	) -> Result<()> {
 		let channel = self.get_mut_channel(channel_id)?;
 
+		let previous_limit = channel.client_limit;
+		if let Some(maximum) = msg.max_clients {
+			channel.client_limit.maximum = Some(maximum);
+		}
+		if let Some(unlimited) = msg.is_max_clients_unlimited {
+			channel.client_limit.unlimited = Some(unlimited);
+		}
 		let ch = max_clients!(msg);
-		if let Some(ch) = ch {
+		if ch.is_some() || channel.client_limit != previous_limit {
 			events.push(Event::PropertyChanged {
 				id: PropertyId::ChannelMaxClients(channel_id),
 				old: PropertyValue::OptionMaxClients(channel.max_clients.take()),
 				invoker: msg.get_invoker(),
 				extra: ExtraInfo { reason: Some(msg.reason) },
 			});
-			channel.max_clients = Some(ch);
+			channel.max_clients = ch;
 		}
 		let ch_fam = if msg.is_max_family_clients_unlimited.unwrap_or_default() {
 			Some(MaxClients::Unlimited)
@@ -737,6 +756,14 @@ impl Client {
 }
 
 impl Channel {
+	pub fn client_limit(&self) -> Option<ChannelClientLimit> {
+		match (self.client_limit.maximum, self.client_limit.unlimited) {
+			(_, Some(true)) => Some(ChannelClientLimit::Unlimited),
+			(Some(maximum), Some(false)) if maximum >= 0 => Some(ChannelClientLimit::Limited(maximum)),
+			_ => None,
+		}
+	}
+
 	// Book to messages
 	fn password_b2m(&self, password: &str) -> String {
 		tsproto_types::crypto::encode_password(password.as_bytes())
@@ -808,7 +835,7 @@ pub struct ChannelOptions<'a> {
 	delete_delay: Option<Duration>,
 	password: Option<&'a str>,
 	is_default: bool,
-	max_clients: Option<MaxClients>,
+	client_limit: Option<ChannelClientLimit>,
 	max_family_clients: Option<MaxClients>,
 	channel_type: Option<ChannelType>,
 	is_unencrypted: Option<bool>,
@@ -833,7 +860,7 @@ impl<'a> ChannelOptions<'a> {
 			delete_delay: None,
 			password: None,
 			is_default: false,
-			max_clients: None,
+			client_limit: None,
 			max_family_clients: None,
 			channel_type: None,
 			is_unencrypted: None,
@@ -879,7 +906,16 @@ impl<'a> ChannelOptions<'a> {
 	}
 
 	pub fn max_clients(mut self, max_clients: MaxClients) -> Self {
-		self.max_clients = Some(max_clients);
+		self.client_limit = match max_clients {
+			MaxClients::Unlimited => Some(ChannelClientLimit::Unlimited),
+			MaxClients::Limited(maximum) => Some(ChannelClientLimit::Limited(maximum.into())),
+			MaxClients::Inherited => None,
+		};
+		self
+	}
+
+	pub fn client_limit(mut self, limit: ChannelClientLimit) -> Self {
+		self.client_limit = Some(limit);
 		self
 	}
 
@@ -929,14 +965,11 @@ impl Server {
 			.max_family_clients
 			.as_ref()
 			.and_then(|m| if let MaxClients::Limited(n) = m { Some(*n as i32) } else { None });
-		let is_max_clients_unlimited = options
-			.max_clients
-			.as_ref()
-			.and_then(|m| if let MaxClients::Unlimited = m { Some(true) } else { None });
-		let max_clients = options
-			.max_clients
-			.as_ref()
-			.and_then(|m| if let MaxClients::Limited(n) = m { Some(*n as i32) } else { None });
+		let (max_clients, is_max_clients_unlimited) = match options.client_limit {
+			Some(ChannelClientLimit::Unlimited) => (None, Some(true)),
+			Some(ChannelClientLimit::Limited(maximum)) => (Some(maximum), Some(false)),
+			None => (None, None),
+		};
 
 		let is_permanent = options
 			.channel_type

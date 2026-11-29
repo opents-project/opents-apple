@@ -1,6 +1,6 @@
 use crate::group_management::MemberTarget;
 use tokio::sync::oneshot;
-use tsclientlib::data::ChannelOptions;
+use tsclientlib::data::{ChannelClientLimit, ChannelOptions};
 use tsclientlib::prelude::*;
 use tsclientlib::{ChannelId, ChannelType, ClientId, Codec, Connection, MessageHandle};
 
@@ -36,6 +36,32 @@ impl From<ManagedCodec> for Codec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum ChannelCapacity {
+    Unlimited,
+    Limited { maximum: u32 },
+}
+
+impl ChannelCapacity {
+    pub(crate) fn from_book(value: ChannelClientLimit) -> Self {
+        match value {
+            ChannelClientLimit::Unlimited => Self::Unlimited,
+            ChannelClientLimit::Limited(maximum) => Self::Limited {
+                maximum: maximum as u32,
+            },
+        }
+    }
+
+    fn to_book(self) -> Result<ChannelClientLimit, String> {
+        match self {
+            Self::Unlimited => Ok(ChannelClientLimit::Unlimited),
+            Self::Limited { maximum } => i32::try_from(maximum)
+                .map(ChannelClientLimit::Limited)
+                .map_err(|_| "Enter a whole number from 0 to 2,147,483,647.".to_owned()),
+        }
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum ChannelChange {
     ReadDescription {
@@ -48,6 +74,8 @@ pub enum ChannelChange {
         codec: Option<ManagedCodec>,
         password: String,
         description: String,
+        // None leaves the choice to the server.
+        capacity: Option<ChannelCapacity>,
     },
     Edit {
         channel: u64,
@@ -57,6 +85,8 @@ pub enum ChannelChange {
         // None preserves the password. An empty value explicitly clears it.
         password: Option<String>,
         description: Option<String>,
+        // None preserves the existing capacity.
+        capacity: Option<ChannelCapacity>,
     },
     Move {
         channel: u64,
@@ -101,6 +131,7 @@ impl ChannelChange {
                 codec,
                 password,
                 description,
+                capacity,
             } => {
                 if name.trim().is_empty() {
                     return Err("Enter a channel name.".into());
@@ -120,6 +151,9 @@ impl ChannelChange {
                 if !description.is_empty() {
                     options = options.description(&description);
                 }
+                if let Some(capacity) = capacity {
+                    options = options.client_limit(capacity.to_book()?);
+                }
                 book.server.add_channel(options)
             }
             Self::Edit {
@@ -129,6 +163,7 @@ impl ChannelChange {
                 codec,
                 password,
                 description,
+                capacity,
             } => {
                 let room = book
                     .channels
@@ -153,6 +188,14 @@ impl ChannelChange {
                 }
                 if let Some(description) = &description {
                     update = update.set_description(description);
+                }
+                if let Some(capacity) = capacity {
+                    let (maximum, unlimited) = match capacity.to_book()? {
+                        ChannelClientLimit::Unlimited => (0, true),
+                        ChannelClientLimit::Limited(maximum) => (maximum, false),
+                    };
+                    update.max_clients = Some(maximum);
+                    update.is_max_clients_unlimited = Some(unlimited);
                 }
                 update.to_packet()
             }

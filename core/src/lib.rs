@@ -1,7 +1,7 @@
 mod app_metadata;
 mod channel_management;
 mod chat;
-pub use channel_management::{ChannelChange, ChannelLifetime, ManagedCodec};
+pub use channel_management::{ChannelCapacity, ChannelChange, ChannelLifetime, ManagedCodec};
 mod files;
 pub use files::{ChannelFileJob, ChannelFileResult, RemoteChannelFile};
 mod identity;
@@ -76,6 +76,7 @@ pub struct Room {
     pub subscribed: bool,
     pub password_required: bool,
     pub description: Option<String>,
+    pub capacity: Option<ChannelCapacity>,
 }
 
 #[derive(Clone, Default, uniffi::Record)]
@@ -1036,6 +1037,7 @@ async fn run(
                     subscribed: room.subscribed,
                     password_required: room.has_password.unwrap_or(false),
                     description: room.optional_data.as_ref().map(|data| data.description.clone()),
+                    capacity: room.client_limit().map(ChannelCapacity::from_book),
                 }
             })
             .collect();

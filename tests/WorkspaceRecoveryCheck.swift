@@ -11,7 +11,7 @@ import Foundation
         let secondServer = "ts3:second:1"
         let room = Room(id: 7, parent: 0, predecessor: 0, name: "Studio", codec: "OpusVoice",
                         audioSupported: true, kind: "Permanent", members: [], memberDetails: [],
-                        subscribed: true, passwordRequired: false, description: nil)
+                        subscribed: true, passwordRequired: false, description: nil, capacity: nil)
         let live = Snapshot(server: "Local test", serverKey: firstServer, reconnecting: false, audioGeneration: 1, rooms: [room],
                             channelGroups: [], currentChannel: room.id, peerIds: [], identityUid: "test", error: nil)
         let lost = Snapshot(server: "", serverKey: nil, reconnecting: true, audioGeneration: 2, rooms: [],

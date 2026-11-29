@@ -380,6 +380,12 @@ for (msg_name, group) in groups {
 				} #>
 				let r = <#= event.book_struct.name #> {
 				<#
+				if book_name == "Channel" { #>
+					client_limit: ChannelClientLimitFields {
+						maximum: m.max_clients.into(),
+						unlimited: m.is_max_clients_unlimited.into(),
+					},
+				<# }
 				// Add ids
 				for (id, fld) in event.book_struct.id.iter().zip(event.id.iter()) { #>
 					<#= PropId::from(id).get_attr_name(&event.book_struct) #>: m.<#= fld.get_rust_name() #><# if !id.find_property(&self.book.structs).get_type()?.is_primitive() { #>.clone()<# } #>,
