@@ -58,11 +58,24 @@ struct ServerView: View {
             }
             #endif
         } else {
-            #if os(macOS)
-            ConnectedServerView(model: model, tabSelected: tabSelected, tabs: tabs, connections: connections)
-            #else
-            ConnectedServerView(model: model, tabSelected: tabSelected, mobileTabs: mobileTabs)
-            #endif
+            Group {
+                #if os(macOS)
+                ConnectedServerView(model: model, tabSelected: tabSelected, tabs: tabs, connections: connections)
+                #else
+                ConnectedServerView(model: model, tabSelected: tabSelected, mobileTabs: mobileTabs)
+                #endif
+            }
+            .alert("Invite Privilege Key", isPresented: Binding(
+                get: { tabSelected && model.invitePrivilegeKeyResult != nil },
+                set: { if !$0 && tabSelected { model.invitePrivilegeKeyResult = nil } }
+            ), presenting: model.invitePrivilegeKeyResult) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { result in
+                switch result {
+                case .accepted: Text("Privilege key accepted.")
+                case .failed(let message): Text(verbatim: message)
+                }
+            }
         }
     }
 

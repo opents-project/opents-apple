@@ -109,7 +109,7 @@ struct BookmarkSection: View {
             Button("Add Bookmark", systemImage: "bookmark.badge.plus") {
                 let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
                                               identity: .init(uid: identityUID))
-                editing = Edit(bookmark: bookmark, login: login)
+                editing = Edit(bookmark: bookmark, login: login.withoutInvitePrivilegeKey)
             }
             Button("New Folder", systemImage: "folder.badge.plus") { editFolderName(nil) }
         }
@@ -265,7 +265,8 @@ private struct BookmarkEditor: View {
         NavigationStack {
             Form {
                 TextField("Bookmark name", text: $draft.name)
-                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login)
+                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login,
+                                       usesPrivilegeKey: false)
                 TextField("Your nickname", text: $draft.nickname)
                 ConnectionLoginFields(login: $login)
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }

@@ -12,7 +12,7 @@ struct ServerInvite {
     let serverPassword: String
     let defaultChannel: String
     let channelPassword: String
-    let includesPrivilegeKey: Bool
+    let privilegeKey: String?
 
     static func matches(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -54,7 +54,12 @@ struct ServerInvite {
         serverPassword = fields["password"] ?? ""
         defaultChannel = channel
         channelPassword = channel.isEmpty ? "" : fields["channelpassword"] ?? ""
-        includesPrivilegeKey = fields["token"]?.isEmpty == false
+        if let token = fields["token"], !token.isEmpty {
+            guard !token.contains(where: \.isWhitespace) else { return nil }
+            privilegeKey = token
+        } else {
+            privilegeKey = nil
+        }
     }
 
     static func shareURL(address: String, channelID: UInt64? = nil) -> URL? {

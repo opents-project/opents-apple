@@ -1,6 +1,39 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "This invite’s privilege key will be used after connecting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接后将使用此邀请中的权限密钥。"
+          }
+        }
+      }
+    },
+    "Invite privilege keys aren’t saved in bookmarks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书签不会保存邀请中的权限密钥。"
+          }
+        }
+      }
+    },
+    "Invite Privilege Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀请权限密钥"
+          }
+        }
+      }
+    },
     "Server Complaints": {
       "extractionState": "manual",
       "localizations": {
@@ -898,16 +931,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此 TeamSpeak 邀请链接无效。"
-          }
-        }
-      }
-    },
-    "Invite privilege keys are unavailable in OpenTS.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenTS 暂不支持使用邀请链接中的权限密钥。"
           }
         }
       }

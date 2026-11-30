@@ -17,7 +17,6 @@ final class ServerTabs: ObservableObject {
         var nickname: String
         var identityUID: String?
         var login: ConnectionLogin
-        var includesInvitePrivilegeKey = false
     }
 
     @Published private(set) var entries: [Tab]
@@ -97,8 +96,7 @@ final class ServerTabs: ObservableObject {
         let model = selected.model
         connection = Connection(sourceID: selected.id, opensNewTab: hasActiveConnection || entries.count > 1,
                                 canReplace: false, address: invite.address, nickname: invite.nickname ?? model.nickname,
-                                identityUID: model.selectedIdentityUID, login: ConnectionLogin(invite: invite),
-                                includesInvitePrivilegeKey: invite.includesPrivilegeKey)
+                                identityUID: model.selectedIdentityUID, login: ConnectionLogin(invite: invite))
     }
 
     func connect(to bookmark: ServerBookmark) {
@@ -226,7 +224,7 @@ final class ServerTabs: ObservableObject {
         let model = selected.model
         return Connection(sourceID: selected.id, opensNewTab: forceNewTab || model.active, canReplace: model.active,
                           address: model.address, nickname: model.nickname, identityUID: model.selectedIdentityUID,
-                          login: model.login)
+                          login: model.login.withoutInvitePrivilegeKey)
     }
 
     private func observe(_ tab: Tab) {
@@ -470,8 +468,7 @@ struct ServerConnectionSheet: View {
     private var form: some View {
         Form {
             Section("Connect to a server") {
-                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname,
-                                       login: $draft.login, includesPrivilegeKey: draft.includesInvitePrivilegeKey)
+                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $draft.login)
                 TextField("Your nickname", text: $draft.nickname)
                 ConnectionLoginFields(login: $draft.login)
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }

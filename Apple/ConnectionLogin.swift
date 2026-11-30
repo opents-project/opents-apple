@@ -1,20 +1,47 @@
 import SwiftUI
 
 struct ConnectionLogin {
-    var serverPassword = ""
-    var defaultChannel = ""
-    var channelPassword = ""
+    var serverPassword: String
+    var defaultChannel: String
+    var channelPassword: String
+    private(set) var invitePrivilegeKey: InvitePrivilegeKey?
+
+    struct InvitePrivilegeKey {
+        let address: String
+        let value: String
+    }
+
+    init(serverPassword: String = "", defaultChannel: String = "", channelPassword: String = "") {
+        self.serverPassword = serverPassword
+        self.defaultChannel = defaultChannel
+        self.channelPassword = channelPassword
+    }
 
     var coreOptions: LoginOptions {
         LoginOptions(serverPassword: serverPassword, defaultChannel: defaultChannel,
                      channelPassword: channelPassword)
     }
+
+    mutating func takeInvitePrivilegeKey(for address: String) -> String? {
+        defer { invitePrivilegeKey = nil }
+        guard invitePrivilegeKey?.address == address else { return nil }
+        return invitePrivilegeKey?.value
+    }
+
+    var withoutInvitePrivilegeKey: Self {
+        var copy = self
+        copy.invitePrivilegeKey = nil
+        return copy
+    }
 }
 
 extension ConnectionLogin {
-    init(invite: ServerInvite) {
+    init(invite: ServerInvite, usesPrivilegeKey: Bool = true) {
         self.init(serverPassword: invite.serverPassword, defaultChannel: invite.defaultChannel,
                   channelPassword: invite.channelPassword)
+        if usesPrivilegeKey, let key = invite.privilegeKey {
+            invitePrivilegeKey = InvitePrivilegeKey(address: invite.address, value: key)
+        }
     }
 }
 
@@ -36,14 +63,15 @@ struct ConnectionAddressField: View {
     @Binding var login: ConnectionLogin
     @FocusState private var editingAddress: Bool
     @State private var invalidInvite = false
-    @State private var includesPrivilegeKey: Bool
+    var usesPrivilegeKey = true
+    @State private var skippedBookmarkPrivilegeKey = false
 
     init(address: Binding<String>, nickname: Binding<String>, login: Binding<ConnectionLogin>,
-         includesPrivilegeKey: Bool = false) {
+         usesPrivilegeKey: Bool = true) {
         _address = address
         _nickname = nickname
         _login = login
-        _includesPrivilegeKey = State(initialValue: includesPrivilegeKey)
+        self.usesPrivilegeKey = usesPrivilegeKey
     }
 
     var body: some View {
@@ -62,15 +90,18 @@ struct ConnectionAddressField: View {
         }
         if invalidInvite {
             Text("This TeamSpeak invite link is invalid.").foregroundStyle(.red)
-        } else if includesPrivilegeKey {
-            InvitePrivilegeKeyNotice()
+        } else if login.invitePrivilegeKey != nil && usesPrivilegeKey {
+            Label("This invite’s privilege key will be used after connecting.", systemImage: "key")
+                .foregroundStyle(.secondary)
+        } else if skippedBookmarkPrivilegeKey {
+            Text("Invite privilege keys aren’t saved in bookmarks.").foregroundStyle(.secondary)
         }
     }
 
     private func editAddress(_ text: String) {
         guard text != address else { return }
         invalidInvite = false
-        includesPrivilegeKey = false
+        skippedBookmarkPrivilegeKey = false
         // A complete address pasted over ordinary text can be loaded immediately. Keep an
         // invite being typed in place until the user finishes and chooses Load invite link.
         if !ServerInvite.matches(address), ServerInvite.matches(text), let invite = ServerInvite(text) {
@@ -95,16 +126,9 @@ struct ConnectionAddressField: View {
     private func apply(_ invite: ServerInvite) {
         address = invite.address
         if let nickname = invite.nickname { self.nickname = nickname }
-        login = ConnectionLogin(invite: invite)
-        includesPrivilegeKey = invite.includesPrivilegeKey
+        login = ConnectionLogin(invite: invite, usesPrivilegeKey: usesPrivilegeKey)
+        skippedBookmarkPrivilegeKey = !usesPrivilegeKey && invite.privilegeKey != nil
         // End the native text edit so it releases the link, which can contain passwords.
         editingAddress = false
-    }
-}
-
-private struct InvitePrivilegeKeyNotice: View {
-    var body: some View {
-        Text("Invite privilege keys are unavailable in OpenTS.")
-            .foregroundStyle(.secondary)
     }
 }

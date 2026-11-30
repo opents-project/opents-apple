@@ -53,6 +53,7 @@ final class ServerModel: ObservableObject {
     @Published private(set) var channelTreeServerKey: String?
     @Published private(set) var channels: [ChannelNode] = []
     @Published private(set) var error: String?
+    @Published var invitePrivilegeKeyResult: InvitePrivilegeKeyResult?
     @Published private(set) var active = false
     @Published private(set) var reconnecting = false
     @Published private(set) var currentChannel: UInt64?
@@ -87,6 +88,12 @@ final class ServerModel: ObservableObject {
     var fileSession: Session? { session }
     private var session: Session?
     private var observer: Task<Void, Never>?
+    private var pendingInvitePrivilegeKey: String?
+
+    enum InvitePrivilegeKeyResult {
+        case accepted
+        case failed(String)
+    }
 
     var connectedSession: Session? { reconnecting || server.isEmpty ? nil : session }
     var groupPermissionSession: Session? { connectedSession }
@@ -149,11 +156,13 @@ final class ServerModel: ObservableObject {
             return
         }
         error = nil
+        invitePrivilegeKeyResult = nil
         let identity: String
         do { identity = try IdentityStore().forConnection(selectedUID: selectedIdentityUID) }
         catch { self.error = error.localizedDescription; return }
         connectionIdentity = storedIdentityUid(credential: identity)
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingInvitePrivilegeKey = login.takeInvitePrivilegeKey(for: destination)
         let initialNickname = nickname
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let connection = Session.withBlockedSenders(
@@ -196,9 +205,27 @@ final class ServerModel: ObservableObject {
                 }
                 self?.receiveChat(connection.takeChat())
                 if !update.reconnecting, !update.server.isEmpty {
+                    self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
                     self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
                 }
                 try? await Task.sleep(for: .milliseconds(350))
+            }
+        }
+    }
+
+    private func redeemInvitePrivilegeKey(on connection: Session, generation: UInt64) {
+        guard connectedSession === connection, self.generation == generation,
+              pendingInvitePrivilegeKey != nil else { return }
+        Task { [weak self] in
+            guard self?.connectedSession === connection, self?.generation == generation,
+                  let key = self?.pendingInvitePrivilegeKey else { return }
+            self?.pendingInvitePrivilegeKey = nil
+            let failure = await connection.redeemPrivilegeKey(key: key, generation: generation)
+            guard let self, self.session === connection else { return }
+            if let failure {
+                self.invitePrivilegeKeyResult = .failed(NSLocalizedString(failure, comment: "Invite privilege key error"))
+            } else {
+                self.invitePrivilegeKeyResult = .accepted
             }
         }
     }
@@ -428,6 +455,8 @@ final class ServerModel: ObservableObject {
         chatSending = nil
         chatErrors = [:]
         pendingPokes = []
+        pendingInvitePrivilegeKey = nil
+        invitePrivilegeKeyResult = nil
         #if os(macOS)
         updateWindowTitle("OpenTS")
         channelGroups = []
