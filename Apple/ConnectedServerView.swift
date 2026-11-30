@@ -38,6 +38,9 @@ struct ConnectedServerView: View {
     @State private var privilegeKeyTarget: PrivilegeKeyTarget?
     @State private var memberComplaintTarget: MemberComplaintTarget?
     @State private var temporaryPasswordsTarget: TemporaryPasswordsTarget?
+    #if os(macOS)
+    @State private var serverComplaintsTarget: ServerComplaintsTarget?
+    #endif
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -566,12 +569,23 @@ struct ConnectedServerView: View {
                     && model.generation == target.generation
             }
         }
+        #if os(macOS)
+        .sheet(item: $serverComplaintsTarget) { target in
+            ServerComplaintsView(target: target) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
+        #endif
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
                 offlineMessagesTarget = nil
                 privilegeKeyTarget = nil
                 memberComplaintTarget = nil
                 temporaryPasswordsTarget = nil
+                #if os(macOS)
+                serverComplaintsTarget = nil
+                #endif
             }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
@@ -579,11 +593,17 @@ struct ConnectedServerView: View {
             privilegeKeyTarget = nil
             memberComplaintTarget = nil
             temporaryPasswordsTarget = nil
+            #if os(macOS)
+            serverComplaintsTarget = nil
+            #endif
         }
         .onChange(of: model.generation) { _, generation in
             privilegeKeyTarget = nil
             memberComplaintTarget = nil
             temporaryPasswordsTarget = nil
+            #if os(macOS)
+            serverComplaintsTarget = nil
+            #endif
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
             }
@@ -1060,6 +1080,12 @@ struct ConnectedServerView: View {
                         guard isSelectedConnection, let session = model.connectedSession else { return }
                         temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
                     }
+                    #if os(macOS)
+                    Button("Server Complaints", systemImage: "flag") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)
+                    }
+                    #endif
                     ServerInviteCopyButton(address: model.address)
                     if let room = inviteChannel {
                         ServerInviteCopyButton(address: model.address, channelID: room.id)

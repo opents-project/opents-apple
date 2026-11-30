@@ -976,6 +976,7 @@ async fn run(
                 | InMessage::PermList(_)
                 | InMessage::PermOverview(_)
                 | InMessage::BanList(_)
+                | InMessage::ComplainList(_)
                 | InMessage::ServerTempPasswordList(_)),
             ) => {
                 if let Some(p) = &mut pending_group {

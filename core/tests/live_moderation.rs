@@ -146,6 +146,99 @@ async fn complaint_round_trip() {
         "{recorded}"
     );
     assert!(recorded.contains(r"message=QA\s\p\s记录"), "{recorded}");
+
+    let denied_list = sender.list_server_complaints(generation).await;
+    assert!(denied_list.complaints.is_empty());
+    assert!(denied_list
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("Server denied permission")));
+
+    let target_generation = target.snapshot().audio_generation;
+    let reporter_id = sender_member.database_id;
+    let target_id = target_member.database_id;
+    for (id, name, value) in [
+        (target_id, "b_client_complain_list", 1),
+        (target_id, "i_client_complain_power", 75),
+    ] {
+        let grant =
+            format!("clientaddperm cldbid={id} permsid={name} permvalue={value} permskip=0");
+        assert!(query(&mut stream, &grant).contains("error id=0 "));
+    }
+    assert_eq!(
+        target
+            .complain_about_member(
+                sender_member.client_id,
+                reporter_id,
+                "Second QA record".into(),
+                target_generation,
+            )
+            .await,
+        None
+    );
+
+    let listed = target.list_server_complaints(target_generation).await;
+    assert_eq!(listed.error, None);
+    let ours = listed
+        .complaints
+        .iter()
+        .find(|row| row.target_database_id == target_id && row.reporter_database_id == reporter_id)
+        .expect("complaint from the first test member");
+    assert_eq!(ours.target_name, "ComplaintQATarget");
+    assert_eq!(ours.reporter_name, "ComplaintQASender");
+    assert_eq!(ours.reason, "QA | 记录");
+    assert!(ours.submitted_at > 0);
+    assert!(listed
+        .complaints
+        .iter()
+        .any(|row| row.target_database_id == reporter_id
+            && row.reporter_database_id == target_id
+            && row.reason == "Second QA record"));
+    assert_eq!(
+        target
+            .remove_server_complaint(target_id, reporter_id, target_generation + 1)
+            .await
+            .as_deref(),
+        Some("Connection interrupted"),
+    );
+    assert!(target
+        .remove_server_complaint(target_id, reporter_id, target_generation)
+        .await
+        .as_deref()
+        .is_some_and(|e| e.contains("Server denied permission")));
+    assert!(query(&mut stream, &lookup).contains(r"message=QA\s\p\s记录"));
+
+    let grant_delete = format!(
+        "clientaddperm cldbid={target_id} permsid=b_client_complain_delete permvalue=1 permskip=0"
+    );
+    assert!(query(&mut stream, &grant_delete).contains("error id=0 "));
+    assert_eq!(
+        target
+            .remove_server_complaint(target_id, reporter_id, target_generation)
+            .await,
+        None
+    );
+    assert!(!query(&mut stream, &lookup).contains("ComplaintQASender"));
+    let refreshed = target.list_server_complaints(target_generation).await;
+    assert_eq!(refreshed.error, None);
+    assert!(!refreshed
+        .complaints
+        .iter()
+        .any(|row| row.target_database_id == target_id && row.reporter_database_id == reporter_id));
+    assert!(refreshed
+        .complaints
+        .iter()
+        .any(|row| row.target_database_id == reporter_id && row.reporter_database_id == target_id));
+    assert_eq!(
+        target
+            .remove_server_complaint(reporter_id, target_id, target_generation)
+            .await,
+        None
+    );
+    let empty = target.list_server_complaints(target_generation).await;
+    assert_eq!(empty.error, None);
+    assert!(empty.complaints.is_empty());
+
     sender.disconnect();
     target.disconnect();
 }

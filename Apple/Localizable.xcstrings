@@ -1,6 +1,105 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Server Complaints": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器投诉"
+          }
+        }
+      }
+    },
+    "No Server Complaints": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有投诉记录"
+          }
+        }
+      }
+    },
+    "Remove Complaint…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除投诉…"
+          }
+        }
+      }
+    },
+    "Remove Complaint": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除投诉"
+          }
+        }
+      }
+    },
+    "Remove This Complaint?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除这条投诉？"
+          }
+        }
+      }
+    },
+    "Remove the complaint from %@ about %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除 %1$@ 对 %2$@ 的投诉？"
+          }
+        }
+      }
+    },
+    "Complaint about %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投诉对象：%@"
+          }
+        }
+      }
+    },
+    "Submitted by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交人：%@"
+          }
+        }
+      }
+    },
+    "Invalid complaint": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "投诉记录无效。"
+          }
+        }
+      }
+    },
     "Temporary Server Passwords": {
       "extractionState": "manual",
       "localizations": {

@@ -91,6 +91,22 @@ pub struct ServerBan {
 }
 
 #[derive(uniffi::Record)]
+pub struct ServerComplaint {
+    pub target_database_id: u64,
+    pub target_name: String,
+    pub reporter_database_id: u64,
+    pub reporter_name: String,
+    pub reason: String,
+    pub submitted_at: i64,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerComplaintResponse {
+    pub complaints: Vec<ServerComplaint>,
+    pub error: Option<String>,
+}
+
+#[derive(uniffi::Record)]
 pub struct TemporaryServerPassword {
     pub password: String,
     pub description: String,
@@ -144,6 +160,11 @@ enum Action {
     Complain {
         target: MemberTarget,
         message: String,
+    },
+    ListComplaints,
+    RemoveComplaint {
+        target: ClientDbId,
+        reporter: ClientDbId,
     },
     ListBans,
     RemoveBan(u32),
@@ -265,6 +286,7 @@ impl MemberTarget {
 #[derive(Default)]
 struct PendingResponse {
     bans: Vec<ServerBan>,
+    complaints: Vec<ServerComplaint>,
     temporary_passwords: Vec<TemporaryServerPassword>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
@@ -344,6 +366,35 @@ impl Session {
             Action::Complain {
                 target: MemberTarget::new(client_id, database_id),
                 message: message.into(),
+            },
+        )
+        .await
+        .error
+    }
+
+    pub async fn list_server_complaints(&self, generation: u64) -> ServerComplaintResponse {
+        let response = self
+            .permission_request(GroupKind::Server, 0, generation, Action::ListComplaints)
+            .await;
+        ServerComplaintResponse {
+            complaints: response.complaints,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn remove_server_complaint(
+        &self,
+        target_database_id: u64,
+        reporter_database_id: u64,
+        generation: u64,
+    ) -> Option<String> {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::RemoveComplaint {
+                target: ClientDbId(target_database_id),
+                reporter: ClientDbId(reporter_database_id),
             },
         )
         .await
@@ -714,6 +765,8 @@ impl Request {
             Action::Groups
                 | Action::Moderate { .. }
                 | Action::Complain { .. }
+                | Action::ListComplaints
+                | Action::RemoveComplaint { .. }
                 | Action::ListBans
                 | Action::RemoveBan(_)
                 | Action::TemporaryPassword(_)
@@ -738,6 +791,14 @@ impl Request {
             Action::RemoveServerGroupMember(ClientDbId(0)) => Err("Invalid member ID"),
             Action::Set(p) if p.id == 0 => Err("Invalid permission ID"),
             Action::RemoveBan(0) => Err("Invalid ban ID"),
+            Action::RemoveComplaint {
+                target: ClientDbId(0),
+                ..
+            }
+            | Action::RemoveComplaint {
+                reporter: ClientDbId(0),
+                ..
+            } => Err("Invalid complaint"),
             Action::Remove(0) => Err("Invalid permission ID"),
             Action::Set(p) if matches!(self.kind, GroupKind::Channel) && (p.negated || p.skip) => {
                 Err("Channel group permissions do not support Negated or Skip")
@@ -875,6 +936,15 @@ impl Request {
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (_, Action::ListComplaints) => OutComplainListRequestPart {
+                target_client_db_id: None,
+            }
+            .to_packet(),
+            (_, Action::RemoveComplaint { target, reporter }) => OutComplainDelPart {
+                target_client_db_id: *target,
+                from_client_db_id: *reporter,
+            }
+            .to_packet(),
             (_, Action::TemporaryPassword(action)) => action.command()?,
             (_, Action::Complain { target, message }) => OutComplainAddPart {
                 target_client_db_id: target.database_id,
@@ -1052,6 +1122,7 @@ pub(crate) struct Pending {
     action: Action,
     rows: Vec<GroupPermission>,
     bans: BTreeMap<u32, ServerBan>,
+    complaints: Vec<ServerComplaint>,
     temporary_passwords: Vec<TemporaryServerPassword>,
     overview_rows: OverviewRows,
     definitions: Vec<PermissionDefinition>,
@@ -1102,6 +1173,7 @@ impl Pending {
                     action: request.action,
                     rows: Vec::new(),
                     bans: BTreeMap::new(),
+                    complaints: Vec::new(),
                     temporary_passwords: Vec::new(),
                     overview_rows: OverviewRows::default(),
                     definitions: Vec::new(),
@@ -1164,6 +1236,23 @@ impl Pending {
 
     pub fn observe(&mut self, message: &InMessage) {
         if !self.waiting() {
+            return;
+        }
+        if matches!(self.action, Action::ListComplaints) {
+            if let InMessage::ComplainList(list) = message {
+                if !self.matches_return_code(list.return_code.as_deref()) {
+                    return;
+                }
+                self.complaints
+                    .extend(list.iter().map(|row| ServerComplaint {
+                        target_database_id: row.target_client_db_id.0,
+                        target_name: row.target_name.clone(),
+                        reporter_database_id: row.from_client_db_id.0,
+                        reporter_name: row.from_name.clone(),
+                        reason: row.message.clone(),
+                        submitted_at: row.timestamp.unix_timestamp(),
+                    }));
+            }
             return;
         }
         if matches!(
@@ -1378,6 +1467,25 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if matches!(self.action, Action::ListComplaints) {
+            let mut complaints = match result {
+                Ok(()) => self.complaints,
+                Err(error) if error.error == tsclientlib::TsError::DatabaseEmptyResult => {
+                    Vec::new()
+                }
+                Err(error) => {
+                    response.error = Some(moderation_error(error));
+                    Vec::new()
+                }
+            };
+            complaints.sort_unstable_by_key(|row| std::cmp::Reverse(row.submitted_at));
+            let _ = reply.send(PendingResponse {
+                complaints,
+                group: response,
+                ..Default::default()
+            });
+            return;
+        }
         if let Action::TemporaryPassword(action) = &self.action {
             let mut passwords = Vec::new();
             match result {
@@ -1430,7 +1538,10 @@ impl Pending {
         }
         if matches!(
             self.action,
-            Action::Moderate { .. } | Action::Complain { .. } | Action::RemoveBan(_)
+            Action::Moderate { .. }
+                | Action::Complain { .. }
+                | Action::RemoveBan(_)
+                | Action::RemoveComplaint { .. }
         ) {
             response.error = result.err().map(moderation_error);
             let _ = reply.send(response.into());
@@ -1675,6 +1786,7 @@ mod tests {
             action: Action::ListServerGroupMembers,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            complaints: Vec::new(),
             temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
@@ -1718,6 +1830,7 @@ mod tests {
             action: Action::Delete,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            complaints: Vec::new(),
             temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
@@ -1761,6 +1874,7 @@ mod tests {
             action: action(),
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            complaints: Vec::new(),
             temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
@@ -1917,6 +2031,7 @@ mod tests {
             action: Action::Catalog,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            complaints: Vec::new(),
             temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
@@ -1989,6 +2104,7 @@ mod tests {
             action: Action::Read,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            complaints: Vec::new(),
             temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
