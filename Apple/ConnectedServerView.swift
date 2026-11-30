@@ -31,6 +31,7 @@ struct ConnectedServerView: View {
     @State private var playbackTarget: MemberSelection?
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
+    @State private var showingSoundSettings = false
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -531,6 +532,9 @@ struct ConnectedServerView: View {
                 Button("Done") { showingIdentity = false }
             }.padding().presentationDetents([.medium])
         }
+        .sheet(isPresented: $showingSoundSettings) {
+            ChannelSoundSettingsView()
+        }
         .alert("Channel Password", isPresented: Binding(get: { lockedRoom != nil }, set: { if !$0 { lockedRoom = nil } }), presenting: lockedRoom) { room in
             SecureField("Password", text: $password)
             Button("Join") { model.join(room, password: password); password = "" }
@@ -946,6 +950,7 @@ struct ConnectedServerView: View {
                         ServerInviteCopyButton(address: model.address, channelID: room.id)
                     }
                 }
+                Button("Event Sounds", systemImage: "bell") { showingSoundSettings = true }
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
                     #if os(macOS)
                     if let tabs { tabs.disconnect(model) } else { model.disconnect() }
