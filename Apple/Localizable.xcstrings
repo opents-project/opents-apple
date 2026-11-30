@@ -6912,6 +6912,146 @@
           }
         }
       }
+    },
+    "Global push to talk (%@)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局按键说话（%@）"
+          }
+        }
+      }
+    },
+    "%@ off": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 键未启用"
+          }
+        }
+      }
+    },
+    "%@ paused · microphone off": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 键暂停 · 麦克风已关闭"
+          }
+        }
+      }
+    },
+    "%@ unavailable": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 键不可用"
+          }
+        }
+      }
+    },
+    "%@ ready": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 键已就绪"
+          }
+        }
+      }
+    },
+    "Space": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空格"
+          }
+        }
+      }
+    },
+    "Push-to-talk shortcut…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按键说话快捷键…"
+          }
+        }
+      }
+    },
+    "Push-to-talk shortcut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按键说话快捷键"
+          }
+        }
+      }
+    },
+    "Press a key with Control, Option, or Command. Press Escape to cancel.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请按住 Control、Option 或 Command，再按一个键。按 Esc 取消。"
+          }
+        }
+      }
+    },
+    "Cancel recording": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消录入"
+          }
+        }
+      }
+    },
+    "Record shortcut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录入快捷键"
+          }
+        }
+      }
+    },
+    "Restore default": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复默认"
+          }
+        }
+      }
+    },
+    "Use a key with Control, Option, or Command.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请搭配 Control、Option 或 Command 使用可用的普通键或功能键。"
+          }
+        }
+      }
+    },
+    "This shortcut is unavailable. The previous shortcut was kept.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此快捷键不可用，已保留原来的快捷键。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -4,6 +4,8 @@ struct VoiceMenu: View {
     @ObservedObject var audio: VoiceAudio
     var includesMuteControls = true
     #if os(macOS)
+    @ObservedObject private var hotKey = TalkHotKey.shared
+
     @ViewBuilder
     private func deviceMenu(_ side: DeviceSide) -> some View {
         let selection = audio.devices
@@ -44,7 +46,7 @@ struct VoiceMenu: View {
         #if os(macOS)
         deviceMenu(.input)
         deviceMenu(.output)
-        Toggle("Global push to talk (⌥⇧Space)", isOn: $audio.globalShortcut)
+        Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
             .disabled(audio.voiceActivated)
         if includesMuteControls {
             Button(audio.microphone ? "Mute Microphone" : "Enable Microphone", systemImage: audio.microphone ? "mic" : "mic.slash") {
@@ -89,7 +91,12 @@ struct VoiceControls: View {
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
     #if os(macOS)
-    @State private var showingPlaybackVolume = false
+    @State private var audioPopover: AudioPopover?
+    @ObservedObject private var hotKey = TalkHotKey.shared
+    private enum AudioPopover: Hashable, Identifiable {
+        case playbackVolume, talkShortcut
+        var id: Self { self }
+    }
     #endif
     @GestureState private var holding = false
     private var reason: LocalizedStringKey? {
@@ -169,10 +176,11 @@ struct VoiceControls: View {
             HStack(spacing: 6) {
                 if let reason { Text(reason) }
                 #if os(macOS)
-                if !audio.globalShortcut { Text("⌥⇧Space off") }
-                else if !audio.microphone { Text("⌥⇧Space paused · microphone off") }
-                else if audio.shortcutUnavailable || reason != nil || audio.voiceActivated { Text("⌥⇧Space unavailable") }
-                else { Text("⌥⇧Space ready") }
+                let shortcut = hotKey.shortcut.label
+                if !audio.globalShortcut { Text("\(shortcut) off") }
+                else if !audio.microphone { Text("\(shortcut) paused · microphone off") }
+                else if audio.shortcutUnavailable || reason != nil || audio.voiceActivated { Text("\(shortcut) unavailable") }
+                else { Text("\(shortcut) ready") }
                 #endif
             }.font(.caption).foregroundStyle(.secondary)
         }
@@ -199,7 +207,8 @@ struct VoiceControls: View {
         Menu {
             VoiceMenu(audio: audio, includesMuteControls: false)
             #if os(macOS)
-            Button("Voice playback volume", systemImage: "speaker.wave.2") { showingPlaybackVolume = true }
+            Button("Voice playback volume", systemImage: "speaker.wave.2") { audioPopover = .playbackVolume }
+            Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
             #endif
             if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
             Divider()
@@ -209,8 +218,11 @@ struct VoiceControls: View {
         .fixedSize()
         .disabled(audio.voice == nil || model.reconnecting)
         #if os(macOS)
-        .popover(isPresented: $showingPlaybackVolume) {
-            MacVoicePlaybackVolumeControl()
+        .popover(item: $audioPopover) { item in
+            switch item {
+            case .playbackVolume: MacVoicePlaybackVolumeControl()
+            case .talkShortcut: TalkShortcutControl()
+            }
         }
         #endif
     }

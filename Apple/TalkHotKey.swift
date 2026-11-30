@@ -1,23 +1,31 @@
 #if os(macOS)
 import Carbon
+import Combine
 import CoreGraphics
 import Foundation
 
 /// Keep the Carbon registration stable while the active audio connection changes.
 @MainActor
-final class TalkHotKey {
+final class TalkHotKey: ObservableObject {
     static let shared = TalkHotKey()
 
     private static let signature: OSType = 0x4F545350 // OTSP
+    @Published private(set) var shortcut: TalkShortcut
+    private let defaults: UserDefaults
     private var registrationID: UInt32 = 0
+    private var nextRegistrationID: UInt32 = 0
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private weak var recipient: VoiceAudio?
     private var pendingStop: Task<Void, Never>?
     private var held = false
-    private var spaceReleaseCheck: Timer?
+    private var recording = false
+    private var heldKeyReleaseCheck: Timer?
 
-    private init() {}
+    private init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        shortcut = TalkShortcut.load(from: defaults)
+    }
 
     func activate(for audio: VoiceAudio) -> Bool {
         pendingStop?.cancel()
@@ -38,13 +46,47 @@ final class TalkHotKey {
         }
     }
 
+    func setRecording(_ recording: Bool) {
+        self.recording = recording
+        if recording { recipient?.setShortcutHeld(false) }
+    }
+
+    func replaceShortcut(with candidate: TalkShortcut) -> Bool {
+        if !shortcut.matches(candidate) {
+            let keepRegistration = recipient != nil || key != nil
+            guard !keepRegistration || installHandler() else { return false }
+            guard let registration = register(candidate) else {
+                if key == nil { stop() }
+                return false
+            }
+            if keepRegistration {
+                activateRegistration(registration, keyCode: candidate.keyCode)
+                recipient?.shortcutRegistrationRecovered()
+            } else {
+                UnregisterEventHotKey(registration.key)
+            }
+        }
+        candidate.save(to: defaults)
+        shortcut = candidate
+        return true
+    }
+
     private func start() -> Bool {
         if key != nil { return true }
+        guard installHandler(), let registration = register(shortcut) else {
+            stop()
+            return false
+        }
+        activateRegistration(registration, keyCode: shortcut.keyCode)
+        return true
+    }
+
+    private func installHandler() -> Bool {
+        if handler != nil { return true }
         let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
         }
-        let target = GetApplicationEventTarget()
-        let status = InstallEventHandler(target, { _, event, context in
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var identifier = EventHotKeyID()
             let read = GetEventParameter(event, EventParamName(kEventParamDirectObject),
@@ -59,22 +101,29 @@ final class TalkHotKey {
                 return noErr
             }
         }, kinds.count, kinds, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        guard status == noErr else { return false }
-        registrationID &+= 1
-        let id = EventHotKeyID(signature: Self.signature, id: registrationID)
-        if RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | shiftKey), id, target,
-                               OptionBits(kEventHotKeyExclusive), &key) == noErr {
-            waitForHeldSpaceRelease()
-            return true
-        }
-        stop()
-        return false
+        return status == noErr
+    }
+
+    private func register(_ binding: TalkShortcut) -> (id: UInt32, key: EventHotKeyRef)? {
+        nextRegistrationID &+= 1
+        let id = EventHotKeyID(signature: Self.signature, id: nextRegistrationID)
+        var candidate: EventHotKeyRef?
+        guard RegisterEventHotKey(binding.keyCode, binding.modifiers, id, GetApplicationEventTarget(),
+                                  OptionBits(kEventHotKeyExclusive), &candidate) == noErr,
+              let candidate else { return nil }
+        return (id.id, candidate)
+    }
+
+    private func activateRegistration(_ registration: (id: UInt32, key: EventHotKeyRef), keyCode: UInt32) {
+        clearHeldKey()
+        if let key { UnregisterEventHotKey(key) }
+        key = registration.key
+        registrationID = registration.id
+        waitForHeldKeyRelease(CGKeyCode(keyCode))
     }
 
     private func stop() {
-        spaceReleaseCheck?.invalidate()
-        spaceReleaseCheck = nil
-        held = false
+        clearHeldKey()
         if let key { UnregisterEventHotKey(key) }
         key = nil
         if let handler { RemoveEventHandler(handler) }
@@ -82,40 +131,40 @@ final class TalkHotKey {
     }
 
     deinit {
-        spaceReleaseCheck?.invalidate()
+        heldKeyReleaseCheck?.invalidate()
         if let key { UnregisterEventHotKey(key) }
         if let handler { RemoveEventHandler(handler) }
     }
 
     private func handle(released: Bool) {
         if released {
-            spaceReleaseCheck?.invalidate()
-            spaceReleaseCheck = nil
-            held = false
-            recipient?.setShortcutHeld(false)
+            clearHeldKey()
         } else if !held {
             held = true
-            recipient?.setShortcutHeld(true)
+            if !recording { recipient?.setShortcutHeld(true) }
         }
     }
 
-    private func waitForHeldSpaceRelease() {
-        guard Self.spaceIsDown else { return }
+    private func clearHeldKey() {
+        heldKeyReleaseCheck?.invalidate()
+        heldKeyReleaseCheck = nil
+        held = false
+        recipient?.setShortcutHeld(false)
+    }
+
+    private func waitForHeldKeyRelease(_ keyCode: CGKeyCode) {
+        guard CGEventSource.keyState(.combinedSessionState, key: keyCode) else { return }
         held = true
         let check = Timer(timeInterval: 0.02, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard !Self.spaceIsDown else { return }
+                guard !CGEventSource.keyState(.combinedSessionState, key: keyCode) else { return }
                 timer.invalidate()
-                self?.spaceReleaseCheck = nil
+                self?.heldKeyReleaseCheck = nil
                 self?.held = false
             }
         }
-        spaceReleaseCheck = check
+        heldKeyReleaseCheck = check
         RunLoop.main.add(check, forMode: .common)
-    }
-
-    private static var spaceIsDown: Bool {
-        CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Space))
     }
 }
 #endif

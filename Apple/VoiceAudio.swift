@@ -268,6 +268,10 @@ final class VoiceAudio: ObservableObject {
         }
     }
     @Published private(set) var shortcutUnavailable = false
+    func shortcutRegistrationRecovered() {
+        shortcutUnavailable = false
+    }
+
     func setShortcutHeld(_ held: Bool) {
         shortcutHeld = held
         updateTransmission()
