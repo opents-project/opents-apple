@@ -11,6 +11,7 @@ pub use identity::{export_identity_backup, parse_identity_export, stored_identit
 mod group_management;
 pub use group_management::{
     GroupPermission, GroupPermissionResponse, MemberModeration, PermissionDefinition, ServerBan, ServerBanResponse, ServerGroupMember,
+    ServerPropertyPatch,
 };
 mod member_quality;
 mod permissions;

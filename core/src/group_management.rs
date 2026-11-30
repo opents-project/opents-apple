@@ -9,7 +9,7 @@ use tsclientlib::events::{Event, PropertyId};
 use tsclientlib::messages::c2s::*;
 use tsclientlib::prelude::*;
 use tsclientlib::{ClientType, Connection, GroupType, InMessage, MessageHandle, TokenType};
-use tsproto_packets::packets::OutCommand;
+use tsproto_packets::packets::{Direction, Flags, OutCommand, PacketType};
 use tsproto_types::{ChannelGroupId, ChannelId, ClientDbId, ClientId, Permission, ServerGroupId};
 
 pub(crate) fn listed_groups(
@@ -107,6 +107,26 @@ pub struct ServerComplaintResponse {
 }
 
 #[derive(uniffi::Record)]
+pub struct ServerProperties {
+    pub name: String,
+    pub welcome_message: String,
+    pub max_clients: u16,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerPropertiesResponse {
+    pub properties: Option<ServerProperties>,
+    pub error: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerPropertyPatch {
+    pub name: Option<String>,
+    pub welcome_message: Option<String>,
+    pub max_clients: Option<u16>,
+}
+
+#[derive(uniffi::Record)]
 pub struct ServerPrivilegeKey {
     pub key: String,
     pub kind: GroupKind,
@@ -188,6 +208,8 @@ enum Action {
         target: ClientDbId,
         reporter: ClientDbId,
     },
+    ReadServerProperties,
+    EditServerProperties(ServerPropertyPatch),
     ListBans,
     RemoveBan(u32),
     TemporaryPassword(TemporaryPasswordAction),
@@ -318,6 +340,7 @@ struct PendingResponse {
     temporary_passwords: Vec<TemporaryServerPassword>,
     privilege_keys: Vec<ServerPrivilegeKey>,
     created_privilege_key: Option<String>,
+    server_properties: Option<ServerProperties>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
 }
@@ -341,6 +364,39 @@ pub(crate) struct Request {
 
 #[uniffi::export]
 impl Session {
+    pub async fn read_server_properties(&self, generation: u64) -> ServerPropertiesResponse {
+        let response = self
+            .permission_request(
+                GroupKind::Server,
+                0,
+                generation,
+                Action::ReadServerProperties,
+            )
+            .await;
+        ServerPropertiesResponse {
+            properties: response.server_properties,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn edit_server_properties(
+        &self,
+        patch: ServerPropertyPatch,
+        generation: u64,
+    ) -> Option<String> {
+        if patch.name.is_none() && patch.welcome_message.is_none() && patch.max_clients.is_none() {
+            return None;
+        }
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::EditServerProperties(patch),
+        )
+        .await
+        .error
+    }
+
     pub async fn list_privilege_keys(&self, generation: u64) -> ServerPrivilegeKeyList {
         let response = self
             .permission_request(GroupKind::Server, 0, generation, Action::ListPrivilegeKeys)
@@ -843,6 +899,8 @@ impl Request {
                 | Action::Complain { .. }
                 | Action::ListComplaints
                 | Action::RemoveComplaint { .. }
+                | Action::ReadServerProperties
+                | Action::EditServerProperties(_)
                 | Action::ListBans
                 | Action::RemoveBan(_)
                 | Action::TemporaryPassword(_)
@@ -859,6 +917,13 @@ impl Request {
             return Err("Invalid group ID");
         }
         match &self.action {
+            Action::EditServerProperties(patch)
+                if patch.name.as_ref().is_some_and(|name| {
+                    name.trim().is_empty() || name.chars().any(char::is_control)
+                }) =>
+            {
+                Err("Enter a valid server name.")
+            }
             Action::Create(name) | Action::Rename(name) | Action::Copy(name)
                 if name.trim().is_empty()
                     || name.chars().any(char::is_control)
@@ -1024,6 +1089,25 @@ impl Request {
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (_, Action::ReadServerProperties) => OutServerVariablesRequestMessage::new(),
+            (_, Action::EditServerProperties(patch)) => {
+                let mut command = OutCommand::new(
+                    Direction::C2S,
+                    Flags::empty(),
+                    PacketType::Command,
+                    "serveredit",
+                );
+                if let Some(name) = &patch.name {
+                    command.write_arg("virtualserver_name", name);
+                }
+                if let Some(welcome) = &patch.welcome_message {
+                    command.write_arg("virtualserver_welcomemessage", welcome);
+                }
+                if let Some(maximum) = patch.max_clients {
+                    command.write_arg("virtualserver_maxclients", &maximum);
+                }
+                command
+            }
             (_, Action::ListComplaints) => OutComplainListRequestPart {
                 target_client_db_id: None,
             }
@@ -1236,6 +1320,7 @@ pub(crate) struct Pending {
     temporary_passwords: Vec<TemporaryServerPassword>,
     privilege_keys: Vec<ServerPrivilegeKey>,
     created_privilege_keys: Vec<String>,
+    saw_server_variables: bool,
     overview_rows: OverviewRows,
     definitions: Vec<PermissionDefinition>,
     next_permission_id: u32,
@@ -1291,6 +1376,7 @@ impl Pending {
                     temporary_passwords: Vec::new(),
                     privilege_keys: Vec::new(),
                     created_privilege_keys: Vec::new(),
+                    saw_server_variables: false,
                     overview_rows: OverviewRows::default(),
                     definitions: Vec::new(),
                     next_permission_id: 1,
@@ -1327,6 +1413,8 @@ impl Pending {
             Action::TemporaryPassword(TemporaryPasswordAction::AwaitingMutation)
         ) {
             "The server did not confirm the temporary password change. Refresh before retrying."
+        } else if matches!(self.action, Action::EditServerProperties(_)) {
+            "The server did not confirm the property changes. Refresh before retrying."
         } else {
             "Permission request timed out"
         };
@@ -1551,7 +1639,31 @@ impl Pending {
     }
 
     pub fn observe_book_events(&mut self, events: &[Event]) {
-        if !self.waiting() || !matches!(self.action, Action::DirectoryGroups) {
+        if !self.waiting() {
+            return;
+        }
+        if matches!(self.action, Action::ReadServerProperties) {
+            // Bookkeeping consumes notifyserverupdated and emits both properties together.
+            self.saw_server_variables |= events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::PropertyChanged {
+                        id: PropertyId::ServerMaxClients,
+                        ..
+                    }
+                )
+            }) && events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::PropertyChanged {
+                        id: PropertyId::ServerWelcomeMessage,
+                        ..
+                    }
+                )
+            });
+            return;
+        }
+        if !matches!(self.action, Action::DirectoryGroups) {
             return;
         }
         // tsclientlib consumes notify{server,channel}grouplist into BookEvents but retains
@@ -1615,6 +1727,31 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if matches!(self.action, Action::ReadServerProperties) {
+            let properties = match result {
+                Ok(()) => match (self.saw_server_variables, con.get_state()) {
+                    (true, Ok(book)) => Some(ServerProperties {
+                        name: book.server.name.clone(),
+                        welcome_message: book.server.welcome_message.clone(),
+                        max_clients: book.server.max_clients,
+                    }),
+                    _ => {
+                        response.error = Some("The server did not return its properties.".into());
+                        None
+                    }
+                },
+                Err(error) => {
+                    response.error = Some(moderation_error(error));
+                    None
+                }
+            };
+            let _ = reply.send(PendingResponse {
+                server_properties: properties,
+                group: response,
+                ..Default::default()
+            });
+            return;
+        }
         if matches!(
             self.action,
             Action::ListPrivilegeKeys
@@ -1723,6 +1860,7 @@ impl Pending {
                 | Action::Complain { .. }
                 | Action::RemoveBan(_)
                 | Action::RemoveComplaint { .. }
+                | Action::EditServerProperties(_)
         ) {
             response.error = result.err().map(moderation_error);
             let _ = reply.send(response.into());
@@ -1971,6 +2109,7 @@ mod tests {
             temporary_passwords: Vec::new(),
             privilege_keys: Vec::new(),
             created_privilege_keys: Vec::new(),
+            saw_server_variables: false,
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2017,6 +2156,7 @@ mod tests {
             temporary_passwords: Vec::new(),
             privilege_keys: Vec::new(),
             created_privilege_keys: Vec::new(),
+            saw_server_variables: false,
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2063,6 +2203,7 @@ mod tests {
             temporary_passwords: Vec::new(),
             privilege_keys: Vec::new(),
             created_privilege_keys: Vec::new(),
+            saw_server_variables: false,
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2222,6 +2363,7 @@ mod tests {
             temporary_passwords: Vec::new(),
             privilege_keys: Vec::new(),
             created_privilege_keys: Vec::new(),
+            saw_server_variables: false,
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2297,6 +2439,7 @@ mod tests {
             temporary_passwords: Vec::new(),
             privilege_keys: Vec::new(),
             created_privilege_keys: Vec::new(),
+            saw_server_variables: false,
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,

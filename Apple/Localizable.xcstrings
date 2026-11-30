@@ -1,6 +1,94 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Server Properties": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器属性"
+          }
+        }
+      }
+    },
+    "Server Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器名称"
+          }
+        }
+      }
+    },
+    "Welcome Message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "欢迎消息"
+          }
+        }
+      }
+    },
+    "Server properties saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器属性已保存。"
+          }
+        }
+      }
+    },
+    "Enter a valid server name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的服务器名称。"
+          }
+        }
+      }
+    },
+    "Enter a whole number from 0 to 65,535.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入 0 至 65,535 之间的整数。"
+          }
+        }
+      }
+    },
+    "The server did not return its properties.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未返回属性。"
+          }
+        }
+      }
+    },
+    "The server did not confirm the property changes. Refresh before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认属性变更。请刷新后再试。"
+          }
+        }
+      }
+    },
     "Server group": {
       "extractionState": "manual",
       "localizations": {

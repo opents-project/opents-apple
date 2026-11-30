@@ -41,6 +41,7 @@ struct ConnectedServerView: View {
     #if os(macOS)
     @State private var serverComplaintsTarget: ServerComplaintsTarget?
     @State private var privilegeKeyManagementTarget: PrivilegeKeyTarget?
+    @State private var serverPropertiesTarget: ServerPropertiesTarget?
     #endif
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
@@ -583,6 +584,12 @@ struct ConnectedServerView: View {
                     && model.generation == target.generation
             }
         }
+        .sheet(item: $serverPropertiesTarget) { target in
+            ServerPropertiesView(target: target) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
         #endif
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
@@ -593,6 +600,7 @@ struct ConnectedServerView: View {
                 #if os(macOS)
                 serverComplaintsTarget = nil
                 privilegeKeyManagementTarget = nil
+                serverPropertiesTarget = nil
                 #endif
             }
         }
@@ -604,6 +612,7 @@ struct ConnectedServerView: View {
             #if os(macOS)
             serverComplaintsTarget = nil
             privilegeKeyManagementTarget = nil
+            serverPropertiesTarget = nil
             #endif
         }
         .onChange(of: model.generation) { _, generation in
@@ -613,6 +622,7 @@ struct ConnectedServerView: View {
             #if os(macOS)
             serverComplaintsTarget = nil
             privilegeKeyManagementTarget = nil
+            serverPropertiesTarget = nil
             #endif
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
@@ -1091,6 +1101,10 @@ struct ConnectedServerView: View {
                         temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
                     }
                     #if os(macOS)
+                    Button("Server Properties", systemImage: "gearshape") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        serverPropertiesTarget = .init(session: session, generation: model.generation)
+                    }
                     Button("Manage Privilege Keys", systemImage: "key.horizontal") {
                         guard isSelectedConnection, let session = model.connectedSession else { return }
                         privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
