@@ -1,6 +1,6 @@
 // Run only against a disposable loopback TS3 instance with an empty ban list.
 // Supply OPENTS_TEST_SERVER, OPENTS_TEST_QUERY and OPENTS_TEST_QUERY_PASSWORD,
-// then run cargo test --test live_moderation -- --ignored --nocapture.
+// then run cargo test --test live_moderation -- --ignored --nocapture --test-threads=1.
 use opents_core::{generate_identity, MemberModeration, RoomMember, Session, Snapshot};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -64,6 +64,90 @@ async fn moderate(
             session.snapshot().audio_generation,
         )
         .await
+}
+
+#[tokio::test]
+#[ignore = "records a synthetic complaint on a disposable loopback TS3 instance"]
+async fn complaint_round_trip() {
+    let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let control: SocketAddr = std::env::var("OPENTS_TEST_QUERY").unwrap().parse().unwrap();
+    assert!(voice.ip().is_loopback() && control.ip().is_loopback());
+    let password = std::env::var("OPENTS_TEST_QUERY_PASSWORD").unwrap();
+    assert!(password.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    let stream = TcpStream::connect(control).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut stream = BufReader::new(stream);
+    assert!(query(&mut stream, &format!("login serveradmin {password}")).contains("error id=0 "));
+    assert!(query(&mut stream, "use sid=1").contains("error id=0 "));
+
+    let connect =
+        |name: &str| Session::new(voice.to_string(), name.into(), generate_identity(), None);
+    let sender = connect("ComplaintQASender");
+    let target = connect("ComplaintQATarget");
+    let snapshot = wait_for(&sender, |s| {
+        ["ComplaintQASender", "ComplaintQATarget"]
+            .iter()
+            .all(|name| member(s, name).is_some_and(|entry| entry.1.database_id != 0))
+    })
+    .await;
+    let sender_member = member(&snapshot, "ComplaintQASender").unwrap().1;
+    let target_member = member(&snapshot, "ComplaintQATarget").unwrap().1;
+    let generation = snapshot.audio_generation;
+    let complain = |client: &RoomMember, generation| {
+        let (id, db_id) = (client.client_id, client.database_id);
+        sender.complain_about_member(id, db_id, "QA | 记录".into(), generation)
+    };
+
+    assert_eq!(
+        complain(&target_member, generation + 1).await.as_deref(),
+        Some("Connection interrupted")
+    );
+    assert_eq!(
+        complain(&sender_member, generation).await.as_deref(),
+        Some("Invalid moderation target")
+    );
+    for (db_id, permission, value) in [
+        (
+            target_member.database_id,
+            "i_client_needed_complain_power",
+            50,
+        ),
+        (sender_member.database_id, "i_client_complain_power", 0),
+    ] {
+        let result = query(
+            &mut stream,
+            &format!(
+                "clientaddperm cldbid={db_id} permsid={permission} permvalue={value} permskip=0"
+            ),
+        );
+        assert!(result.contains("error id=0 "), "{result}");
+    }
+    let denied = complain(&target_member, generation)
+        .await
+        .unwrap_or_default();
+    assert!(denied.contains("Server denied permission"), "{denied}");
+    let lookup = format!("complainlist tcldbid={}", target_member.database_id);
+    assert!(!query(&mut stream, &lookup).contains("ComplaintQASender"));
+
+    let allow = format!(
+        "clientaddperm cldbid={} permsid=i_client_complain_power permvalue=60 permskip=0",
+        sender_member.database_id
+    );
+    assert!(query(&mut stream, &allow).contains("error id=0 "));
+    assert_eq!(complain(&target_member, generation).await, None);
+    let recorded = query(&mut stream, &lookup);
+    assert!(
+        recorded.contains(&format!("fcldbid={} ", sender_member.database_id)),
+        "{recorded}"
+    );
+    assert!(recorded.contains(r"message=QA\s\p\s记录"), "{recorded}");
+    sender.disconnect();
+    target.disconnect();
 }
 
 #[tokio::test]

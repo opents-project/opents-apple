@@ -36,6 +36,7 @@ struct ConnectedServerView: View {
     @State private var showingSoundSettings = false
     @State private var offlineMessagesTarget: OfflineMessagesTarget?
     @State private var privilegeKeyTarget: PrivilegeKeyTarget?
+    @State private var memberComplaintTarget: MemberComplaintTarget?
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -552,18 +553,27 @@ struct ConnectedServerView: View {
                     && model.generation == target.generation
             }
         }
+        .sheet(item: $memberComplaintTarget) { target in
+            MemberComplaintView(target: target) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.member.generation
+            }
+        }
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
                 offlineMessagesTarget = nil
                 privilegeKeyTarget = nil
+                memberComplaintTarget = nil
             }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
             offlineMessagesTarget = nil
             privilegeKeyTarget = nil
+            memberComplaintTarget = nil
         }
         .onChange(of: model.generation) { _, generation in
             privilegeKeyTarget = nil
+            memberComplaintTarget = nil
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
             }
@@ -776,6 +786,13 @@ struct ConnectedServerView: View {
                     }
                     contactActions(for: member, target: target)
                     memberTalkPowerAction(member, in: match.room)
+                    if !member.isSelf, member.databaseId != 0, let session = model.connectedSession {
+                        Button("Report Member", systemImage: "flag") {
+                            guard isSelectedConnection, model.connectedSession === session,
+                                  let current = findMember(target)?.member, !current.isSelf else { return }
+                            memberComplaintTarget = .init(member: target, session: session, name: current.name)
+                        }
+                    }
                     #if os(macOS)
                     if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
                         let target = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)

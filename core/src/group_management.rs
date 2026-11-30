@@ -126,6 +126,10 @@ enum Action {
         channel: ChannelId,
         operation: MemberModeration,
     },
+    Complain {
+        target: MemberTarget,
+        message: String,
+    },
     ListBans,
     RemoveBan(u32),
     RedeemPrivilegeKey(String),
@@ -257,6 +261,30 @@ impl Session {
                 target: MemberTarget::new(client_id, database_id),
                 channel: ChannelId(channel),
                 operation,
+            },
+        )
+        .await
+        .error
+    }
+
+    pub async fn complain_about_member(
+        &self,
+        client_id: u16,
+        database_id: u64,
+        message: String,
+        generation: u64,
+    ) -> Option<String> {
+        let message = message.trim();
+        if message.is_empty() {
+            return Some("Enter a reason for the complaint.".into());
+        }
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::Complain {
+                target: MemberTarget::new(client_id, database_id),
+                message: message.into(),
             },
         )
         .await
@@ -555,6 +583,7 @@ impl Request {
             self.action,
             Action::Groups
                 | Action::Moderate { .. }
+                | Action::Complain { .. }
                 | Action::ListBans
                 | Action::RemoveBan(_)
                 | Action::RedeemPrivilegeKey(_)
@@ -651,12 +680,19 @@ impl Request {
     }
 
     fn validate_assignment(&self, con: &Connection) -> Result<(), String> {
-        if let Action::Moderate {
-            target,
-            channel,
-            operation,
-        } = &self.action
-        {
+        let moderation_target = match &self.action {
+            Action::Moderate {
+                target,
+                channel,
+                operation,
+            } => Some((
+                target,
+                matches!(operation, MemberModeration::KickChannel).then_some(*channel),
+            )),
+            Action::Complain { target, .. } => Some((target, None)),
+            _ => None,
+        };
+        if let Some((target, expected_channel)) = moderation_target {
             let book = con.get_state().map_err(|error| error.to_string())?;
             if target.client_id == book.own_client || target.database_id.0 == 0 {
                 return Err("Invalid moderation target".into());
@@ -665,8 +701,6 @@ impl Request {
                 .clients
                 .get(&target.client_id)
                 .map(|client| (client.database_id, client.channel, client.client_type));
-            let expected_channel =
-                matches!(operation, MemberModeration::KickChannel).then_some(*channel);
             return target
                 .validate(client, expected_channel)
                 .map_err(str::to_owned);
@@ -710,6 +744,11 @@ impl Request {
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (_, Action::Complain { target, message }) => OutComplainAddPart {
+                target_client_db_id: target.database_id,
+                message: message.as_str().into(),
+            }
+            .to_packet(),
             (_, Action::RedeemPrivilegeKey(key)) => OutPrivilegeKeyUsePart {
                 token: key.as_str().into(),
             }
@@ -1212,7 +1251,10 @@ impl Pending {
             });
             return;
         }
-        if matches!(self.action, Action::Moderate { .. } | Action::RemoveBan(_)) {
+        if matches!(
+            self.action,
+            Action::Moderate { .. } | Action::Complain { .. } | Action::RemoveBan(_)
+        ) {
             response.error = result.err().map(moderation_error);
             let _ = reply.send(response.into());
             return;
