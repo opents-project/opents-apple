@@ -155,6 +155,7 @@ final class ServerModel: ObservableObject {
     }
 
     private var diagnosticConnection: Int?
+    private var notificationConnectionID = UUID()
 
     func connect() {
         guard !active else { return }
@@ -173,6 +174,7 @@ final class ServerModel: ObservableObject {
             return
         }
         diagnosticConnection = diagnostic
+        notificationConnectionID = UUID()
         connectionIdentity = storedIdentityUid(credential: identity)
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingInvitePrivilegeKey = login.takeInvitePrivilegeKey(for: destination)
@@ -207,6 +209,9 @@ final class ServerModel: ObservableObject {
                     if update.reconnecting {
                         if previous?.reconnecting != true {
                             ClientDiagnostics.shared.record(.reconnecting, connection: diagnostic)
+                            if let self, let previous, !previous.server.isEmpty {
+                                ClientNotifications.post(.connectionInterrupted, connectionID: self.notificationConnectionID)
+                            }
                             self?.play(.disconnected)
                             self?.audio.disconnect(preservingPreferences: true)
                         }
@@ -368,7 +373,7 @@ final class ServerModel: ObservableObject {
         chatObservation = chatHistory.observe(account) { [weak self] in self?.chat = $0 }
     }
 
-    private func receiveChat(_ batch: [ChatLine]) {
+    private func receiveChat(_ batch: [ChatLine], notify: Bool = true) {
         guard let identity = connectionIdentity, !batch.isEmpty else { return }
         for (serverKey, lines) in Dictionary(grouping: batch, by: \.serverKey) where !serverKey.isEmpty {
             let account = ChatAccount(server: serverKey, identity: identity)
@@ -387,6 +392,11 @@ final class ServerModel: ObservableObject {
                 }
             }
             chatHistory.update(account) { $0.receive(lines, reading: reading, names: names) }
+            if current && notify {
+                for kind in ClientNotificationKind.incomingChatKinds(in: lines, isBlocked: contacts.isBlocked) {
+                    ClientNotifications.post(kind, connectionID: notificationConnectionID)
+                }
+            }
         }
     }
 
@@ -463,8 +473,10 @@ final class ServerModel: ObservableObject {
     }
 
     private func receivePokes(_ pokes: [ClientPoke]) {
-        guard !pokes.isEmpty else { return }
-        pendingPokes = Array((pendingPokes + pokes).suffix(20))
+        let visible = pokes.filter { !contacts.isBlocked($0.senderUid) }
+        guard !visible.isEmpty else { return }
+        pendingPokes = Array((pendingPokes + visible).suffix(20))
+        ClientNotifications.post(.poke, connectionID: notificationConnectionID)
     }
 
     private func receiveWhisperActivity(_ voice: Voice) {
@@ -483,7 +495,7 @@ final class ServerModel: ObservableObject {
             self.diagnosticConnection = nil
         }
         if let session {
-            receiveChat(session.takeChat())
+            receiveChat(session.takeChat(), notify: false)
             receiveWhisperActivity(session.audio())
         }
         chatAccount = nil

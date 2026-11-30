@@ -67,6 +67,127 @@
         }
       }
     },
+    "New private message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到私聊消息"
+          }
+        }
+      }
+    },
+    "New channel message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到频道消息"
+          }
+        }
+      }
+    },
+    "New server message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到服务器消息"
+          }
+        }
+      }
+    },
+    "You were poked": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有人戳了你"
+          }
+        }
+      }
+    },
+    "Server connection interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器连接中断"
+          }
+        }
+      }
+    },
+    "Open OpenTS to view the event.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 OpenTS 查看详情。"
+          }
+        }
+      }
+    },
+    "System notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统通知"
+          }
+        }
+      }
+    },
+    "Show system notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示系统通知"
+          }
+        }
+      }
+    },
+    "Allow OpenTS notifications in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在系统设置中允许 OpenTS 发送通知。"
+          }
+        }
+      }
+    },
+    "Could not enable system notifications.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启用系统通知。"
+          }
+        }
+      }
+    },
+    "Notifications and Sounds": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知与提示音"
+          }
+        }
+      }
+    },
     "Whisper shortcut": {
       "extractionState": "manual",
       "localizations": {

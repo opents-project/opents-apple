@@ -1174,7 +1174,7 @@ struct ConnectedServerView: View {
                         ServerInviteCopyButton(address: model.address, channelID: room.id)
                     }
                 }
-                Button("Event Sounds", systemImage: "bell") { showingSoundSettings = true }
+                Button("Notifications and Sounds", systemImage: "bell") { showingSoundSettings = true }
                 #if os(iOS)
                 Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
                 #endif
