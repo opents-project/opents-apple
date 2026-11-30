@@ -562,8 +562,11 @@ struct ConnectedServerView: View {
             offlineMessagesTarget = nil
             privilegeKeyTarget = nil
         }
-        .onChange(of: model.generation) { _, _ in
+        .onChange(of: model.generation) { _, generation in
             privilegeKeyTarget = nil
+            if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
+                self.offlineMessagesTarget = nil
+            }
         }
         .alert("Channel Password", isPresented: Binding(get: { lockedRoom != nil }, set: { if !$0 { lockedRoom = nil } }), presenting: lockedRoom) { room in
             SecureField("Password", text: $password)
@@ -754,6 +757,15 @@ struct ConnectedServerView: View {
                                 guard isSelectedConnection, model.connectedSession === session,
                                       findMember(target)?.member.uid == uid else { return }
                                 pokeTarget = recipient
+                            }
+                        }
+                        if let uid = LocalContact.validUID(member.uid), let session = model.connectedSession {
+                            Button("Write Offline Message", systemImage: "envelope.badge") {
+                                guard isSelectedConnection, model.connectedSession === session,
+                                      let current = findMember(target)?.member, !current.isSelf,
+                                      current.uid == uid else { return }
+                                offlineMessagesTarget = .init(session: session, generation: target.generation,
+                                                              recipient: .init(uid: uid, name: current.name))
                             }
                         }
                     }

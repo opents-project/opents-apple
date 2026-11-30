@@ -1,9 +1,15 @@
 import SwiftUI
 
 struct OfflineMessagesTarget: Identifiable {
+    struct Recipient {
+        let uid: String
+        let name: String
+    }
+
     let session: Session
     let generation: UInt64
     let id = UUID()
+    var recipient: Recipient? = nil
 }
 
 struct OfflineMessagesView: View {
@@ -17,12 +23,26 @@ struct OfflineMessagesView: View {
     let isCurrent: () -> Bool
 
     @Environment(\.dismiss) private var dismiss
-    @State private var path: [Page] = []
+    @State private var path: [Page]
     @State private var messages: [OfflineMessageHeader] = []
     @State private var loaded = false
     @State private var loading = false
     @State private var error: String?
     @State private var sentConfirmation = false
+
+    init(target: OfflineMessagesTarget, recipients: [String: String], isCurrent: @escaping () -> Bool) {
+        self.target = target
+        self.isCurrent = isCurrent
+        if let recipient = target.recipient {
+            var knownRecipients = recipients
+            knownRecipients[recipient.uid] = recipient.name
+            self.recipients = knownRecipients
+            _path = State(initialValue: [.compose(recipient.uid)])
+        } else {
+            self.recipients = recipients
+            _path = State(initialValue: [])
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
