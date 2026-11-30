@@ -34,6 +34,7 @@ struct ConnectedServerView: View {
     @State private var showingIdentity = false
     @State private var showingContacts = false
     @State private var showingSoundSettings = false
+    @State private var offlineMessagesTarget: OfflineMessagesTarget?
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -538,6 +539,18 @@ struct ConnectedServerView: View {
         .sheet(isPresented: $showingSoundSettings) {
             ChannelSoundSettingsView()
         }
+        .sheet(item: $offlineMessagesTarget) { target in
+            OfflineMessagesView(target: target, recipients: offlineMessageRecipients) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
+        .onChange(of: isSelectedConnection) { _, selected in
+            if !selected { offlineMessagesTarget = nil }
+        }
+        .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
+            offlineMessagesTarget = nil
+        }
         .alert("Channel Password", isPresented: Binding(get: { lockedRoom != nil }, set: { if !$0 { lockedRoom = nil } }), presenting: lockedRoom) { room in
             SecureField("Password", text: $password)
             Button("Join") { model.join(room, password: password); password = "" }
@@ -992,6 +1005,11 @@ struct ConnectedServerView: View {
                     }
                 }
                 Button("Event Sounds", systemImage: "bell") { showingSoundSettings = true }
+                Button("Offline Messages", systemImage: "envelope") {
+                    guard isSelectedConnection, let session = model.connectedSession else { return }
+                    offlineMessagesTarget = .init(session: session, generation: model.generation)
+                }
+                .disabled(model.connectedSession == nil)
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
                     #if os(macOS)
                     if let tabs { tabs.disconnect(model) } else { model.disconnect() }
@@ -1242,6 +1260,26 @@ struct ConnectedServerView: View {
         let serverTabs = mobileTabs
         #endif
         return tabSelected && (serverTabs == nil || serverTabs?.selected.model === model)
+    }
+
+    private var offlineMessageRecipients: [String: String] {
+        var names: [String: String] = [:]
+        for (conversation, thread) in model.chat.threads {
+            if case .direct(let uid) = conversation, let name = thread.name {
+                names[uid] = name
+            }
+        }
+        func addMembers(_ nodes: [ChannelNode]) {
+            for node in nodes {
+                for member in node.room.memberDetails where !member.isSelf {
+                    if let uid = member.uid, !uid.isEmpty { names[uid] = member.name }
+                }
+                if let children = node.children { addMembers(children) }
+            }
+        }
+        addMembers(model.channels)
+        names.removeValue(forKey: model.identityUID)
+        return names
     }
 
     private var canEditSelf: Bool {

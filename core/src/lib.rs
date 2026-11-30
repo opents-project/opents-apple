@@ -20,6 +20,10 @@ pub use permissions::{
 };
 mod receive_audio;
 mod server_log;
+mod offline_messages;
+pub use offline_messages::{
+    OfflineMessageAction, OfflineMessageBody, OfflineMessageHeader, OfflineMessageResponse,
+};
 pub use server_log::ServerLogResponse;
 mod talk_power;
 pub use talk_power::{TalkPowerChange, TalkPowerFailure};
@@ -174,6 +178,7 @@ pub struct Session {
     messages: mpsc::Sender<chat::SendRequest>,
     group_requests: mpsc::Sender<group_management::Request>,
     log_requests: mpsc::Sender<server_log::Request>,
+    offline_message_requests: mpsc::Sender<offline_messages::Request>,
     member_details: watch::Sender<Option<MemberDetailsRequest>>,
     file_requests: mpsc::Sender<files::Request>,
     joins: mpsc::Sender<JoinRequest>,
@@ -247,6 +252,7 @@ impl Session {
         let (talk_power_requests, talk_power_receiver) = mpsc::channel(1);
         let (group_requests, group_receiver) = mpsc::channel(1);
         let (log_requests, log_receiver) = mpsc::channel(1);
+        let (offline_message_requests, offline_message_receiver) = mpsc::channel(1);
         let (member_details, member_details_rx) = watch::channel(None);
         let (file_requests, file_rx) = mpsc::channel(4);
         let (joins, requests) = mpsc::channel(1);
@@ -273,6 +279,7 @@ impl Session {
                         chat_requests,
                         group_receiver,
                         log_receiver,
+                        offline_message_receiver,
                         member_details_rx,
                         file_rx,
                         &worker_inbox,
@@ -295,6 +302,7 @@ impl Session {
             messages,
             group_requests,
             log_requests,
+            offline_message_requests,
             member_details,
             file_requests,
             joins,
@@ -586,6 +594,7 @@ async fn run(
     mut chat_requests: mpsc::Receiver<chat::SendRequest>,
     mut group_receiver: mpsc::Receiver<group_management::Request>,
     mut log_receiver: mpsc::Receiver<server_log::Request>,
+    mut offline_message_receiver: mpsc::Receiver<offline_messages::Request>,
     mut member_details_rx: watch::Receiver<Option<MemberDetailsRequest>>,
     mut file_rx: mpsc::Receiver<files::Request>,
     inbox: &Mutex<chat::Inbox>,
@@ -638,6 +647,9 @@ async fn run(
     let mut pending_log: Option<server_log::Pending> = None;
     let log_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(log_deadline);
+    let mut pending_offline_messages: Option<offline_messages::Pending> = None;
+    let offline_message_deadline = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(offline_message_deadline);
     let mut pending_chat: Option<(tsclientlib::MessageHandle, chat::SendRequest, String)> = None;
     let chat_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(chat_deadline);
@@ -740,6 +752,20 @@ async fn run(
                 server_log::Pending::start(request, &mut con, connected, audio_generation, &mut pending_log);
                 if idle && pending_log.is_some() {
                     log_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                }
+                continue;
+            }
+            _ = &mut offline_message_deadline, if pending_offline_messages.as_ref().is_some_and(|request| request.waiting()) => {
+                if let Some(request) = &mut pending_offline_messages {
+                    request.fail("Offline message request timed out.");
+                }
+                continue;
+            }
+            Some(request) = offline_message_receiver.recv() => {
+                let idle = pending_offline_messages.is_none();
+                offline_messages::Pending::start(request, &mut con, connected, audio_generation, &mut pending_offline_messages);
+                if idle && pending_offline_messages.is_some() {
+                    offline_message_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                 }
                 continue;
             }
@@ -982,6 +1008,20 @@ async fn run(
                 }
                 continue;
             }
+            StreamItem::MessageEvent(InMessage::OfflineMessageList(list)) => {
+                if let Some(request) = &mut pending_offline_messages { request.observe_inbox(&list); }
+                continue;
+            }
+            StreamItem::MessageEvent(InMessage::OfflineMessage(message)) => {
+                if let Some(request) = &mut pending_offline_messages { request.observe_body(&message); }
+                continue;
+            }
+            StreamItem::MessageResult(handle, result)
+                if pending_offline_messages.as_ref().is_some_and(|request| request.handle == handle) =>
+            {
+                if let Some(request) = pending_offline_messages.take() { request.finish(result); }
+                continue;
+            }
             StreamItem::NetworkStatsUpdated => {
                 if let Ok(stats) = con.get_network_stats() {
                     io.voice.update_quality(stats);
@@ -1167,6 +1207,9 @@ async fn run(
                 }
                 if let Some(mut log) = pending_log.take() {
                     log.fail("Connection interrupted");
+                }
+                if let Some(mut request) = pending_offline_messages.take() {
+                    request.fail("Connection interrupted");
                 }
                 confirmed_away = None;
                 deleted_channel_groups.clear();
