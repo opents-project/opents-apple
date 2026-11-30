@@ -29,10 +29,10 @@ import Foundation
         let observation = store.observe(account) { observedUnread = $0.unreadCount }
         store.update(account) { state in
             state.receive([
-                line(1, .channel(id: 17), "room only"),
+                line(1, .channel(id: 17), "room only", sender: "Élise"),
                 line(2, .server, "server only"),
                 line(3, .channel(id: 18), "other room"),
-                line(4, .direct(clientId: 10, uid: "stable-peer"), "peer only"),
+                line(4, .direct(clientId: 10, uid: "stable-peer"), "peer only", sender: "Élise"),
                 line(5, .direct(clientId: 10, uid: "different-peer"), "reused client ID"),
             ], reading: room, names: [room: "Room A"])
             state.setDraft("retry me", for: room)
@@ -60,6 +60,14 @@ import Foundation
         precondition(state[.server].lines.map(\.text) == ["server only", "previous message"])
         precondition(state[peer].lines.map(\.text) == ["peer only", "peer after reconnect", "send this"])
         precondition(state[.direct(uid: "different-peer")].lines.map(\.text) == ["reused client ID"])
+        let thread = state[room]
+        let roomIDs = thread.lines.map(\.id)
+        precondition(thread.messages(matching: "  ROOM ONLY\n").map(\.id) == roomIDs)
+        precondition(thread.messages(matching: "elISE").map(\.id) == roomIDs)
+        precondition(thread.messages(matching: "peer only").isEmpty)
+        precondition(thread.messages(matching: " ").map(\.id) == roomIDs)
+        precondition(state[peer].messages(matching: "elise").map(\.text) == ["peer only"])
+        precondition(state[peer].messages(matching: "peer").map(\.text) == ["peer only", "peer after reconnect"])
         let entries = state.threads.values.flatMap(\.lines)
         precondition(Set(entries.map(\.id)).count == entries.count)
         precondition(state[room].unread == 0 && state[peer].unread == 2 && state.unreadCount == 5)
@@ -75,10 +83,11 @@ import Foundation
         store.update(account) { $0.markRead(peer) }
         let reloaded = store.load(account)
         precondition(reloaded[peer].unread == 0 && reloaded[.server].unread == 1 && reloaded.unreadCount == 3)
-        print("Cross-process restoration, scope isolation, draft acknowledgement and selective unread clearing passed.")
+        print("Cross-process restoration, scoped history search, drafts and selective unread clearing passed.")
     }
 
-    private static func line(_ id: UInt64, _ scope: ChatScope, _ text: String, outgoing: Bool = false) -> ChatLine {
-        ChatLine(id: id, serverKey: account.server, outgoing: outgoing, scope: scope, sender: "Member", text: text)
+    private static func line(_ id: UInt64, _ scope: ChatScope, _ text: String,
+                             outgoing: Bool = false, sender: String = "Member") -> ChatLine {
+        ChatLine(id: id, serverKey: account.server, outgoing: outgoing, scope: scope, sender: sender, text: text)
     }
 }

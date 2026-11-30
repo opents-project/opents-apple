@@ -1,10 +1,18 @@
 import SwiftUI
 
 struct ChatView: View {
+    private struct SearchContext: Equatable {
+        let account: ChatAccount
+        let conversation: ChatConversation
+    }
+
     @ObservedObject var model: ServerModel
     @Binding var selection: ChatConversation?
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composing: Bool
+    @FocusState private var searchFocused: Bool
+    @State private var searchContext: SearchContext?
+    @State private var searchQuery = ""
 
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var heightClass
@@ -22,6 +30,13 @@ struct ChatView: View {
         if let selection, selection == .server || model.chat.threads[selection] != nil { return selection }
         return model.currentChannel.map { .channel(id: $0) }
     }
+
+    private var currentSearchContext: SearchContext? {
+        guard let scope, let account = model.chatAccount else { return nil }
+        return SearchContext(account: account, conversation: scope)
+    }
+
+    private var searching: Bool { searchContext != nil && searchContext == currentSearchContext }
 
     private func name(_ conversation: ChatConversation) -> String {
         switch conversation {
@@ -95,20 +110,84 @@ struct ChatView: View {
         }
     }
 
+    private var searchButton: some View {
+        let title: LocalizedStringKey = searching ? "Close search" : "Search messages"
+        return Button {
+            if searching {
+                closeSearch()
+            } else if let context = currentSearchContext {
+                model.setChatReading(context.conversation, account: context.account, reading: false)
+                composing = false
+                searchContext = context
+            }
+        } label: {
+            Label(title, systemImage: searching ? "xmark.circle.fill" : "magnifyingglass")
+                .labelStyle(.iconOnly)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("chat.search")
+    }
+
+    private var searchField: some View {
+        TextField("Search messages", text: $searchQuery)
+            .textFieldStyle(.roundedBorder)
+            .focused($searchFocused)
+            .onAppear { searchFocused = true }
+            .onSubmit { searchFocused = false }
+            #if os(macOS)
+            .onExitCommand(perform: closeSearch)
+            #endif
+            .accessibilityIdentifier("chat.searchField")
+    }
+
+    private func closeSearch() {
+        searchFocused = false
+        searchQuery = ""
+        searchContext = nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !shortLayout { destinations }
+            if !shortLayout {
+                HStack {
+                    destinations
+                    Spacer(minLength: 0)
+                    if currentSearchContext != nil { searchButton }
+                }
+            }
             if let scope, let account = model.chatAccount {
                 let destination = name(scope)
                 let canSend = model.canSendChat(scope)
-                ChatTranscript(lines: model.chat[scope].lines, unread: model.chat[scope].unread,
-                               active: scenePhase == .active) { reading in
-                    model.setChatReading(scope, account: account, reading: reading)
+                let thread = model.chat[scope]
+                let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                let filtering = searching && !query.isEmpty
+                if searching { searchField }
+                ZStack {
+                    ChatTranscript(lines: thread.lines, unread: thread.unread,
+                                   active: scenePhase == .active && !searching,
+                                   searching: searching) { reading in
+                        model.setChatReading(scope, account: account, reading: reading)
+                    }
+                    .opacity(filtering ? 0 : 1)
+                    .allowsHitTesting(!filtering)
+                    .accessibilityHidden(filtering)
+
+                    if filtering {
+                        ChatSearchResults(lines: thread.messages(matching: query))
+                            .id(query)
+                    }
                 }
                 .id(scope)
                 if let error = model.chatErrors[scope] { Text(error).font(.caption).foregroundStyle(.red) }
                 HStack {
-                    if shortLayout { destinations.frame(maxWidth: 140) }
+                    if shortLayout {
+                        destinations.frame(maxWidth: 140)
+                        searchButton
+                    }
                     TextField("Message to \(destination)", text: Binding(
                         get: { model.chat[scope].draft ?? "" },
                         set: { model.setChatDraft($0, for: scope, account: account) }
@@ -137,9 +216,10 @@ struct ChatView: View {
                 }
             }
         }
+        .onChange(of: currentSearchContext) { _, _ in closeSearch() }
         .padding(.horizontal, 12).padding(.vertical, shortLayout ? 2 : 6)
         #if os(iOS)
-        .toolbar(shortLayout && composing ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(shortLayout && (composing || searchFocused) ? .hidden : .automatic, for: .navigationBar)
         #endif
     }
 }
@@ -153,6 +233,7 @@ private struct ChatTranscript: View {
     let lines: [ChatState.Entry]
     let unread: Int
     let active: Bool
+    let searching: Bool
     let setReading: (Bool) -> Void
     @State private var nearEnd = true
     @Namespace private var viewport
@@ -161,15 +242,7 @@ private struct ChatTranscript: View {
         GeometryReader { available in
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(lines) { line in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: line.sender).font(.caption).foregroundStyle(.secondary)
-                                Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ChatTranscriptRows(lines: lines)
                     Color.clear.frame(height: 1).id("end")
                         .background(GeometryReader { marker in
                             Color.clear.preference(key: TranscriptEnd.self, value: marker.frame(in: .named(viewport)).maxY)
@@ -184,7 +257,7 @@ private struct ChatTranscript: View {
                 .onChange(of: nearEnd && active, initial: true) { _, reading in setReading(reading) }
                 .onDisappear { setReading(false) }
                 .onChange(of: lines.last?.id, initial: true) { old, latest in
-                    guard latest != nil else { return }
+                    guard !searching, latest != nil else { return }
                     if old == nil || nearEnd { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -196,5 +269,39 @@ private struct ChatTranscript: View {
                 }
             }
         }
+    }
+}
+
+private struct ChatSearchResults: View {
+    let lines: [ChatState.Entry]
+
+    var body: some View {
+        if lines.isEmpty {
+            Text("No matching messages.")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                ChatTranscriptRows(lines: lines)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+private struct ChatTranscriptRows: View {
+    let lines: [ChatState.Entry]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            ForEach(lines) { line in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: line.sender).font(.caption).foregroundStyle(.secondary)
+                    Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

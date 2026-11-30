@@ -50,6 +50,16 @@ struct ChatState: Codable {
         var lines: [Entry] = []
         var draft: String?
         var unread = 0
+
+        func messages(matching query: String) -> [Entry] {
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty else { return lines }
+            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+            return lines.filter {
+                $0.sender.range(of: term, options: options, locale: .current) != nil
+                    || $0.text.range(of: term, options: options, locale: .current) != nil
+            }
+        }
     }
 
     private(set) var threads: [ChatConversation: Thread] = [:]
