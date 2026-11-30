@@ -861,6 +861,26 @@
         }
       }
     },
+    "Channel topic": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "频道主题"
+          }
+        }
+      }
+    },
+    "Enter a single-line topic of up to 255 UTF-8 bytes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入单行主题，最多 255 个 UTF-8 字节。"
+          }
+        }
+      }
+    },
     "Channel description": {
       "extractionState": "manual",
       "localizations": {

@@ -1024,6 +1024,9 @@ struct ConnectedServerView: View {
                     Button("Join Channel") { requestJoin(room) }.disabled(model.joining || model.reconnecting)
                 }
                 channelSubscriptionMenu(room)
+                if let topic = room.topic, !topic.isEmpty {
+                    Section("Channel topic") { Text(verbatim: topic).textSelection(.enabled) }
+                }
                 ChannelDescription(model: model, room: room).id(room.id)
                 Button("Channel files", systemImage: "folder") { openChannelFiles(room) }
                     .disabled(model.reconnecting || model.fileSession == nil)

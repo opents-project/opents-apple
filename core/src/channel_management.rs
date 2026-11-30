@@ -62,6 +62,13 @@ impl ChannelCapacity {
     }
 }
 
+fn validate_topic(topic: &str) -> Result<(), String> {
+    if topic.len() > 255 || topic.contains(['\r', '\n']) {
+        return Err("Enter a single-line topic of up to 255 UTF-8 bytes.".into());
+    }
+    Ok(())
+}
+
 #[derive(uniffi::Enum)]
 pub enum ChannelChange {
     ReadDescription {
@@ -73,6 +80,7 @@ pub enum ChannelChange {
         lifetime: ChannelLifetime,
         codec: Option<ManagedCodec>,
         password: String,
+        topic: String,
         description: String,
         // None leaves the choice to the server.
         capacity: Option<ChannelCapacity>,
@@ -84,6 +92,8 @@ pub enum ChannelChange {
         codec: Option<ManagedCodec>,
         // None preserves the password. An empty value explicitly clears it.
         password: Option<String>,
+        // None preserves the topic. An empty value explicitly clears it.
+        topic: Option<String>,
         description: Option<String>,
         // None preserves the existing capacity.
         capacity: Option<ChannelCapacity>,
@@ -130,6 +140,7 @@ impl ChannelChange {
                 lifetime,
                 codec,
                 password,
+                topic,
                 description,
                 capacity,
             } => {
@@ -148,6 +159,10 @@ impl ChannelChange {
                 if !password.is_empty() {
                     options = options.password(&password);
                 }
+                if !topic.is_empty() {
+                    validate_topic(&topic)?;
+                    options = options.topic(&topic);
+                }
                 if !description.is_empty() {
                     options = options.description(&description);
                 }
@@ -162,6 +177,7 @@ impl ChannelChange {
                 lifetime,
                 codec,
                 password,
+                topic,
                 description,
                 capacity,
             } => {
@@ -185,6 +201,10 @@ impl ChannelChange {
                 if let Some(password) = &password {
                     update =
                         update.set_password((!password.is_empty()).then_some(password.as_str()));
+                }
+                if let Some(topic) = &topic {
+                    validate_topic(topic)?;
+                    update = update.set_topic(topic);
                 }
                 if let Some(description) = &description {
                     update = update.set_description(description);

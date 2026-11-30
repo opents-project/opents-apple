@@ -112,6 +112,7 @@ async fn create_edit_and_verify_password() {
                 name: name.clone(),
                 lifetime: ChannelLifetime::Temporary,
                 codec: None,
+                topic: "初始主题".into(),
                 description: "Initial description".into(),
                 password: if set_password_on_edit {
                     String::new()
@@ -133,6 +134,12 @@ async fn create_edit_and_verify_password() {
     })
     .await;
     let id = snapshot.current_channel.unwrap();
+    wait_for(&peer, |s| {
+        s.rooms
+            .iter()
+            .any(|room| room.id == id && room.topic.as_deref() == Some("初始主题"))
+    })
+    .await;
     verify_description(&peer, id, "Initial description").await;
     let edited = format!("{name}-edited");
     let failure = owner
@@ -142,6 +149,7 @@ async fn create_edit_and_verify_password() {
                 name: Some(edited.clone()),
                 lifetime: None,
                 codec: Some(ManagedCodec::Music),
+                topic: Some("第二个主题".into()),
                 description: Some("喵喵\nSecond line".into()),
                 password: set_password_on_edit.then(|| password.clone()),
                 capacity: None,
@@ -152,7 +160,11 @@ async fn create_edit_and_verify_password() {
     assert_eq!(failure, None, "edit rejected");
     wait_for(&peer, |s| {
         s.rooms.iter().any(|r| {
-            r.id == id && r.name == edited && r.password_required && r.codec == "OpusMusic"
+            r.id == id
+                && r.name == edited
+                && r.password_required
+                && r.codec == "OpusMusic"
+                && r.topic.as_deref() == Some("第二个主题")
         })
     })
     .await;
@@ -166,6 +178,7 @@ async fn create_edit_and_verify_password() {
                     lifetime: None,
                     codec: None,
                     password: None,
+                    topic: None,
                     description: Some(String::new()),
                     capacity: None,
                 },
@@ -175,6 +188,48 @@ async fn create_edit_and_verify_password() {
         None
     );
     verify_description(&peer, id, "").await;
+    assert_eq!(
+        peer.snapshot()
+            .rooms
+            .iter()
+            .find(|room| room.id == id)
+            .unwrap()
+            .topic
+            .as_deref(),
+        Some("第二个主题")
+    );
+    let set_topic = |topic| ChannelChange::Edit {
+        channel: id,
+        name: None,
+        lifetime: None,
+        codec: None,
+        password: None,
+        topic: Some(topic),
+        description: None,
+        capacity: None,
+    };
+    let invalid = owner
+        .change_channel(
+            set_topic("话".repeat(86)),
+            owner.snapshot().audio_generation,
+        )
+        .await;
+    assert_eq!(
+        invalid.as_deref(),
+        Some("Enter a single-line topic of up to 255 UTF-8 bytes.")
+    );
+    assert_eq!(
+        owner
+            .change_channel(set_topic(String::new()), owner.snapshot().audio_generation)
+            .await,
+        None
+    );
+    wait_for(&peer, |s| {
+        s.rooms
+            .iter()
+            .any(|room| room.id == id && room.topic.as_deref().unwrap_or_default().is_empty())
+    })
+    .await;
     assert!(peer.join_channel(id, "incorrect".into()).await.is_some());
     assert!(peer.join_channel(id, password).await.is_none());
     peer.disconnect();
@@ -199,6 +254,7 @@ async fn create_with_capacity(
         lifetime: ChannelLifetime::Temporary,
         codec: None,
         password: String::new(),
+        topic: String::new(),
         description: String::new(),
         capacity,
     };
@@ -231,6 +287,7 @@ async fn change_capacity(
         lifetime: None,
         codec: None,
         password: None,
+        topic: None,
         description: None,
         capacity,
     };
@@ -319,6 +376,7 @@ async fn channel_capacity_and_permissions() {
         lifetime: Some(ChannelLifetime::Permanent),
         codec: None,
         password: None,
+        topic: None,
         description: None,
         capacity: None,
     };

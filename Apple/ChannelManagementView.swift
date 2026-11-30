@@ -18,6 +18,7 @@ struct ChannelManagementView: View {
     let target: ChannelEditorTarget
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var topicDraft: String?
     @State private var descriptionDraft: String?
     @State private var descriptionError: String?
     @State private var loadingDescription = false
@@ -76,10 +77,10 @@ struct ChannelManagementView: View {
     private var change: ChannelChange? {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let capacity = requestedCapacity
-        guard capacityMode != .limited || capacity != nil else { return nil }
+        guard topicIsValid, capacityMode != .limited || capacity != nil else { return nil }
         guard let room = target.room else {
             return .create(parent: target.parent, name: name, lifetime: lifetime, codec: codec, password: password,
-                           description: descriptionDraft ?? "", capacity: capacity)
+                           topic: topicDraft ?? "", description: descriptionDraft ?? "", capacity: capacity)
         }
         let newPassword: String?
         switch passwordAction {
@@ -92,12 +93,13 @@ struct ChannelManagementView: View {
         let newName = name == room.name ? nil : name
         let newLifetime = lifetime == Self.lifetime(for: room) ? nil : lifetime
         let newCodec = codec == Self.codec(for: room) ? nil : codec
+        let newTopic = topicDraft == initialTopic ? nil : topicDraft
         let newDescription = descriptionDraft == initialDescription ? nil : descriptionDraft
         let newCapacity = capacity == room.capacity ? nil : capacity
         guard newName != nil || newLifetime != nil || newCodec != nil || newPassword != nil
-            || newDescription != nil || newCapacity != nil else { return nil }
+            || newTopic != nil || newDescription != nil || newCapacity != nil else { return nil }
         return .edit(channel: room.id, name: newName, lifetime: newLifetime, codec: newCodec, password: newPassword,
-                     description: newDescription, capacity: newCapacity)
+                     topic: newTopic, description: newDescription, capacity: newCapacity)
     }
 
     private var requestedCapacity: ChannelCapacity? {
@@ -114,6 +116,16 @@ struct ChannelManagementView: View {
         target.room.flatMap { model.room($0.id)?.description }
     }
 
+    private var initialTopic: String {
+        guard let room = target.room else { return "" }
+        return (model.room(room.id) ?? room).topic ?? ""
+    }
+
+    private var topicIsValid: Bool {
+        guard let topicDraft, topicDraft != initialTopic else { return true }
+        return topicDraft.utf8.count <= 255 && !topicDraft.contains(where: \.isNewline)
+    }
+
     private func loadDescription() async {
         guard let room = target.room, initialDescription == nil, !loadingDescription else { return }
         loadingDescription = true
@@ -128,6 +140,10 @@ struct ChannelManagementView: View {
                     LabeledContent("Parent channel", value: model.room(target.parent)?.name ?? model.server)
                 }
                 TextField("Channel name", text: $name)
+                TextField("Channel topic", text: Binding(get: { topicDraft ?? initialTopic }, set: { topicDraft = $0 }))
+                if !topicIsValid {
+                    Text("Enter a single-line topic of up to 255 UTF-8 bytes.").foregroundStyle(.secondary)
+                }
                 Picker("Channel type", selection: $lifetime) {
                     Text("Temporary").tag(ChannelLifetime.temporary)
                     Text("Semi-permanent").tag(ChannelLifetime.semiPermanent)
