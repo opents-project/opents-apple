@@ -48,6 +48,10 @@ struct ConnectedServerView: View {
     @State private var talkPowerRequestTarget: TalkPowerTarget?
     @State private var talkPowerChanging = false
     @State private var talkPowerError: TalkPowerFailure?
+    @State private var whisperTargets = WhisperTargetSelection()
+    @State private var loadedWhisperAccount: ChatAccount?
+    @State private var showingWhisperTargets = false
+    @State private var showingWhisperHistory = false
     @State private var lockedRoom: Room?
     @State private var password = ""
     #if os(macOS)
@@ -347,7 +351,7 @@ struct ConnectedServerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent,
-                              showsDeviceButtons: showsBottomDeviceButtons)
+                              showsDeviceButtons: showsBottomDeviceButtons, whisperControl: whisperControl)
             }
         }
     }
@@ -427,6 +431,36 @@ struct ConnectedServerView: View {
             Button("OK", role: .cancel) {}
         } message: { error in
             Text(verbatim: error.userMessage)
+        }
+        .sheet(isPresented: $showingWhisperTargets) {
+            if let account = whisperAccount, loadedWhisperAccount == account {
+                WhisperTargetsView(selection: Binding(
+                    get: { whisperTargets },
+                    set: { updated in
+                        guard whisperAccount == account, loadedWhisperAccount == account else { return }
+                        whisperTargets = updated
+                        updated.save(for: account)
+                    }
+                ), visible: VisibleWhisperTargets(model.channels))
+            }
+        }
+        .sheet(isPresented: $showingWhisperHistory) {
+            if let account = model.chatAccount {
+                WhisperHistoryView(account: account)
+            }
+        }
+        .onChange(of: isSelectedConnection) { _, selected in
+            if selected {
+                loadWhisperTargets(for: whisperAccount)
+            } else {
+                showingWhisperTargets = false
+                showingWhisperHistory = false
+            }
+        }
+        .onChange(of: whisperAccount, initial: true) { _, account in loadWhisperTargets(for: account) }
+        .onChange(of: model.chatAccount) { _, _ in showingWhisperHistory = false }
+        .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
+            showingWhisperTargets = false
         }
         .sheet(item: $editorTarget) { target in
             ChannelManagementView(model: model, target: target)
@@ -1106,6 +1140,10 @@ struct ConnectedServerView: View {
                 Button("Change Nickname", systemImage: "pencil", action: editNickname)
                     .disabled(!canEditSelf)
                 selfTalkPowerAction
+                Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
+                    .disabled(!isSelectedConnection || whisperAccount == nil)
+                Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
+                    .disabled(!isSelectedConnection || model.chatAccount == nil)
                 Button("Local contacts", systemImage: "person.2") { showingContacts = true }
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 if model.connectedSession != nil {
@@ -1479,6 +1517,26 @@ struct ConnectedServerView: View {
     private func isCurrentTalkPowerTarget(_ target: TalkPowerTarget) -> Bool {
         isSelectedConnection && model.connectedSession === target.session
             && model.generation == target.generation && model.currentChannel == target.channel
+    }
+
+    private var whisperControl: WhisperHoldButton? {
+        guard isSelectedConnection, let account = whisperAccount, loadedWhisperAccount == account,
+              whisperTargets.count > 0 else { return nil }
+        let canTalk = model.connectedSession != nil && !model.joining
+            && model.currentRoom?.audioSupported == true && model.currentRoom?.localMemberHasTalkPower == true
+        return WhisperHoldButton(audio: model.audio, targets: VisibleWhisperTargets(model.channels).active(whisperTargets),
+                                 canTalk: canTalk)
+    }
+
+    private var whisperAccount: ChatAccount? {
+        guard model.connectedSession != nil, let key = model.channelTreeServerKey,
+              !model.identityUID.isEmpty else { return nil }
+        return ChatAccount(server: key, identity: model.identityUID)
+    }
+
+    private func loadWhisperTargets(for account: ChatAccount?) {
+        loadedWhisperAccount = account
+        whisperTargets = account.map { WhisperTargetSelection.load(for: $0) } ?? .init()
     }
 
     private func performTalkPowerChange(_ change: TalkPowerChange, in target: TalkPowerTarget) {

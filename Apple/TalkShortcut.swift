@@ -2,9 +2,17 @@
 import AppKit
 import Carbon
 
+enum TalkShortcutKind {
+    case talk, whisper
+
+    var defaultShortcut: TalkShortcut { self == .talk ? .standard : .whisperStandard }
+    var storageKey: String { self == .talk ? TalkShortcut.storageKey : "globalWhisperShortcutBinding.v1" }
+}
+
 struct TalkShortcut: Codable, Equatable {
     static let storageKey = "globalTalkShortcutBinding.v1"
     static let standard = TalkShortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey), keyName: "Space")
+    static let whisperStandard = TalkShortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(optionKey | shiftKey), keyName: "W")
     private static let modifierSymbols = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
     private static let unsupportedKeys = [
         kVK_Escape, kVK_CapsLock, kVK_Function, kVK_Command, kVK_RightCommand,
@@ -43,17 +51,17 @@ struct TalkShortcut: Codable, Equatable {
         keyCode == other.keyCode && modifiers == other.modifiers
     }
 
-    static func load(from defaults: UserDefaults) -> Self {
-        guard let data = defaults.data(forKey: storageKey),
-              let value = try? JSONDecoder().decode(Self.self, from: data), value.isValid else { return .standard }
+    static func load(from defaults: UserDefaults, kind: TalkShortcutKind = .talk) -> Self {
+        guard let data = defaults.data(forKey: kind.storageKey),
+              let value = try? JSONDecoder().decode(Self.self, from: data), value.isValid else { return kind.defaultShortcut }
         return value
     }
 
-    func save(to defaults: UserDefaults) {
-        if self == .standard {
-            defaults.removeObject(forKey: Self.storageKey)
+    func save(to defaults: UserDefaults, kind: TalkShortcutKind = .talk) {
+        if self == kind.defaultShortcut {
+            defaults.removeObject(forKey: kind.storageKey)
         } else if let data = try? JSONEncoder().encode(self) {
-            defaults.set(data, forKey: Self.storageKey)
+            defaults.set(data, forKey: kind.storageKey)
         }
     }
 

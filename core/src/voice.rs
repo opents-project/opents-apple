@@ -3,21 +3,214 @@
 use crate::receive_audio::{ReceiveError, Talker};
 use audiopus::{coder::Encoder, Application, Channels, SampleRate};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::collections::{hash_map::Entry, HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet, VecDeque};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
-use tsclientlib::ClientId;
+use tsclientlib::{data, ClientId, ClientType, Connection};
 use tsproto_packets::packets::{AudioData, CodecType, InAudioBuf, OutAudio, OutPacket};
 use tsproto_types::Uid;
+
+#[path = "spatial_audio.rs"]
+mod spatial_audio;
 
 pub const FRAME: usize = 960;
 const SPEAKING_HOLD: Duration = Duration::from_millis(750);
 const SPEAKING_RMS_THRESHOLD: f64 = 0.002;
 type IdentityUid = [u8; 20];
+const MAX_WHISPER_TARGETS: usize = 32;
+const WHISPER_ACTIVITY_LIMIT: usize = 100;
+const WHISPER_SPURT_IDLE: Duration = Duration::from_secs(2);
+
+#[derive(Clone, uniffi::Record)]
+pub struct WhisperTargets {
+    pub channels: Vec<u64>,
+    pub client_uids: Vec<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct WhisperActivity {
+    pub timestamp_ms: u64,
+    pub outgoing: bool,
+    pub members: Vec<String>,
+    pub channels: Vec<String>,
+}
+
+#[derive(Default)]
+struct WhisperActivityQueue(Mutex<VecDeque<WhisperActivity>>);
+
+impl WhisperActivityQueue {
+    fn record(&self, outgoing: bool, members: Vec<String>, channels: Vec<String>) {
+        if members.is_empty() && channels.is_empty() {
+            return;
+        }
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|time| time.as_millis() as u64)
+            .unwrap_or_default();
+        let mut events = self.0.lock().unwrap();
+        if events.len() == WHISPER_ACTIVITY_LIMIT {
+            events.pop_front();
+        }
+        events.push_back(WhisperActivity {
+            timestamp_ms,
+            outgoing,
+            members,
+            channels,
+        });
+    }
+}
+
+#[derive(Default)]
+enum CaptureDestination {
+    #[default]
+    Channel,
+    Whisper {
+        channels: Vec<u64>,
+        clients: HashSet<IdentityUid>,
+    },
+    Unavailable,
+}
+
+impl CaptureDestination {
+    fn whisper(mut targets: WhisperTargets) -> Self {
+        targets.channels.retain(|id| *id != 0);
+        targets.channels.sort_unstable();
+        targets.channels.dedup();
+        let clients: HashSet<IdentityUid> = targets
+            .client_uids
+            .iter()
+            .filter_map(|uid| STANDARD.decode(uid).ok()?.try_into().ok())
+            .collect();
+        if targets.channels.is_empty() && clients.is_empty()
+            || targets.channels.len() + clients.len() > MAX_WHISPER_TARGETS
+        {
+            return Self::Unavailable;
+        }
+        Self::Whisper {
+            channels: targets.channels,
+            clients,
+        }
+    }
+
+    fn resolve(&self, book: &data::Connection) -> Option<PacketDestination> {
+        match self {
+            Self::Channel => Some(PacketDestination::Channel),
+            Self::Unavailable => None,
+            Self::Whisper { channels, clients } => {
+                let channels: Vec<_> = channels
+                    .iter()
+                    .copied()
+                    .filter(|channel| {
+                        book.channels
+                            .contains_key(&tsclientlib::ChannelId(*channel))
+                    })
+                    .collect();
+                let mut clients: Vec<_> = book
+                    .clients
+                    .values()
+                    .filter(|client| {
+                        client.id != book.own_client
+                            && client.client_type == ClientType::Normal
+                            && client
+                                .uid
+                                .as_ref()
+                                .and_then(|uid| identity_uid(Some(uid)))
+                                .is_some_and(|uid| clients.contains(&uid))
+                    })
+                    .map(|client| client.id.0)
+                    .collect();
+                clients.sort_unstable();
+                // A single UID can have several clients. Never silently send to a partial set.
+                if channels.is_empty() && clients.is_empty()
+                    || channels.len() + clients.len() > MAX_WHISPER_TARGETS
+                {
+                    return None;
+                }
+                Some(PacketDestination::Whisper { channels, clients })
+            }
+        }
+    }
+
+    fn suspend_whisper(&mut self) {
+        if matches!(self, Self::Whisper { .. }) {
+            *self = Self::Unavailable;
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum PacketDestination {
+    Channel,
+    Whisper {
+        channels: Vec<u64>,
+        clients: Vec<u16>,
+    },
+}
+
+impl PacketDestination {
+    fn packet(&self, codec: CodecType, data: &[u8]) -> OutPacket {
+        match self {
+            Self::Channel => OutAudio::new(&AudioData::C2S { id: 0, codec, data }),
+            Self::Whisper { channels, clients } => OutAudio::new(&AudioData::C2SWhisper {
+                id: 0,
+                codec,
+                channels: channels.clone(),
+                clients: clients.clone(),
+                data,
+            }),
+        }
+    }
+
+    fn max_opus_bytes(&self) -> usize {
+        match self {
+            Self::Channel => 1275,
+            Self::Whisper { channels, clients } => 1150 - channels.len() * 8 - clients.len() * 2,
+        }
+    }
+
+    fn record_whisper(&self, book: &data::Connection, activity: &WhisperActivityQueue) {
+        let Self::Whisper { channels, clients } = self else {
+            return;
+        };
+        let members = clients
+            .iter()
+            .filter_map(|id| book.clients.get(&ClientId(*id)))
+            .map(|member| member.name.clone())
+            .collect();
+        let channels = channels
+            .iter()
+            .filter_map(|id| book.channels.get(&tsclientlib::ChannelId(*id)))
+            .map(|channel| channel.name.clone())
+            .collect();
+        activity.record(true, members, channels);
+    }
+}
+
+pub(crate) struct SentAudio {
+    codec: CodecType,
+    destination: PacketDestination,
+    epoch: u64,
+}
+
+impl SentAudio {
+    pub(crate) fn is_channel(&self) -> bool {
+        self.destination == PacketDestination::Channel
+    }
+
+    pub(crate) fn finish(self, connection: &mut Connection) -> Result<(), String> {
+        connection
+            .send_audio(self.destination.packet(self.codec, &[]))
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn identity_uid(uid: Option<&Uid>) -> Option<IdentityUid> {
+    uid.and_then(|uid| (&uid.0).try_into().ok())
+}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DeviceState {
@@ -38,6 +231,7 @@ struct CaptureState {
     generation: u64,
     has_channel: bool,
     device_enabled: bool,
+    destination: CaptureDestination,
 }
 
 impl CaptureState {
@@ -59,6 +253,13 @@ pub struct SpeakerMix {
     pub gain: f32,
     pub pan: f32,
     pub muted: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, uniffi::Record)]
+pub struct SpeakerSpatialPosition {
+    pub azimuth: f32,
+    pub elevation: f32,
+    pub distance: f32,
 }
 
 impl Default for SpeakerMix {
@@ -140,18 +341,60 @@ impl Arrival {
     }
 }
 
+// Transport IDs distinguish simultaneous connections using one TS identity.
+// Whisper and ordinary talk spurts use independent packet ID sequences.
+type Source = (ClientId, u64, bool);
+
+struct WhisperSpurt {
+    newest: u16,
+    last: Instant,
+    ended: bool,
+}
+
+impl WhisperSpurt {
+    fn advance(&mut self, id: u16, now: Instant, end: bool) -> bool {
+        let forward = id.wrapping_sub(self.newest);
+        if forward == 0 || forward >= 0x8000 {
+            return false;
+        }
+        let starts = self.ended && !end;
+        self.newest = id;
+        self.last = now;
+        self.ended = end;
+        starts
+    }
+}
+
 #[derive(Default)]
 struct Playback {
-    // Transport IDs distinguish simultaneous connections using one TS identity.
-    streams: HashMap<(ClientId, u64), (Option<IdentityUid>, Talker)>,
+    streams: HashMap<Source, (Option<IdentityUid>, Talker)>,
     blocked_uids: HashSet<IdentityUid>,
+    incoming_whispers_blocked: bool,
     controls: HashMap<u64, SpeakerMix>,
-    arrivals: HashMap<(ClientId, u64), Arrival>,
-    audible_at: HashMap<(ClientId, u64), Instant>,
+    spatial_positions: HashMap<u64, (SpeakerSpatialPosition, spatial_audio::Parameters)>,
+    spatial_streams: HashMap<Source, spatial_audio::Stream>,
+    arrivals: HashMap<Source, Arrival>,
+    audible_at: HashMap<Source, Instant>,
     stats: VoiceDiagnostics,
+    whisper_spurts: HashMap<Source, WhisperSpurt>,
 }
 
 impl Playback {
+    fn whisper_started(&mut self, source: Source, id: u16, now: Instant, end: bool) -> bool {
+        if let Some(spurt) = self.whisper_spurts.get_mut(&source) {
+            if now.saturating_duration_since(spurt.last) < WHISPER_SPURT_IDLE {
+                return spurt.advance(id, now, end);
+            }
+        }
+        if end {
+            return false;
+        }
+        self.whisper_spurts
+            .retain(|_, spurt| now.saturating_duration_since(spurt.last) < WHISPER_SPURT_IDLE);
+        self.whisper_spurts.insert(source, WhisperSpurt { newest: id, last: now, ended: false });
+        true
+    }
+
     fn render(&mut self) -> Vec<f32> {
         let mut output = vec![0.0; FRAME * 2];
         let mut samples = [0.0; FRAME * 2];
@@ -165,16 +408,25 @@ impl Playback {
                 .iter()
                 .map(|sample| f64::from(*sample).powi(2))
                 .sum::<f64>();
-            if !pcm.is_empty() && energy >= SPEAKING_RMS_THRESHOLD.powi(2) * pcm.len() as f64 {
+            let audible =
+                !pcm.is_empty() && energy >= SPEAKING_RMS_THRESHOLD.powi(2) * pcm.len() as f64;
+            if audible {
                 self.audible_at.insert(*source, now);
             }
-            self.controls
-                .get(&source.1)
-                .copied()
-                .unwrap_or_default()
-                .add_to(pcm, &mut output);
+            let mix = self.controls.get(&source.1).copied().unwrap_or_default();
+            if let Some((_, parameters)) = self.spatial_positions.get(&source.1) {
+                if !mix.muted {
+                    self.spatial_streams
+                        .entry(*source)
+                        .or_default()
+                        .add_to(pcm, &mut output, *parameters, mix.gain);
+                }
+            } else {
+                mix.add_to(pcm, &mut output);
+            }
             if talker.finished() {
                 self.arrivals.remove(source);
+                self.spatial_streams.remove(source);
                 false
             } else {
                 true
@@ -188,16 +440,20 @@ impl Playback {
         output
     }
 
-    fn forget_speaker(&mut self, source: (ClientId, u64)) {
+    fn forget_speaker(&mut self, source: Source) {
         self.streams.remove(&source);
         self.arrivals.remove(&source);
         self.audible_at.remove(&source);
+        self.spatial_streams.remove(&source);
+        self.whisper_spurts.remove(&source);
     }
 
     fn member_is_speaking_at(&self, client_id: u16, database_id: u64, now: Instant) -> bool {
-        self.audible_at
-            .get(&(ClientId(client_id), database_id))
-            .is_some_and(|at| now.saturating_duration_since(*at) < SPEAKING_HOLD)
+        [false, true].into_iter().any(|whisper| {
+            self.audible_at
+                .get(&(ClientId(client_id), database_id, whisper))
+                .is_some_and(|at| now.saturating_duration_since(*at) < SPEAKING_HOLD)
+        })
     }
 }
 
@@ -223,6 +479,7 @@ pub struct Voice {
     tx_sent: AtomicU64,
     enabled: watch::Sender<DeviceState>,
     playback: Mutex<Playback>,
+    whisper_activity: Arc<WhisperActivityQueue>,
 }
 
 pub(crate) struct AudioIo {
@@ -257,19 +514,86 @@ impl AudioIo {
         let mut capture = self.voice.capture_state.lock().unwrap();
         capture.invalidate();
         capture.has_channel = route.is_some();
+        capture.destination.suspend_whisper();
         Ok(true)
     }
 
+    #[cfg(test)]
     pub(crate) fn packet(
         &self,
         frame: CapturedFrame,
     ) -> Result<Option<(CodecType, OutPacket)>, String> {
+        self.with_encoded_frame(
+            frame,
+            |destination| {
+                matches!(destination, CaptureDestination::Channel)
+                    .then_some(PacketDestination::Channel)
+            },
+            |codec, packet, _| (codec, packet),
+        )
+    }
+
+    pub(crate) fn send_frame(
+        &self,
+        frame: CapturedFrame,
+        connection: &mut Connection,
+        previous: &mut Option<SentAudio>,
+    ) -> Result<bool, String> {
+        let epoch = frame.epoch;
+        let book = connection.get_state().map_err(|error| error.to_string())?;
+        let packet = self.with_encoded_frame(
+            frame,
+            |destination| destination.resolve(book),
+            |codec, packet, destination| {
+                (packet, SentAudio { codec, destination, epoch })
+            },
+        )?;
+        let Some((packet, sent)) = packet else {
+            return Ok(false);
+        };
+        // Serialize dispatch with a mute or route switch. The earlier check keeps
+        // already-retired frames out of the encoder.
+        let capture = self.voice.capture_state.lock().unwrap();
+        if epoch != capture.epoch() {
+            return Ok(false);
+        }
+        let previous_finished = previous.as_ref().is_some_and(|prev| {
+            prev.destination != sent.destination
+                || prev.codec != sent.codec
+                || (!sent.is_channel() && prev.epoch != epoch)
+        });
+        if previous_finished {
+            previous.take().unwrap().finish(connection)?;
+        }
+        connection
+            .send_audio(packet)
+            .map_err(|error| error.to_string())?;
+        if previous.is_none() && !sent.is_channel() {
+            if let Ok(book) = connection.get_state() {
+                sent.destination.record_whisper(book, &self.voice.whisper_activity);
+            }
+        }
+        *previous = Some(sent);
+        Ok(true)
+    }
+
+    fn with_encoded_frame<T>(
+        &self,
+        frame: CapturedFrame,
+        resolve: impl FnOnce(&CaptureDestination) -> Option<PacketDestination>,
+        encode_result: impl FnOnce(CodecType, OutPacket, PacketDestination) -> T,
+    ) -> Result<Option<T>, String> {
         let (Some((_, codec)), Some(encoder)) = (self.route, &self.encoder) else {
             return Ok(None);
         };
-        if frame.epoch == 0 || frame.epoch != self.voice.capture_epoch() {
+        let capture = self.voice.capture_state.lock().unwrap();
+        if frame.epoch == 0 || frame.epoch != capture.epoch() {
             return Ok(None);
         }
+        let Some(destination) = resolve(&capture.destination) else {
+            return Ok(None);
+        };
+        drop(capture);
         let samples = match (codec, frame.samples.len()) {
             (CodecType::OpusVoice, n) if n == FRAME * 2 => frame
                 .samples
@@ -279,12 +603,21 @@ impl AudioIo {
             (CodecType::OpusMusic, FRAME) => frame.samples.iter().flat_map(|s| [*s, *s]).collect(),
             _ => frame.samples,
         };
-        Ok(Some((codec, encode(encoder, &samples, codec)?)))
+        let packet = encode_packet(encoder, &samples, codec, &destination)?;
+        Ok(Some(encode_result(codec, packet, destination)))
     }
 }
 
 impl Voice {
     pub(crate) fn pair() -> AudioIo {
+        Self::pair_with_whisper_activity(Arc::default())
+    }
+
+    pub(crate) fn pair_replacing(previous: &Self) -> AudioIo {
+        Self::pair_with_whisper_activity(previous.whisper_activity.clone())
+    }
+
+    fn pair_with_whisper_activity(whisper_activity: Arc<WhisperActivityQueue>) -> AudioIo {
         let (capture, frames) = mpsc::channel(4);
         let (enabled, changes) = watch::channel(DeviceState::default());
         AudioIo {
@@ -303,7 +636,35 @@ impl Voice {
                 tx_sent: AtomicU64::new(0),
                 enabled,
                 playback: Mutex::default(),
+                whisper_activity,
             }),
+        }
+    }
+
+    pub(crate) fn incoming_whispers_blocked(&self) -> bool {
+        self.playback.lock().unwrap().incoming_whispers_blocked
+    }
+
+    pub(crate) fn copy_spatial_positions_from(&self, previous: &Self) {
+        let positions = previous.playback.lock().unwrap().spatial_positions.clone();
+        self.playback.lock().unwrap().spatial_positions = positions;
+    }
+
+    pub(crate) fn clear_spatial_positions(&self) {
+        let mut playback = self.playback.lock().unwrap();
+        playback.spatial_positions.clear();
+        playback.spatial_streams.clear();
+    }
+
+    pub(crate) fn set_incoming_whispers_blocked(&self, blocked: bool) {
+        let mut playback = self.playback.lock().unwrap();
+        playback.incoming_whispers_blocked = blocked;
+        if blocked {
+            playback.streams.retain(|source, _| !source.2);
+            playback.arrivals.retain(|source, _| !source.2);
+            playback.audible_at.retain(|source, _| !source.2);
+            playback.spatial_streams.retain(|source, _| !source.2);
+            playback.whisper_spurts.clear();
         }
     }
 
@@ -328,19 +689,34 @@ impl Voice {
         *self.quality.lock().unwrap() = Some((Instant::now(), quality));
     }
 
-    pub(crate) fn receive(&self, packet: InAudioBuf, database_id: u64, uid: Option<&Uid>) {
+    #[cfg(test)]
+    fn receive(&self, packet: InAudioBuf, database_id: u64, uid: Option<&Uid>) {
+        self.receive_named(packet, database_id, uid, None);
+    }
+
+    pub(crate) fn receive_named(
+        &self,
+        packet: InAudioBuf,
+        database_id: u64,
+        uid: Option<&Uid>,
+        sender: Option<&str>,
+    ) {
         let mut playback = self.playback.lock().unwrap();
         let devices = *self.enabled.borrow();
         if !devices.output || devices.output_muted {
             return;
         }
-        let from = match packet.data().data() {
-            AudioData::S2C { from, .. } | AudioData::S2CWhisper { from, .. } => *from,
+        let (from, whisper) = match packet.data().data() {
+            AudioData::S2C { from, .. } => (*from, false),
+            AudioData::S2CWhisper { from, .. } => (*from, true),
             _ => return,
         };
-        let source = (ClientId(from), database_id);
-        let uid: Option<IdentityUid> = uid.and_then(|uid| (&uid.0).try_into().ok());
-        let unresolved = (source.0, 0);
+        if whisper && playback.incoming_whispers_blocked {
+            return;
+        }
+        let source = (ClientId(from), database_id, whisper);
+        let uid = identity_uid(uid);
+        let unresolved = (source.0, 0, whisper);
         if database_id != 0 && uid.is_some() && playback.streams.contains_key(&unresolved) {
             // Flush frames received before the book could identify this transport ID.
             playback.forget_speaker(unresolved);
@@ -376,6 +752,14 @@ impl Voice {
         if !end {
             playback.stats.rx_packets += 1;
         }
+        if result.is_ok() && whisper && database_id != 0 && uid.is_some() {
+            let mix = playback.controls.get(&database_id).copied().unwrap_or_default();
+            if let Some(sender) = sender.filter(|name| !name.is_empty() && !mix.muted && mix.gain > 0.0) {
+                if playback.whisper_started(source, id, now, end) {
+                    self.whisper_activity.record(false, vec![sender.to_owned()], Vec::new());
+                }
+            }
+        }
         match result {
             Ok(_) if end => {
                 playback.arrivals.remove(&source);
@@ -408,12 +792,17 @@ impl Voice {
 
     pub(crate) fn audio_sent(&self) {
         self.tx_sent.fetch_add(1, Ordering::Relaxed);
-        *self.last_tx_at.lock().unwrap() = Some(Instant::now());
+        let now = Instant::now();
+        *self.last_tx_at.lock().unwrap() = Some(now);
     }
 }
 
 #[uniffi::export]
 impl Voice {
+    pub fn take_whisper_activity(&self) -> Vec<WhisperActivity> {
+        self.whisper_activity.0.lock().unwrap().drain(..).collect()
+    }
+
     pub fn set_devices(&self, microphone: bool, output: bool, mic_muted: bool, output_muted: bool) {
         let devices = DeviceState {
             microphone,
@@ -427,6 +816,7 @@ impl Voice {
             if capture.device_enabled && !device_enabled {
                 // Frames queued before a mute or hardware stop cannot survive a restart.
                 capture.invalidate();
+                capture.destination.suspend_whisper();
             }
             capture.device_enabled = device_enabled;
             self.enabled.send_replace(devices);
@@ -436,6 +826,8 @@ impl Voice {
             playback.streams.clear();
             playback.arrivals.clear();
             playback.audible_at.clear();
+            playback.spatial_streams.clear();
+            playback.whisper_spurts.clear();
         }
     }
 
@@ -447,6 +839,26 @@ impl Voice {
 
     pub fn capture_epoch(&self) -> u64 {
         self.capture_state.lock().unwrap().epoch()
+    }
+
+    /// Call with the platform capture gate closed. A failed whisper route
+    /// remains blocked until explicitly cleared.
+    pub fn set_whisper_targets(&self, targets: Option<WhisperTargets>) -> bool {
+        let mut destination =
+            targets.map_or(CaptureDestination::Channel, CaptureDestination::whisper);
+        let mut capture = self.capture_state.lock().unwrap();
+        if matches!(destination, CaptureDestination::Channel)
+            && matches!(capture.destination, CaptureDestination::Channel)
+        {
+            return true;
+        }
+        if !capture.has_channel || !capture.device_enabled {
+            destination.suspend_whisper();
+        }
+        let available = !matches!(destination, CaptureDestination::Unavailable);
+        capture.invalidate();
+        capture.destination = destination;
+        available
     }
 
     pub fn submit_pcm(&self, epoch: u64, samples: Vec<f32>) {
@@ -517,6 +929,47 @@ impl Voice {
             .unwrap_or_default()
     }
 
+    pub fn speaker_spatial_position(&self, database_id: u64) -> Option<SpeakerSpatialPosition> {
+        self.playback
+            .lock()
+            .unwrap()
+            .spatial_positions
+            .get(&database_id)
+            .map(|(position, _)| *position)
+    }
+
+    pub fn set_speaker_spatial_position(
+        &self,
+        database_id: u64,
+        position: Option<SpeakerSpatialPosition>,
+    ) {
+        if database_id == 0 {
+            return;
+        }
+        let mut playback = self.playback.lock().unwrap();
+        if let Some(position) = position {
+            if !position.azimuth.is_finite()
+                || !position.elevation.is_finite()
+                || !position.distance.is_finite()
+            {
+                return;
+            }
+            let position = SpeakerSpatialPosition {
+                azimuth: position.azimuth.clamp(-180.0, 180.0),
+                elevation: position.elevation.clamp(-45.0, 45.0),
+                distance: position.distance.clamp(1.0, 8.0),
+            };
+            let parameters =
+                spatial_audio::Parameters::new(position.azimuth, position.elevation, position.distance);
+            playback
+                .spatial_positions
+                .insert(database_id, (position, parameters));
+        } else {
+            playback.spatial_positions.remove(&database_id);
+            playback.spatial_streams.retain(|source, _| source.1 != database_id);
+        }
+    }
+
     pub fn set_blocked_speaker_uids(&self, uids: Vec<String>) {
         let blocked: HashSet<IdentityUid> = uids
             .into_iter()
@@ -546,6 +999,9 @@ impl Voice {
             muted: mix.muted,
         };
         let mut playback = self.playback.lock().unwrap();
+        if mix.muted {
+            playback.spatial_streams.retain(|source, _| source.1 != database_id);
+        }
         if mix == SpeakerMix::default() {
             playback.controls.remove(&database_id);
         } else {
@@ -571,20 +1027,26 @@ pub(crate) fn encoder() -> Result<Encoder, String> {
     Encoder::new(SampleRate::Hz48000, Channels::Mono, Application::Voip).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn encode(
     encoder: &Encoder,
     samples: &[f32],
     codec: CodecType,
 ) -> Result<OutPacket, String> {
+    encode_packet(encoder, samples, codec, &PacketDestination::Channel)
+}
+
+fn encode_packet(
+    encoder: &Encoder,
+    samples: &[f32],
+    codec: CodecType,
+    destination: &PacketDestination,
+) -> Result<OutPacket, String> {
     let mut encoded = [0u8; 1275];
     let len = encoder
-        .encode_float(samples, &mut encoded)
+        .encode_float(samples, &mut encoded[..destination.max_opus_bytes()])
         .map_err(|e| e.to_string())?;
-    Ok(OutAudio::new(&AudioData::C2S {
-        id: 0,
-        codec,
-        data: &encoded[..len],
-    }))
+    Ok(destination.packet(codec, &encoded[..len]))
 }
 
 #[cfg(test)]
@@ -659,6 +1121,154 @@ mod tests {
             count += 1;
         }
         (power / count as f64).sqrt()
+    }
+
+    #[test]
+    fn spatial_position_preserves_local_mute_and_restores_stereo_balance_when_disabled() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        let original_mix = SpeakerMix { gain: 0.5, pan: -1.0, muted: false };
+        voice.set_speaker_mix(42, original_mix);
+        voice.set_speaker_spatial_position(42, Some(SpeakerSpatialPosition {
+            azimuth: 90.0,
+            elevation: 0.0,
+            distance: 2.0,
+        }));
+
+        let encoder = encoder().unwrap();
+        for id in 0..7 {
+            deliver(&voice, tone_packet(&encoder, id, 7, 480.0), 42);
+        }
+        let mut level = [0.0; 2];
+        for _ in 0..4 {
+            let frame = voice.playback_frame();
+            level[0] += channel_rms(&frame, 0);
+            level[1] += channel_rms(&frame, 1);
+        }
+        assert!(level[0] > 0.0 && level[1] > level[0]);
+
+        voice.set_speaker_mix(42, SpeakerMix { muted: true, ..original_mix });
+        assert!(voice.playback_frame().iter().all(|sample| *sample == 0.0));
+        assert!(voice.playback.lock().unwrap().spatial_streams.is_empty());
+
+        voice.set_speaker_mix(42, original_mix);
+        voice.set_speaker_spatial_position(42, None);
+        for id in 7..14 {
+            deliver(&voice, tone_packet(&encoder, id, 7, 480.0), 42);
+        }
+        let mut heard = false;
+        for _ in 0..6 {
+            let frame = voice.playback_frame();
+            heard |= channel_rms(&frame, 0) > SPEAKING_RMS_THRESHOLD;
+            assert_eq!(channel_rms(&frame, 1), 0.0);
+        }
+        assert!(heard);
+        assert!(voice.speaker_mix(42) == original_mix);
+    }
+
+    #[test]
+    fn blocking_incoming_whispers_flushes_only_whisper_audio() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        let encoder = encoder().unwrap();
+        let client = 7;
+        let database = 42;
+        let deliver_whisper = |id| {
+            let ordinary = tone_packet(&encoder, id, client, 880.0);
+            let ordinary = InAudioBuf::try_new(Direction::S2C, ordinary).unwrap();
+            let whisper = OutAudio::new(&AudioData::S2CWhisper {
+                id,
+                from: client,
+                codec: CodecType::OpusVoice,
+                data: ordinary.data().data().data(),
+            });
+            deliver(&voice, whisper.into_vec(), database);
+        };
+        let audible = || channel_rms(&voice.playback_frame(), 0) > SPEAKING_RMS_THRESHOLD;
+
+        for id in 0..8 {
+            deliver_whisper(id);
+        }
+        assert!((0..8).any(|_| audible()));
+        let source = (ClientId(client), database, true);
+        assert!(voice.playback.lock().unwrap().audible_at.contains_key(&source));
+
+        voice.set_incoming_whispers_blocked(true);
+        {
+            let playback = voice.playback.lock().unwrap();
+            assert!(!playback.streams.contains_key(&source));
+            assert!(!playback.arrivals.contains_key(&source));
+            assert!(!playback.audible_at.contains_key(&source));
+        }
+        let accepted = voice.diagnostics().rx_packets;
+        for id in 8..16 {
+            deliver_whisper(id);
+        }
+        assert_eq!(voice.diagnostics().rx_packets, accepted);
+        assert!(!audible());
+
+        for id in 0..8 {
+            deliver(&voice, tone_packet(&encoder, id, client, 440.0), database);
+        }
+        assert!((0..8).any(|_| audible()));
+
+        voice.set_incoming_whispers_blocked(false);
+        deliver_whisper(16);
+        assert!(voice.playback.lock().unwrap().streams.contains_key(&source));
+    }
+
+    #[test]
+    fn whisper_history_counts_spurts_and_ignores_blocked_or_unidentified_packets() {
+        let audio = Voice::pair();
+        let voice = &audio.voice;
+        voice.set_devices(false, true, false, false);
+        let encoder = encoder().unwrap();
+        let uid = Uid::from_bytes(&[4; 20]);
+        let receive = |id: u16, end: bool, identified: bool| {
+            let tone = InAudioBuf::try_new(Direction::S2C, tone_packet(&encoder, id, 7, 880.0))
+                .unwrap();
+            let data = if end { &[] } else { tone.data().data().data() };
+            let packet = OutAudio::new(&AudioData::S2CWhisper {
+                id,
+                from: 7,
+                codec: CodecType::OpusVoice,
+                data,
+            });
+            voice.receive_named(
+                InAudioBuf::try_new(Direction::S2C, packet.into_vec()).unwrap(),
+                42,
+                identified.then_some(uid),
+                Some("Speaker"),
+            );
+        };
+
+        receive(10, false, false);
+        assert!(voice.take_whisper_activity().is_empty());
+        receive(11, false, true);
+        receive(12, false, true);
+        receive(12, false, true);
+        receive(14, true, true);
+        receive(13, false, true);
+        receive(15, false, true);
+        let events = voice.take_whisper_activity();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| {
+            !event.outgoing && event.members == ["Speaker"] && event.channels.is_empty()
+        }));
+
+        voice.set_incoming_whispers_blocked(true);
+        receive(16, false, true);
+        assert!(voice.take_whisper_activity().is_empty());
+        voice.set_incoming_whispers_blocked(false);
+        voice.set_blocked_speaker_uids(vec![uid.to_string()]);
+        receive(17, false, true);
+        assert!(voice.take_whisper_activity().is_empty());
+        voice.set_blocked_speaker_uids(vec![]);
+        receive(18, false, true);
+
+        let reconnected = Voice::pair_replacing(voice);
+        assert_eq!(reconnected.voice.take_whisper_activity().len(), 1);
+        assert!(voice.take_whisper_activity().is_empty());
     }
 
     fn measured_frequency(frames: &[Vec<f32>], channel: usize) -> f64 {
@@ -1005,6 +1615,59 @@ mod tests {
     }
 
     #[test]
+    fn switching_whisper_routes_drops_retired_frames_and_never_falls_back() {
+        let mut io = Voice::pair();
+        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.voice.set_devices(true, true, false, false);
+        let targets = || WhisperTargets {
+            channels: vec![8],
+            client_uids: vec![],
+        };
+        let packet = |io: &mut AudioIo| {
+            let frame = io.capture.try_recv().unwrap();
+            io.with_encoded_frame(
+                frame,
+                |route| match route {
+                    CaptureDestination::Channel => Some(PacketDestination::Channel),
+                    CaptureDestination::Whisper { channels, .. } => {
+                        Some(PacketDestination::Whisper {
+                            channels: channels.clone(),
+                            clients: vec![],
+                        })
+                    }
+                    CaptureDestination::Unavailable => None,
+                },
+                |_, packet, _| packet.header().packet_type(),
+            )
+            .unwrap()
+        };
+
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert!(io.voice.set_whisper_targets(Some(targets())));
+        assert!(packet(&mut io).is_none());
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert_eq!(
+            packet(&mut io),
+            Some(tsproto_packets::packets::PacketType::VoiceWhisper)
+        );
+
+        // The room can change before the platform gets the new selection.
+        io.set_channel(Some((2, CodecType::OpusVoice))).unwrap();
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert!(packet(&mut io).is_none());
+
+        assert!(io.voice.set_whisper_targets(Some(targets())));
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert!(io.voice.set_whisper_targets(None));
+        assert!(packet(&mut io).is_none());
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert_eq!(
+            packet(&mut io),
+            Some(tsproto_packets::packets::PacketType::Voice)
+        );
+    }
+
+    #[test]
     fn two_speaker_mute_gain_clip_and_session_isolation() {
         let mut io = Voice::pair();
         let original = io.voice.clone();
@@ -1142,7 +1805,7 @@ mod tests {
             .lock()
             .unwrap()
             .streams
-            .contains_key(&(ClientId(7), 0)));
+            .contains_key(&(ClientId(7), 0, false)));
         voice.receive(
             InAudioBuf::try_new(Direction::S2C, tone_packet(&encoder, 8, 7, 440.0)).unwrap(),
             81,
@@ -1156,7 +1819,7 @@ mod tests {
             .lock()
             .unwrap()
             .streams
-            .contains_key(&(ClientId(7), 0)));
+            .contains_key(&(ClientId(7), 0, false)));
     }
 
     #[test]

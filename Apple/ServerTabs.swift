@@ -228,6 +228,16 @@ final class ServerTabs: ObservableObject {
     }
 
     private func observe(_ tab: Tab) {
+        #if os(macOS)
+        tab.model.audio.resolveWhisperShortcutTargets = { [weak self, weak model = tab.model] in
+            guard let self, let model, selected.model === model, audioLease == nil,
+                  model.connectedSession != nil, !model.joining, let server = model.channelTreeServerKey,
+                  !model.identityUID.isEmpty else { return nil }
+            let account = ChatAccount(server: server, identity: model.identityUID)
+            let selection = WhisperTargetSelection.load(for: account)
+            return VisibleWhisperTargets(model.channels).active(selection)
+        }
+        #endif
         observers[tab.id] = tab.model.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }

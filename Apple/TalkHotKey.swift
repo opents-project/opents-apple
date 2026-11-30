@@ -7,10 +7,12 @@ import Foundation
 /// Keep the Carbon registration stable while the active audio connection changes.
 @MainActor
 final class TalkHotKey: ObservableObject {
-    static let shared = TalkHotKey()
+    static let shared = TalkHotKey(kind: .talk)
+    static let whisper = TalkHotKey(kind: .whisper)
 
-    private static let signature: OSType = 0x4F545350 // OTSP
     @Published private(set) var shortcut: TalkShortcut
+    private let kind: TalkShortcutKind
+    private let signature: OSType
     private let defaults: UserDefaults
     private var registrationID: UInt32 = 0
     private var nextRegistrationID: UInt32 = 0
@@ -22,20 +24,24 @@ final class TalkHotKey: ObservableObject {
     private var recording = false
     private var heldKeyReleaseCheck: Timer?
 
-    private init(defaults: UserDefaults = .standard) {
+    private init(kind: TalkShortcutKind, defaults: UserDefaults = .standard) {
+        self.kind = kind
+        signature = kind == .talk ? 0x4F545350 : 0x4F545357 // OTSP / OTSW
         self.defaults = defaults
-        shortcut = TalkShortcut.load(from: defaults)
+        shortcut = TalkShortcut.load(from: defaults, kind: kind)
     }
 
     func activate(for audio: VoiceAudio) -> Bool {
         pendingStop?.cancel()
         pendingStop = nil
+        if recipient !== audio { sendHeld(false) }
         recipient = audio
         return start()
     }
 
     func deactivate(for audio: VoiceAudio) {
         guard recipient === audio else { return }
+        sendHeld(false)
         recipient = nil
         // Audio teardown and setup during a switch run in the same main-actor turn.
         // Leave the registration in place so the new route can receive the release.
@@ -46,12 +52,16 @@ final class TalkHotKey: ObservableObject {
         }
     }
 
-    func setRecording(_ recording: Bool) {
-        self.recording = recording
-        if recording { recipient?.setShortcutHeld(false) }
+    static func setRecording(_ recording: Bool) {
+        for binding in [shared, whisper] {
+            binding.recording = recording
+            if recording { binding.sendHeld(false) }
+        }
     }
 
     func replaceShortcut(with candidate: TalkShortcut) -> Bool {
+        let other = kind == .talk ? Self.whisper : Self.shared
+        guard !other.shortcut.matches(candidate) else { return false }
         if !shortcut.matches(candidate) {
             let keepRegistration = recipient != nil || key != nil
             guard !keepRegistration || installHandler() else { return false }
@@ -61,18 +71,23 @@ final class TalkHotKey: ObservableObject {
             }
             if keepRegistration {
                 activateRegistration(registration, keyCode: candidate.keyCode)
-                recipient?.shortcutRegistrationRecovered()
+                recipient?.shortcutRegistrationRecovered(kind)
             } else {
                 UnregisterEventHotKey(registration.key)
             }
         }
-        candidate.save(to: defaults)
+        candidate.save(to: defaults, kind: kind)
         shortcut = candidate
+        if let activeRecipient = other.recipient, other.key == nil, other.start() {
+            activeRecipient.shortcutRegistrationRecovered(other.kind)
+        }
         return true
     }
 
     private func start() -> Bool {
         if key != nil { return true }
+        // An existing push-to-talk binding may predate the introduction of the whisper shortcut.
+        guard kind != .whisper || !Self.shared.shortcut.matches(shortcut) else { return false }
         guard installHandler(), let registration = register(shortcut) else {
             stop()
             return false
@@ -95,7 +110,7 @@ final class TalkHotKey: ObservableObject {
             guard read == noErr else { return OSStatus(eventNotHandledErr) }
             return MainActor.assumeIsolated {
                 let owner = Unmanaged<TalkHotKey>.fromOpaque(context).takeUnretainedValue()
-                guard owner.key != nil, identifier.signature == TalkHotKey.signature,
+                guard owner.key != nil, identifier.signature == owner.signature,
                       identifier.id == owner.registrationID else { return OSStatus(eventNotHandledErr) }
                 owner.handle(released: GetEventKind(event) == UInt32(kEventHotKeyReleased))
                 return noErr
@@ -106,7 +121,7 @@ final class TalkHotKey: ObservableObject {
 
     private func register(_ binding: TalkShortcut) -> (id: UInt32, key: EventHotKeyRef)? {
         nextRegistrationID &+= 1
-        let id = EventHotKeyID(signature: Self.signature, id: nextRegistrationID)
+        let id = EventHotKeyID(signature: signature, id: nextRegistrationID)
         var candidate: EventHotKeyRef?
         guard RegisterEventHotKey(binding.keyCode, binding.modifiers, id, GetApplicationEventTarget(),
                                   OptionBits(kEventHotKeyExclusive), &candidate) == noErr,
@@ -141,7 +156,14 @@ final class TalkHotKey: ObservableObject {
             clearHeldKey()
         } else if !held {
             held = true
-            if !recording { recipient?.setShortcutHeld(true) }
+            if !recording { sendHeld(true) }
+        }
+    }
+
+    private func sendHeld(_ held: Bool) {
+        switch kind {
+        case .talk: recipient?.setShortcutHeld(held)
+        case .whisper: recipient?.setWhisperShortcutHeld(held)
         }
     }
 
@@ -149,7 +171,7 @@ final class TalkHotKey: ObservableObject {
         heldKeyReleaseCheck?.invalidate()
         heldKeyReleaseCheck = nil
         held = false
-        recipient?.setShortcutHeld(false)
+        sendHeld(false)
     }
 
     private func waitForHeldKeyRelease(_ keyCode: CGKeyCode) {

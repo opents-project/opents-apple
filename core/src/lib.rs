@@ -45,8 +45,10 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tsclientlib::prelude::*;
 use tsclientlib::{Connection, DisconnectOptions, InMessage, StreamItem};
-use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutAudio, OutCommand, PacketType};
-pub use voice::{ConnectionQuality, SpeakerMix, Voice, VoiceDiagnostics};
+use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutCommand, PacketType};
+pub use voice::{
+    ConnectionQuality, SpeakerMix, SpeakerSpatialPosition, Voice, VoiceDiagnostics, WhisperActivity, WhisperTargets,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -339,6 +341,10 @@ impl Session {
 
     pub fn set_blocked_senders(&self, uids: Vec<String>) {
         self.inbox.lock().unwrap().set_blocked_senders(uids);
+    }
+
+    pub fn set_incoming_whispers_blocked(&self, blocked: bool) {
+        self.voice.lock().unwrap().set_incoming_whispers_blocked(blocked);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -642,7 +648,7 @@ async fn run(
     let deadline = tokio::time::sleep(CONNECTION_TIMEOUT);
     tokio::pin!(deadline);
     let mut files = files::Worker::default();
-    let mut last_codec = None;
+    let mut last_audio = None;
     let end_talk = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(end_talk);
     let mut ready = false;
@@ -697,24 +703,22 @@ async fn run(
                 .map(|room| (room.id.0, room.codec))
         });
         if io.set_channel(capture_channel(&mut pending, current))? {
-            last_codec = None;
+            last_audio = None;
         }
         let event = tokio::select! {
             stop = stop_or_timeout(&mut closed, deadline.as_mut(), ready) => { stop?; break; },
             frame = io.capture.recv(), if connected => {
                 let Some(frame) = frame else { break };
                 if confirmed_away.is_some() || !con.can_send_audio() { continue; }
-                if let Some((codec, packet)) = io.packet(frame)? {
-                    con.send_audio(packet).map_err(|e| e.to_string())?;
+                if io.send_frame(frame, &mut con, &mut last_audio)? {
                     io.voice.audio_sent();
-                    last_codec = Some(codec);
                     end_talk.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(65));
                 }
                 continue;
             }
-            _ = &mut end_talk, if connected && last_codec.is_some() => {
-                if let Some(codec) = last_codec.take() {
-                    con.send_audio(OutAudio::new(&AudioData::C2S { id: 0, codec, data: &[] })).map_err(|e| e.to_string())?;
+            _ = &mut end_talk, if connected && last_audio.is_some() => {
+                if let Some(sent) = last_audio.take() {
+                    sent.finish(&mut con)?;
                 }
                 continue;
             }
@@ -972,6 +976,9 @@ async fn run(
                 let server = &con.get_state().map_err(|e| e.to_string())?.server;
                 // The handshake key and virtual server ID are independent of its address and name.
                 let key = format!("ts3:{}:{}", server.public_key.get_uid(), server.id);
+                if server_key.as_deref().is_some_and(|previous| previous != key.as_str()) {
+                    io.voice.clear_spatial_positions();
+                }
                 files.set_server_key(&key);
                 inbox.lock().unwrap().set_server(key.clone());
                 subscription_policy.connect(&mut con, &key).map_err(|e| e.to_string())?;
@@ -1056,7 +1063,9 @@ async fn run(
                     .and_then(|book| book.clients.get(&tsclientlib::ClientId(from)));
                 let db_id = client.map_or(0, |client| client.database_id.0);
                 let uid = client.and_then(|client| client.uid.as_deref());
-                io.voice.receive(packet, db_id, uid);
+                let sender = client.filter(|client| client.client_type == tsclientlib::ClientType::Normal)
+                    .map(|client| client.name.as_str());
+                io.voice.receive_named(packet, db_id, uid, sender);
                 continue;
             }
             StreamItem::MessageResult(handle, result)
@@ -1226,7 +1235,7 @@ async fn run(
                 confirmed_away = None;
                 deleted_channel_groups.clear();
                 ready = false;
-                last_codec = None;
+                last_audio = None;
                 PendingJoin::finish_with_error(&mut pending, "Connection interrupted".into());
                 if let Some((_, request, _)) = pending_chat.take() {
                     let _ = request.reply.send(Some("Connection interrupted".into()));
@@ -1407,14 +1416,29 @@ async fn run(
 
 fn replace_audio(previous: &voice::AudioIo, current: &Mutex<Arc<Voice>>) -> voice::AudioIo {
     previous.voice.set_devices(false, false, false, false);
-    let next = Voice::pair();
-    *current.lock().unwrap() = next.voice.clone();
+    let next = Voice::pair_replacing(&previous.voice);
+    let mut current = current.lock().unwrap();
+    next.voice.set_incoming_whispers_blocked(current.incoming_whispers_blocked());
+    next.voice.copy_spatial_positions_from(&current);
+    *current = next.voice.clone();
     next
 }
 
 #[cfg(test)]
 mod reconnect_tests {
     use super::*;
+
+    #[test]
+    fn reconnection_keeps_the_whisper_reception_setting() {
+        let original = Voice::pair();
+        let current = Mutex::new(original.voice.clone());
+        original.voice.set_incoming_whispers_blocked(true);
+        let replacement = replace_audio(&original, &current);
+        assert!(replacement.voice.incoming_whispers_blocked());
+
+        replacement.voice.set_incoming_whispers_blocked(false);
+        assert!(!replace_audio(&replacement, &current).voice.incoming_whispers_blocked());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn recovery_expires_but_manual_disconnect_stops_immediately() {

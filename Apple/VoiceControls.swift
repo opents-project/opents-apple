@@ -2,9 +2,11 @@ import SwiftUI
 
 struct VoiceMenu: View {
     @ObservedObject var audio: VoiceAudio
+    @ObservedObject private var whisperReception = WhisperReception.shared
     var includesMuteControls = true
     #if os(macOS)
     @ObservedObject private var hotKey = TalkHotKey.shared
+    @ObservedObject private var whisperHotKey = TalkHotKey.whisper
 
     @ViewBuilder
     private func deviceMenu(_ side: DeviceSide) -> some View {
@@ -43,11 +45,15 @@ struct VoiceMenu: View {
             Text("Push to talk").tag(false)
             Text("Voice activation").tag(true)
         }
+        Toggle("Block incoming whispers on this device", isOn: $whisperReception.isBlocked)
         #if os(macOS)
         deviceMenu(.input)
         deviceMenu(.output)
         Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
             .disabled(audio.voiceActivated)
+        Toggle("Global whisper (\(whisperHotKey.shortcut.label))", isOn: $audio.globalWhisperShortcut)
+            .disabled(audio.voiceActivated)
+        if audio.whisperShortcutUnavailable { Text("Whisper shortcut unavailable") }
         if includesMuteControls {
             Button(audio.microphone ? "Mute Microphone" : "Enable Microphone", systemImage: audio.microphone ? "mic" : "mic.slash") {
                 Task { await audio.setMicrophone(!audio.microphone) }
@@ -87,6 +93,7 @@ struct VoiceControls: View {
     let compact: Bool
     let revealChannel: () -> Void
     var showsDeviceButtons = true
+    var whisperControl: WhisperHoldButton? = nil
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
@@ -94,7 +101,7 @@ struct VoiceControls: View {
     @State private var audioPopover: AudioPopover?
     @ObservedObject private var hotKey = TalkHotKey.shared
     private enum AudioPopover: Hashable, Identifiable {
-        case playbackVolume, talkShortcut
+        case playbackVolume, talkShortcut, whisperShortcut
         var id: Self { self }
     }
     #endif
@@ -129,6 +136,7 @@ struct VoiceControls: View {
                     Spacer(minLength: 2)
                     if showsDeviceButtons { devices }
                     settings
+                    whisperControl
                     talk
                 }
             } else {
@@ -137,6 +145,7 @@ struct VoiceControls: View {
                     Spacer(minLength: 4)
                     settings
                     if showsDeviceButtons { devices }
+                    whisperControl
                     talk
                 }
             }
@@ -145,14 +154,15 @@ struct VoiceControls: View {
                 status
                 Spacer(minLength: 4)
                 settings
+                whisperControl
                 talk
             }
             #endif
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .background(.bar)
-        .onDisappear { audio.press(false) }
-        .onChange(of: phase) { _, phase in if phase != .active { audio.press(false) } }
+        .onDisappear { audio.releaseViewCapture() }
+        .onChange(of: phase) { _, phase in if phase != .active { audio.releaseViewCapture() } }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
         .popover(isPresented: $showingThreshold) {
             VStack(alignment: .leading) {
@@ -209,6 +219,7 @@ struct VoiceControls: View {
             #if os(macOS)
             Button("Voice playback volume", systemImage: "speaker.wave.2") { audioPopover = .playbackVolume }
             Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
+            Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
             if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
             Divider()
@@ -222,6 +233,7 @@ struct VoiceControls: View {
             switch item {
             case .playbackVolume: MacVoicePlaybackVolumeControl()
             case .talkShortcut: TalkShortcutControl()
+            case .whisperShortcut: TalkShortcutControl(kind: .whisper)
             }
         }
         #endif

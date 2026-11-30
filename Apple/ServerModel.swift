@@ -67,7 +67,9 @@ final class ServerModel: ObservableObject {
     @Published private(set) var pendingPokes: [ClientPoke] = []
     private let chatHistory = ChatHistoryStore.shared
     private let contacts = LocalContacts.shared
+    private let whisperReception = WhisperReception.shared
     private var contactsObservation: AnyCancellable?
+    private var whisperReceptionObservation: AnyCancellable?
     private(set) var chatAccount: ChatAccount?
     private var chatObservation: AnyCancellable?
     private var chatReading: ChatConversation?
@@ -112,6 +114,9 @@ final class ServerModel: ObservableObject {
 
     init(channelTreeDefaults: UserDefaults = .standard) {
         self.channelTreeDefaults = channelTreeDefaults
+        whisperReceptionObservation = whisperReception.$isBlocked.sink { [weak self] blocked in
+            self?.session?.setIncomingWhispersBlocked(blocked: blocked)
+        }
         contactsObservation = contacts.$entries.sink { [weak self] entries in
             guard let self else { return }
             let blockedUIDs = LocalContacts.blockedUIDs(in: entries)
@@ -178,6 +183,7 @@ final class ServerModel: ObservableObject {
             appVersion: appVersion, login: login.coreOptions,
             blockedSenders: LocalContacts.blockedUIDs(in: contacts.entries)
         )
+        connection.setIncomingWhispersBlocked(blocked: whisperReception.isBlocked)
         session = connection
         active = true
         observer = Task { [weak self] in
@@ -192,6 +198,11 @@ final class ServerModel: ObservableObject {
                     return
                 }
                 if update != previous {
+                    if let account = self?.chatAccount, !update.reconnecting,
+                       let key = update.serverKey, !update.identityUid.isEmpty,
+                       account != ChatAccount(server: key, identity: update.identityUid) {
+                        _ = connection.audio().takeWhisperActivity()
+                    }
                     self?.applySnapshot(update, previous: previous)
                     if update.reconnecting {
                         if previous?.reconnecting != true {
@@ -217,6 +228,7 @@ final class ServerModel: ObservableObject {
                     previous = update
                 }
                 self?.receiveChat(connection.takeChat())
+                self?.receiveWhisperActivity(connection.audio())
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
                     self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
@@ -286,6 +298,7 @@ final class ServerModel: ObservableObject {
 
     private func refreshTransmission() {
         let room = currentRoom
+        audio.updateTransmissionChannel(reconnecting || joining ? nil : currentChannel)
         let allowed = room?.audioSupported == true && room?.localMemberHasTalkPower == true
         audio.setChannelAllowsTransmission(!reconnecting && !joining && allowed)
     }
@@ -454,6 +467,12 @@ final class ServerModel: ObservableObject {
         pendingPokes = Array((pendingPokes + pokes).suffix(20))
     }
 
+    private func receiveWhisperActivity(_ voice: Voice) {
+        guard let account = chatAccount else { return }
+        let events = voice.takeWhisperActivity()
+        if !events.isEmpty { WhisperHistoryStore.shared.append(events, account: account) }
+    }
+
     func dismissPoke() {
         if !pendingPokes.isEmpty { pendingPokes.removeFirst() }
     }
@@ -463,7 +482,10 @@ final class ServerModel: ObservableObject {
             ClientDiagnostics.shared.record(.disconnected, connection: diagnosticConnection)
             self.diagnosticConnection = nil
         }
-        if let session { receiveChat(session.takeChat()) }
+        if let session {
+            receiveChat(session.takeChat())
+            receiveWhisperActivity(session.audio())
+        }
         chatAccount = nil
         chatObservation = nil
         chatReading = nil

@@ -4,14 +4,22 @@ import Carbon
 import SwiftUI
 
 struct TalkShortcutControl: View {
-    @ObservedObject private var hotKey = TalkHotKey.shared
+    @ObservedObject private var hotKey: TalkHotKey
+    private let kind: TalkShortcutKind
     @State private var monitor: Any?
     @State private var recordingWindow: NSWindow?
     @State private var feedback: LocalizedStringKey?
 
+    init(kind: TalkShortcutKind = .talk) {
+        self.kind = kind
+        _hotKey = ObservedObject(wrappedValue: kind == .talk ? TalkHotKey.shared : TalkHotKey.whisper)
+    }
+
+    private var title: LocalizedStringKey { kind == .talk ? "Push-to-talk shortcut" : "Whisper shortcut" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LabeledContent("Push-to-talk shortcut") {
+            LabeledContent(title) {
                 Text(verbatim: hotKey.shortcut.label)
             }
             if let feedback {
@@ -28,8 +36,8 @@ struct TalkShortcutControl: View {
                     Button("Record shortcut", action: startRecording)
                 }
                 Spacer()
-                Button("Restore default") { apply(.standard) }
-                    .disabled(monitor != nil || hotKey.shortcut == .standard)
+                Button("Restore default") { apply(kind.defaultShortcut) }
+                    .disabled(monitor != nil || hotKey.shortcut == kind.defaultShortcut)
             }
         }
         .padding()
@@ -63,7 +71,7 @@ struct TalkShortcutControl: View {
         }
         guard monitor != nil else { return }
         recordingWindow = window
-        hotKey.setRecording(true)
+        TalkHotKey.setRecording(true)
     }
 
     private func stopRecording() {
@@ -72,7 +80,7 @@ struct TalkShortcutControl: View {
         self.monitor = nil
         recordingWindow = nil
         feedback = nil
-        hotKey.setRecording(false)
+        TalkHotKey.setRecording(false)
     }
 
     private func apply(_ candidate: TalkShortcut) {

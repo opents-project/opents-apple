@@ -347,6 +347,7 @@ struct MemberPlaybackSettings: View {
     @ObservedObject private var contacts = LocalContacts.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mix = SpeakerMix(gain: 1, pan: 0, muted: false)
+    @State private var spatialPosition: SpeakerSpatialPosition?
 
     var body: some View {
         NavigationStack {
@@ -357,6 +358,19 @@ struct MemberPlaybackSettings: View {
                     }
                     playbackControls
                 } header: { Text(verbatim: member.name) }
+                Section {
+                    Toggle("Spatial audio", isOn: Binding(
+                        get: { spatialPosition != nil },
+                        set: { enabled in
+                            applySpatialPosition(enabled ? SpeakerSpatialPosition(azimuth: 0, elevation: 0, distance: 1) : nil)
+                        }
+                    ))
+                    if let position = spatialPosition { spatialControls(position) }
+                } footer: {
+                    if spatialPosition != nil {
+                        Text("Spatial audio is designed for headphones.").foregroundStyle(.secondary)
+                    }
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("Playback settings")
@@ -369,7 +383,10 @@ struct MemberPlaybackSettings: View {
         #else
         .presentationDetents([.medium, .large])
         #endif
-        .onAppear { mix = voice.speakerMix(databaseId: member.databaseId) }
+        .onAppear {
+            mix = voice.speakerMix(databaseId: member.databaseId)
+            spatialPosition = voice.speakerSpatialPosition(databaseId: member.databaseId)
+        }
     }
 
     private var playbackControls: some View {
@@ -378,15 +395,55 @@ struct MemberPlaybackSettings: View {
             LabeledContent("Playback volume", value: Double(mix.gain).formatted(.percent))
             Slider(value: control(\.gain), in: 0...2, step: 0.05)
                 .accessibilityLabel("Playback volume")
-            LabeledContent("Stereo balance") {
-                if abs(mix.pan) < 0.001 { Text("Center") }
-                else if mix.pan < 0 { Text("Left \(Int((-mix.pan * 100).rounded()))%") }
-                else { Text("Right \(Int((mix.pan * 100).rounded()))%") }
+            if spatialPosition == nil {
+                LabeledContent("Stereo balance") {
+                    if abs(mix.pan) < 0.001 { Text("Center") }
+                    else if mix.pan < 0 { Text("Left \(Int((-mix.pan * 100).rounded()))%") }
+                    else { Text("Right \(Int((mix.pan * 100).rounded()))%") }
+                }
+                Slider(value: control(\.pan), in: -1...1, step: 0.05)
+                    .accessibilityLabel("Stereo balance")
             }
-            Slider(value: control(\.pan), in: -1...1, step: 0.05)
-                .accessibilityLabel("Stereo balance")
-            Button("Reset playback") { apply(SpeakerMix(gain: 1, pan: 0, muted: false)) }
+            Button("Reset playback") {
+                apply(SpeakerMix(gain: 1, pan: 0, muted: false))
+                applySpatialPosition(nil)
+            }
         }
+    }
+
+    private func spatialControls(_ position: SpeakerSpatialPosition) -> some View {
+        let direction = Int(position.azimuth.rounded())
+        return VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("Direction") {
+                if direction == 0 { Text("Front") }
+                else if abs(direction) == 180 { Text("Behind") }
+                else if direction < 0 { Text("Left \(-direction)°") }
+                else { Text("Right \(direction)°") }
+            }
+            Slider(value: spatialControl(\.azimuth, value: position.azimuth), in: -180...180, step: 5)
+                .accessibilityLabel("Direction")
+            LabeledContent("Elevation", value: Measurement(value: Double(position.elevation), unit: UnitAngle.degrees)
+                .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
+            Slider(value: spatialControl(\.elevation, value: position.elevation), in: -45...45, step: 5)
+                .accessibilityLabel("Elevation")
+            LabeledContent("Distance", value: Measurement(value: Double(position.distance), unit: UnitLength.meters)
+                .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
+            Slider(value: spatialControl(\.distance, value: position.distance), in: 1...8, step: 0.5)
+                .accessibilityLabel("Distance")
+        }
+    }
+
+    private func spatialControl(_ path: WritableKeyPath<SpeakerSpatialPosition, Float>, value: Float) -> Binding<Float> {
+        Binding(get: { spatialPosition?[keyPath: path] ?? value }, set: { value in
+            guard var updated = spatialPosition else { return }
+            updated[keyPath: path] = value
+            applySpatialPosition(updated)
+        })
+    }
+
+    private func applySpatialPosition(_ updated: SpeakerSpatialPosition?) {
+        voice.setSpeakerSpatialPosition(databaseId: member.databaseId, position: updated)
+        spatialPosition = updated
     }
 
     private func control<T>(_ path: WritableKeyPath<SpeakerMix, T>) -> Binding<T> {

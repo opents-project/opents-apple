@@ -124,6 +124,14 @@ final class VoiceAudio: ObservableObject {
 
     private var buttonHeld = false
     private var shortcutHeld = false
+    private var whisperHeld = false
+    private var transmissionChannel: UInt64?
+
+    func updateTransmissionChannel(_ channel: UInt64?) {
+        guard transmissionChannel != channel else { return }
+        transmissionChannel = channel
+        resetTalkControls()
+    }
 
     func setTabSelected(_ selected: Bool) {
         guard tabSelected != selected else { return }
@@ -131,8 +139,7 @@ final class VoiceAudio: ObservableObject {
         tabRevision &+= 1
         if selected {
             #if os(macOS)
-            let shortcutEnabled = UserDefaults.standard.bool(forKey: "globalTalkShortcut")
-            if globalShortcut != shortcutEnabled { globalShortcut = shortcutEnabled }
+            loadShortcutPreferences()
             #endif
             if voice != nil { activateTabAudio() }
         } else {
@@ -206,7 +213,7 @@ final class VoiceAudio: ObservableObject {
         // Stop submitting or playing the old connection before changing either route.
         tabSelected = false
         resumeMicrophone = microphone
-        gate.configure(held: false, threshold: nil)
+        suspendManualCapture()
         captureRoute?.replace(nil)
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
         playbackVolumeObservation = nil
@@ -240,8 +247,7 @@ final class VoiceAudio: ObservableObject {
         devices.actual = [:]
         resetTalkControls()
 
-        let shortcutEnabled = UserDefaults.standard.bool(forKey: "globalTalkShortcut")
-        if target.globalShortcut != shortcutEnabled { target.globalShortcut = shortcutEnabled }
+        target.loadShortcutPreferences()
         player.volume = target.output ? 1 : 0
         target.startPlayback(player, voice: targetVoice)
         target.publishDevices()
@@ -267,14 +273,55 @@ final class VoiceAudio: ObservableObject {
             resetTalkControls()
         }
     }
+    @Published var globalWhisperShortcut = UserDefaults.standard.bool(forKey: "globalWhisperShortcut") {
+        didSet {
+            UserDefaults.standard.set(globalWhisperShortcut, forKey: "globalWhisperShortcut")
+            updateWhisperShortcutRegistration()
+        }
+    }
     @Published private(set) var shortcutUnavailable = false
-    func shortcutRegistrationRecovered() {
-        shortcutUnavailable = false
+    @Published private(set) var whisperShortcutUnavailable = false
+    var resolveWhisperShortcutTargets: (() -> WhisperTargets?)?
+    private var whisperShortcutArmed = false
+
+    private func loadShortcutPreferences() {
+        let defaults = UserDefaults.standard
+        let talk = defaults.bool(forKey: "globalTalkShortcut")
+        let whisper = defaults.bool(forKey: "globalWhisperShortcut")
+        if globalShortcut != talk { globalShortcut = talk }
+        if globalWhisperShortcut != whisper { globalWhisperShortcut = whisper }
+    }
+
+    func shortcutRegistrationRecovered(_ kind: TalkShortcutKind) {
+        switch kind {
+        case .talk: shortcutUnavailable = false
+        case .whisper: whisperShortcutUnavailable = false
+        }
     }
 
     func setShortcutHeld(_ held: Bool) {
-        shortcutHeld = held
+        shortcutHeld = held && !whisperHeld
         updateTransmission()
+    }
+
+    func setWhisperShortcutHeld(_ held: Bool) {
+        if held {
+            guard !buttonHeld, !shortcutHeld, !whisperHeld,
+                  let targets = resolveWhisperShortcutTargets?() else { return }
+            whisperShortcutArmed = pressWhisper(targets)
+        } else if whisperShortcutArmed {
+            whisperShortcutArmed = false
+            _ = pressWhisper(nil)
+        }
+    }
+
+    private func updateWhisperShortcutRegistration() {
+        if canTransmit && !voiceActivated && globalWhisperShortcut {
+            whisperShortcutUnavailable = !TalkHotKey.whisper.activate(for: self)
+        } else {
+            TalkHotKey.whisper.deactivate(for: self)
+            whisperShortcutUnavailable = false
+        }
     }
     #endif
 
@@ -282,33 +329,81 @@ final class VoiceAudio: ObservableObject {
     var outputEnabledForTab: Bool { tabSelected ? output : requestedOutput }
 
     private func resetTalkControls() {
-        buttonHeld = false
-        shortcutHeld = false
+        suspendManualCapture()
         #if os(macOS)
-        if tabSelected && channelAllowsTransmission && globalShortcut && microphone && output && !voiceActivated {
+        let canUseShortcuts = canTransmit && !voiceActivated
+        if canUseShortcuts && globalShortcut {
             shortcutUnavailable = !TalkHotKey.shared.activate(for: self)
         } else {
             TalkHotKey.shared.deactivate(for: self)
             shortcutUnavailable = false
         }
+        updateWhisperShortcutRegistration()
         #endif
         updateTransmission()
     }
 
     func press(_ held: Bool) {
         guard tabSelected || !held else { return }
-        buttonHeld = held
+        buttonHeld = held && !whisperHeld
         updateTransmission()
     }
 
-    private func updateTransmission() {
-        #if os(iOS)
-        let available = tabSelected && !audioInterrupted
-        #else
-        let available = tabSelected
+    func pressWhisper(_ targets: WhisperTargets?) -> Bool {
+        #if os(macOS)
+        guard !whisperShortcutArmed else { return false }
         #endif
-        talking = available && channelAllowsTransmission && (buttonHeld || shortcutHeld) && microphone && output && !voiceActivated
-        gate.configure(held: talking, threshold: available && channelAllowsTransmission && voiceActivated && microphone && output ? threshold : nil)
+        if targets == nil {
+            guard whisperHeld else { return false }
+            gate.configure(held: false, threshold: nil)
+            whisperHeld = false
+            _ = voice?.setWhisperTargets(targets: nil)
+            updateTransmission()
+            return true
+        }
+        guard !whisperHeld, !voiceActivated, canTransmit, let voice else { return false }
+        buttonHeld = false
+        shortcutHeld = false
+        gate.configure(held: false, threshold: nil)
+        whisperHeld = voice.setWhisperTargets(targets: targets)
+        if !whisperHeld { _ = voice.setWhisperTargets(targets: nil) }
+        updateTransmission()
+        return whisperHeld
+    }
+
+    private func suspendManualCapture() {
+        gate.configure(held: false, threshold: nil)
+        buttonHeld = false
+        shortcutHeld = false
+        #if os(macOS)
+        whisperShortcutArmed = false
+        #endif
+        if whisperHeld {
+            whisperHeld = false
+            _ = voice?.setWhisperTargets(targets: nil)
+        }
+        talking = false
+    }
+
+    func releaseViewCapture() {
+        if whisperHeld { _ = pressWhisper(nil) }
+        buttonHeld = false
+        updateTransmission()
+    }
+
+    private var canTransmit: Bool {
+        guard tabSelected, channelAllowsTransmission, microphone, output, voice != nil else { return false }
+        #if os(iOS)
+        return !audioInterrupted
+        #else
+        return true
+        #endif
+    }
+
+    private func updateTransmission() {
+        let manuallyHeld = !voiceActivated && (buttonHeld || shortcutHeld || whisperHeld)
+        talking = canTransmit && manuallyHeld
+        gate.configure(held: talking, threshold: canTransmit && voiceActivated ? threshold : nil)
     }
 
     func disconnect(preservingPreferences: Bool = false) {
@@ -415,6 +510,7 @@ final class VoiceAudio: ObservableObject {
     #endif
 
     private func stopEngine() {
+        suspendManualCapture()
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
         gate.configure(held: false, threshold: nil)
         gate = CaptureGate()
