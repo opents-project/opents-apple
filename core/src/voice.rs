@@ -2,7 +2,8 @@
 //! frames and pulls interleaved stereo PCM from the per-speaker jitter buffers.
 use crate::receive_audio::{ReceiveError, Talker};
 use audiopus::{coder::Encoder, Application, Channels, SampleRate};
-use std::collections::{hash_map::Entry, HashMap};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
@@ -11,10 +12,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tsclientlib::ClientId;
 use tsproto_packets::packets::{AudioData, CodecType, InAudioBuf, OutAudio, OutPacket};
+use tsproto_types::Uid;
 
 pub const FRAME: usize = 960;
 const SPEAKING_HOLD: Duration = Duration::from_millis(750);
 const SPEAKING_RMS_THRESHOLD: f64 = 0.002;
+type IdentityUid = [u8; 20];
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DeviceState {
@@ -140,7 +143,8 @@ impl Arrival {
 #[derive(Default)]
 struct Playback {
     // Transport IDs distinguish simultaneous connections using one TS identity.
-    streams: HashMap<(ClientId, u64), Talker>,
+    streams: HashMap<(ClientId, u64), (Option<IdentityUid>, Talker)>,
+    blocked_uids: HashSet<IdentityUid>,
     controls: HashMap<u64, SpeakerMix>,
     arrivals: HashMap<(ClientId, u64), Arrival>,
     audible_at: HashMap<(ClientId, u64), Instant>,
@@ -152,7 +156,7 @@ impl Playback {
         let mut output = vec![0.0; FRAME * 2];
         let mut samples = [0.0; FRAME * 2];
         let now = Instant::now();
-        self.streams.retain(|source, talker| {
+        self.streams.retain(|source, (_, talker)| {
             let rendered = talker.render(&mut samples);
             self.stats.rx_concealed_frames += rendered.concealed_frames as u64;
             self.stats.rx_recovered_frames += rendered.recovered_frames as u64;
@@ -182,6 +186,12 @@ impl Playback {
             *sample = sample.clamp(-1.0, 1.0);
         }
         output
+    }
+
+    fn forget_speaker(&mut self, source: (ClientId, u64)) {
+        self.streams.remove(&source);
+        self.arrivals.remove(&source);
+        self.audible_at.remove(&source);
     }
 
     fn member_is_speaking_at(&self, client_id: u16, database_id: u64, now: Instant) -> bool {
@@ -318,7 +328,7 @@ impl Voice {
         *self.quality.lock().unwrap() = Some((Instant::now(), quality));
     }
 
-    pub(crate) fn receive(&self, packet: InAudioBuf, database_id: u64) {
+    pub(crate) fn receive(&self, packet: InAudioBuf, database_id: u64, uid: Option<&Uid>) {
         let mut playback = self.playback.lock().unwrap();
         let devices = *self.enabled.borrow();
         if !devices.output || devices.output_muted {
@@ -329,16 +339,37 @@ impl Voice {
             _ => return,
         };
         let source = (ClientId(from), database_id);
+        let uid: Option<IdentityUid> = uid.and_then(|uid| (&uid.0).try_into().ok());
+        let unresolved = (source.0, 0);
+        if database_id != 0 && uid.is_some() && playback.streams.contains_key(&unresolved) {
+            // Flush frames received before the book could identify this transport ID.
+            playback.forget_speaker(unresolved);
+        }
+        if uid.is_some_and(|uid| playback.blocked_uids.contains(&uid)) {
+            playback.forget_speaker(source);
+            return;
+        }
+        if let Some((Some(previous), _)) = playback.streams.get(&source) {
+            if uid.is_some_and(|uid| uid != *previous) {
+                playback.forget_speaker(source);
+            }
+        }
         let id = packet.data().data().id();
         let end = packet.data().data().data().len() <= 1;
         let now = Instant::now();
         let playback = &mut *playback;
         let result = match playback.streams.entry(source) {
-            Entry::Occupied(mut entry) => entry.get_mut().push(packet),
+            Entry::Occupied(mut entry) => {
+                let (recorded_uid, talker) = entry.get_mut();
+                if uid.is_some() {
+                    *recorded_uid = uid;
+                }
+                talker.push(packet)
+            }
             Entry::Vacant(_) if end => Ok(()),
             Entry::Vacant(entry) => Talker::new(id).and_then(|mut talker| {
                 talker.push(packet)?;
-                entry.insert(talker);
+                entry.insert((uid, talker));
                 Ok(())
             }),
         };
@@ -486,6 +517,25 @@ impl Voice {
             .unwrap_or_default()
     }
 
+    pub fn set_blocked_speaker_uids(&self, uids: Vec<String>) {
+        let blocked: HashSet<IdentityUid> = uids
+            .into_iter()
+            .filter_map(|uid| STANDARD.decode(uid).ok()?.try_into().ok())
+            .collect();
+        let mut playback = self.playback.lock().unwrap();
+        let sources: Vec<_> = playback
+            .streams
+            .iter()
+            .filter_map(|(source, (uid, _))| {
+                uid.filter(|uid| blocked.contains(uid)).map(|_| *source)
+            })
+            .collect();
+        for source in sources {
+            playback.forget_speaker(source);
+        }
+        playback.blocked_uids = blocked;
+    }
+
     pub fn set_speaker_mix(&self, database_id: u64, mix: SpeakerMix) {
         if database_id == 0 || !mix.gain.is_finite() || !mix.pan.is_finite() {
             return;
@@ -594,7 +644,11 @@ mod tests {
     }
 
     fn deliver(voice: &Voice, packet: Vec<u8>, db_id: u64) {
-        voice.receive(InAudioBuf::try_new(Direction::S2C, packet).unwrap(), db_id)
+        voice.receive(
+            InAudioBuf::try_new(Direction::S2C, packet).unwrap(),
+            db_id,
+            None,
+        )
     }
 
     fn channel_rms(frame: &[f32], channel: usize) -> f64 {
@@ -1024,6 +1078,88 @@ mod tests {
     }
 
     #[test]
+    fn blocking_by_uid_discards_only_that_voice_and_keeps_speaker_mix() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        let original_mix = SpeakerMix {
+            gain: 0.5,
+            pan: -1.0,
+            muted: false,
+        };
+        voice.set_speaker_mix(81, original_mix);
+        let blocked_uid = [1; 20];
+        let other_uid = [2; 20];
+        let deliver_uid = |packet: Vec<u8>, uid: &[u8]| {
+            voice.receive(
+                InAudioBuf::try_new(Direction::S2C, packet).unwrap(),
+                81,
+                Some(Uid::from_bytes(uid)),
+            );
+        };
+        let a = encoder().unwrap();
+        for id in 0..3 {
+            deliver_uid(tone_packet(&a, id, 7, 440.0), &blocked_uid);
+        }
+        voice.set_blocked_speaker_uids(vec![STANDARD.encode(blocked_uid)]);
+        assert!(voice.playback_frame().iter().all(|sample| *sample == 0.0));
+        for id in 3..35 {
+            deliver_uid(tone_packet(&a, id, 7, 440.0), &blocked_uid);
+            assert!(voice.playback_frame().iter().all(|sample| *sample == 0.0));
+        }
+        assert!(!voice.member_is_speaking(7, 81));
+        // The same transport/database IDs can be used by a different UID.
+        let b = encoder().unwrap();
+        let mut heard_other = false;
+        for id in 0..40 {
+            deliver_uid(tone_packet(&b, id, 7, 660.0), &other_uid);
+            heard_other |= voice.playback_frame().iter().any(|x| x.abs() > 0.05);
+        }
+        assert!(heard_other);
+        voice.set_blocked_speaker_uids(Vec::new());
+        assert!(voice.speaker_mix(81) == original_mix);
+        let mut heard_original = false;
+        for id in 35..75 {
+            deliver_uid(tone_packet(&a, id, 7, 440.0), &blocked_uid);
+            let frame = voice.playback_frame();
+            assert!(frame.iter().skip(1).step_by(2).all(|sample| *sample == 0.0));
+            heard_original |= frame.iter().any(|x| x.abs() > 0.05);
+        }
+        assert!(heard_original);
+    }
+
+    #[test]
+    fn resolving_a_blocked_speaker_discards_its_unidentified_buffer() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        let blocked = [1; 20];
+        voice.set_blocked_speaker_uids(vec![STANDARD.encode(blocked)]);
+        let encoder = encoder().unwrap();
+        for id in 0..8 {
+            deliver(&voice, tone_packet(&encoder, id, 7, 440.0), 0);
+        }
+        assert!(voice
+            .playback
+            .lock()
+            .unwrap()
+            .streams
+            .contains_key(&(ClientId(7), 0)));
+        voice.receive(
+            InAudioBuf::try_new(Direction::S2C, tone_packet(&encoder, 8, 7, 440.0)).unwrap(),
+            81,
+            Some(Uid::from_bytes(&blocked)),
+        );
+        for _ in 0..8 {
+            assert!(voice.playback_frame().iter().all(|sample| *sample == 0.0));
+        }
+        assert!(!voice
+            .playback
+            .lock()
+            .unwrap()
+            .streams
+            .contains_key(&(ClientId(7), 0)));
+    }
+
+    #[test]
     fn opus_voice_round_trip_and_output_mute() {
         let io = Voice::pair();
         let encoder = encoder().unwrap();
@@ -1049,6 +1185,7 @@ mod tests {
             io.voice.receive(
                 InAudioBuf::try_new(Direction::S2C, forwarded.into_vec()).unwrap(),
                 77,
+                None,
             );
             let decoded = io.voice.playback_frame();
             if id >= 30 {

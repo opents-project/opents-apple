@@ -192,6 +192,7 @@ struct MemberChannelDrop: ViewModifier {
 struct MemberPlaybackList: View {
     let members: [RoomMember]
     @ObservedObject var audio: VoiceAudio
+    @ObservedObject private var contacts = LocalContacts.shared
     let generation: UInt64
     @Binding var selection: SidebarSelection?
     let channel: UInt64
@@ -200,7 +201,9 @@ struct MemberPlaybackList: View {
     var body: some View {
         ForEach(members.filter(\.isSelf) + members.filter { !$0.isSelf }, id: \.clientId) { member in
             let target = MemberSelection(member, generation: generation)
-            MemberRow(member: member, audio: audio, selection: target, channel: channel, dragScope: memberDragScope) {
+            let contact = member.isSelf ? nil : member.uid.flatMap { contacts.entries[$0]?.kind }
+            MemberRow(member: member, audio: audio, contact: contact, selection: target,
+                      channel: channel, dragScope: memberDragScope) {
                 selection = .member(target)
             }
             .tag(SidebarSelection.member(target))
@@ -211,6 +214,7 @@ struct MemberPlaybackList: View {
 private struct MemberRow: View {
     let member: RoomMember
     @ObservedObject var audio: VoiceAudio
+    let contact: LocalContactKind?
     let selection: MemberSelection
     let channel: UInt64
     let dragScope: MemberDragScope?
@@ -221,21 +225,46 @@ private struct MemberRow: View {
 
     private var voice: Voice? { audio.voice }
     private var isSpeaking: Bool {
-        guard let voice else { return false }
+        guard contact != .blocked, let voice else { return false }
         if member.isSelf { return voice.isLocallySpeaking() }
         return voice.memberIsSpeaking(clientId: member.clientId, databaseId: member.databaseId)
     }
 
     private var nameAndStatus: some View {
         let muted = !member.isSelf && voice?.speakerMix(databaseId: member.databaseId).muted == true
+        let icon: String
+        let label: LocalizedStringKey?
+        if member.isSelf {
+            icon = "person.crop.circle.fill"
+            label = "You"
+        } else if contact == .blocked {
+            icon = "person.crop.circle.badge.xmark"
+            label = "Blocked locally"
+        } else if contact == .friend {
+            icon = "person.crop.circle.badge.checkmark"
+            label = "Friend"
+        } else if muted {
+            icon = "speaker.slash"
+            label = "Muted locally"
+        } else {
+            icon = "person"
+            label = nil
+        }
         return HStack(spacing: summarySpacing) {
-            Image(systemName: member.isSelf ? "person.crop.circle.fill" : (muted ? "speaker.slash" : "person"))
+            Image(systemName: icon)
                 .frame(width: iconWidth)
-                .accessibilityLabel(member.isSelf ? Text("You") : Text("Muted locally"))
-                .accessibilityHidden(!member.isSelf && !muted)
+                .accessibilityLabel(Text(label ?? ""))
+                .accessibilityHidden(label == nil)
             Text(verbatim: member.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if contact == .friend && muted {
+                Label("Muted locally", systemImage: "speaker.slash")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
             if let awayMessage = member.awayMessage {
                 Label("Away", systemImage: "moon.fill")
                     .labelStyle(.iconOnly)
@@ -306,6 +335,7 @@ private struct MemberRow: View {
 struct MemberPlaybackSettings: View {
     let member: RoomMember
     let voice: Voice
+    @ObservedObject private var contacts = LocalContacts.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mix = SpeakerMix(gain: 1, pan: 0, muted: false)
 
@@ -313,6 +343,9 @@ struct MemberPlaybackSettings: View {
         NavigationStack {
             Form {
                 Section {
+                    if contacts.isBlocked(member.uid) {
+                        Text("Voice is muted by local blocking.").foregroundStyle(.secondary)
+                    }
                     playbackControls
                 } header: { Text(verbatim: member.name) }
             }

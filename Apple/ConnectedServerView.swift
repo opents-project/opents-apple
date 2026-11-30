@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectedServerView: View {
     @ObservedObject var model: ServerModel
+    @ObservedObject private var contacts = LocalContacts.shared
     var tabSelected = true
     #if os(macOS)
     var tabs: ServerTabs? = nil
@@ -31,6 +32,7 @@ struct ConnectedServerView: View {
     @State private var playbackTarget: MemberSelection?
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
+    @State private var showingContacts = false
     @State private var showingSoundSettings = false
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
@@ -525,6 +527,7 @@ struct ConnectedServerView: View {
                 playbackTarget = nil
             }
         }
+        .sheet(isPresented: $showingContacts) { LocalContactsView() }
         .sheet(isPresented: $showingIdentity) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("TeamSpeak Identity UID").font(.headline)
@@ -657,6 +660,42 @@ struct ConnectedServerView: View {
     }
     #endif
 
+    @ViewBuilder private func contactActions(for member: RoomMember, target: MemberSelection) -> some View {
+        if !member.isSelf, let uid = LocalContact.validUID(member.uid) {
+            let kind = contacts.entries[uid]?.kind
+            Menu("Local contacts", systemImage: "person.2") {
+                if kind == .blocked {
+                    Button("Unblock locally", systemImage: "person.crop.circle") {
+                        changeContact(nil, uid: uid, target: target)
+                    }
+                } else {
+                    if kind == .friend {
+                        Button("Remove friend", systemImage: "person.badge.minus") {
+                            changeContact(nil, uid: uid, target: target)
+                        }
+                    } else {
+                        Button("Add friend", systemImage: "person.badge.plus") {
+                            changeContact(.friend, uid: uid, target: target)
+                        }
+                    }
+                    Button("Block locally", systemImage: "person.crop.circle.badge.xmark") {
+                        changeContact(.blocked, uid: uid, target: target)
+                    }
+                }
+            }
+        }
+    }
+
+    private func changeContact(_ kind: LocalContactKind?, uid: String, target: MemberSelection) {
+        guard isSelectedConnection, let current = findMember(target)?.member,
+              !current.isSelf, current.uid == uid else { return }
+        if let kind {
+            contacts.set(kind, uid: uid, name: current.name)
+        } else {
+            contacts.remove(uid: uid)
+        }
+    }
+
     private var sidebarPrimaryAction: ((Set<SidebarSelection>) -> Void)? {
         #if os(macOS)
         { items in
@@ -696,6 +735,7 @@ struct ConnectedServerView: View {
                             if findMember(target) != nil { playbackTarget = target }
                         }
                     }
+                    contactActions(for: member, target: target)
                     memberTalkPowerAction(member, in: match.room)
                     #if os(macOS)
                     if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
@@ -943,6 +983,7 @@ struct ConnectedServerView: View {
                 Button("Change Nickname", systemImage: "pencil", action: editNickname)
                     .disabled(!canEditSelf)
                 selfTalkPowerAction
+                Button("Local contacts", systemImage: "person.2") { showingContacts = true }
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 if model.connectedSession != nil {
                     ServerInviteCopyButton(address: model.address)

@@ -65,6 +65,8 @@ final class ServerModel: ObservableObject {
     @Published private(set) var chatErrors: [ChatConversation: String] = [:]
     @Published private(set) var pendingPokes: [ClientPoke] = []
     private let chatHistory = ChatHistoryStore.shared
+    private let contacts = LocalContacts.shared
+    private var contactsObservation: AnyCancellable?
     private(set) var chatAccount: ChatAccount?
     private var chatObservation: AnyCancellable?
     private var chatReading: ChatConversation?
@@ -103,6 +105,17 @@ final class ServerModel: ObservableObject {
 
     init(channelTreeDefaults: UserDefaults = .standard) {
         self.channelTreeDefaults = channelTreeDefaults
+        contactsObservation = contacts.$entries.sink { [weak self] entries in
+            guard let self else { return }
+            let blockedUIDs = LocalContacts.blockedUIDs(in: entries)
+            self.session?.setBlockedSenders(uids: blockedUIDs)
+            self.session?.audio().setBlockedSpeakerUids(uids: blockedUIDs)
+            let allowed = self.pendingPokes.filter { poke in
+                guard let uid = poke.senderUid else { return true }
+                return entries[uid]?.kind != .blocked
+            }
+            if allowed.count != self.pendingPokes.count { self.pendingPokes = allowed }
+        }
     }
 
     #if os(macOS)
@@ -143,8 +156,11 @@ final class ServerModel: ObservableObject {
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let initialNickname = nickname
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let connection = Session.withLoginOptions(address: destination, nickname: initialNickname, identity: identity,
-                                                  appVersion: appVersion, login: login.coreOptions)
+        let connection = Session.withBlockedSenders(
+            address: destination, nickname: initialNickname, identity: identity,
+            appVersion: appVersion, login: login.coreOptions,
+            blockedSenders: LocalContacts.blockedUIDs(in: contacts.entries)
+        )
         session = connection
         active = true
         observer = Task { [weak self] in
@@ -165,7 +181,11 @@ final class ServerModel: ObservableObject {
                         }
                     } else if !update.server.isEmpty {
                         if previous?.server.isEmpty != false || previous?.audioGeneration != update.audioGeneration {
-                            self?.audio.connect(connection.audio(), serverKey: update.serverKey ?? "address:\(destination)")
+                            if let self {
+                                let voice = connection.audio()
+                                voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
+                                self.audio.connect(voice, serverKey: update.serverKey ?? "address:\(destination)")
+                            }
                             UserDefaults.standard.set(destination, forKey: "lastServer")
                             UserDefaults.standard.set(initialNickname, forKey: "lastNickname")
                         }

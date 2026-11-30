@@ -218,12 +218,26 @@ impl Session {
         app_version: Option<String>,
         login: LoginOptions,
     ) -> Arc<Self> {
+        Self::with_blocked_senders(address, nickname, identity, app_version, login, Vec::new())
+    }
+
+    #[uniffi::constructor]
+    pub fn with_blocked_senders(
+        address: String,
+        nickname: String,
+        identity: String,
+        app_version: Option<String>,
+        login: LoginOptions,
+        blocked_senders: Vec<String>,
+    ) -> Arc<Self> {
         let state = Arc::new(Mutex::new(Snapshot::default()));
         let worker = state.clone();
         let io = Voice::pair();
         let voice = Arc::new(Mutex::new(io.voice.clone()));
         let current_voice = voice.clone();
-        let inbox = Arc::new(Mutex::new(chat::Inbox::default()));
+        let mut inbox = chat::Inbox::default();
+        inbox.set_blocked_senders(blocked_senders);
+        let inbox = Arc::new(Mutex::new(inbox));
         let worker_inbox = inbox.clone();
         let (messages, chat_requests) = mpsc::channel(1);
         let (channel_changes, changes) = mpsc::channel(1);
@@ -309,6 +323,10 @@ impl Session {
 
     pub fn audio(&self) -> Arc<Voice> {
         self.voice.lock().unwrap().clone()
+    }
+
+    pub fn set_blocked_senders(&self, uids: Vec<String>) {
+        self.inbox.lock().unwrap().set_blocked_senders(uids);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -980,12 +998,13 @@ async fn run(
                     AudioData::S2C { from, .. } | AudioData::S2CWhisper { from, .. } => *from,
                     _ => continue,
                 };
-                let db_id = con
+                let client = con
                     .get_state()
                     .ok()
-                    .and_then(|book| book.clients.get(&tsclientlib::ClientId(from)))
-                    .map_or(0, |client| client.database_id.0);
-                io.voice.receive(packet, db_id);
+                    .and_then(|book| book.clients.get(&tsclientlib::ClientId(from)));
+                let db_id = client.map_or(0, |client| client.database_id.0);
+                let uid = client.and_then(|client| client.uid.as_deref());
+                io.voice.receive(packet, db_id, uid);
                 continue;
             }
             StreamItem::MessageResult(handle, result)

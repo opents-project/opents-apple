@@ -19,6 +19,7 @@ struct ServerView: View {
     @State private var showingPermissionPreview = false
     #endif
     @State private var managingIdentities = false
+    @State private var managingContacts = false
     @State private var testingMicrophone = false
 
     var body: some View {
@@ -87,6 +88,8 @@ struct ServerView: View {
                     .sheet(isPresented: $testingMicrophone) { MicrophoneTestView() }
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
                     .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $model.selectedIdentityUID) }
+                Button("Local contacts", systemImage: "person.2") { managingContacts = true }
+                    .sheet(isPresented: $managingContacts) { LocalContactsView() }
             }
             .disabled(model.active)
             if model.active {

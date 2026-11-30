@@ -1,4 +1,5 @@
-use std::collections::VecDeque;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::{HashSet, VecDeque};
 use tokio::sync::oneshot;
 use tsclientlib::{events::Event, ClientId, MessageTarget};
 
@@ -44,9 +45,11 @@ pub struct ChatLine {
 #[derive(Clone, uniffi::Record)]
 pub struct ClientPoke {
     pub sender: String,
+    pub sender_uid: Option<String>,
     pub message: String,
 }
 
+const CHAT_INBOX_LIMIT: usize = 500;
 const POKE_INBOX_LIMIT: usize = 20;
 
 pub(crate) enum SendTarget {
@@ -109,6 +112,7 @@ pub(crate) struct Inbox {
     lines: VecDeque<ChatLine>,
     poke_generation: u64,
     pokes: VecDeque<ClientPoke>,
+    blocked_senders: HashSet<String>,
 }
 
 impl Inbox {
@@ -116,9 +120,16 @@ impl Inbox {
         self.server_key = key;
     }
 
+    pub(crate) fn set_blocked_senders(&mut self, uids: Vec<String>) {
+        self.blocked_senders = uids
+            .into_iter()
+            .filter(|uid| STANDARD.decode(uid).is_ok_and(|bytes| bytes.len() == 20))
+            .collect();
+    }
+
     fn append(&mut self, scope: ChatScope, sender: String, text: String, outgoing: bool) {
         self.sequence += 1;
-        if self.lines.len() == 500 {
+        if self.lines.len() == CHAT_INBOX_LIMIT {
             self.lines.pop_front();
         }
         self.lines.push_back(ChatLine {
@@ -148,13 +159,28 @@ impl Inbox {
                 if invoker.id == own {
                     continue;
                 }
+                let sender_uid = || {
+                    invoker
+                        .uid
+                        .as_ref()
+                        .map(|uid| uid.to_string())
+                        .or_else(|| peer_uid(invoker.id))
+                };
                 let scope = match (target, channel) {
                     (MessageTarget::Poke(_), _) => {
+                        let sender_uid = sender_uid();
+                        if sender_uid
+                            .as_ref()
+                            .is_some_and(|uid| self.blocked_senders.contains(uid))
+                        {
+                            continue;
+                        }
                         if self.pokes.len() == POKE_INBOX_LIMIT {
                             self.pokes.pop_front();
                         }
                         self.pokes.push_back(ClientPoke {
                             sender: invoker.name,
+                            sender_uid,
                             message,
                         });
                         continue;
@@ -162,14 +188,12 @@ impl Inbox {
                     (MessageTarget::Server, _) => ChatScope::Server,
                     (MessageTarget::Channel, Some(id)) => ChatScope::Channel { id },
                     (MessageTarget::Client(to), _) if to == own => {
-                        let Some(uid) = invoker
-                            .uid
-                            .as_ref()
-                            .map(|u| u.to_string())
-                            .or_else(|| peer_uid(invoker.id))
-                        else {
+                        let Some(uid) = sender_uid() else {
                             continue;
                         };
+                        if self.blocked_senders.contains(&uid) {
+                            continue;
+                        }
                         ChatScope::Direct {
                             client_id: invoker.id.0,
                             uid,
@@ -272,6 +296,7 @@ mod tests {
         let pokes = inbox.drain_pokes(0);
         assert_eq!(pokes.len(), 1);
         assert_eq!(pokes[0].sender, "Guest");
+        assert_eq!(pokes[0].sender_uid.as_deref(), Some("peer"));
         assert_eq!(pokes[0].message, "测试 text");
     }
 
@@ -293,8 +318,63 @@ mod tests {
         assert!(inbox.drain_pokes(1).is_empty());
         receive(&mut inbox, POKE_INBOX_LIMIT + 3);
         assert!(inbox.drain_pokes(0).is_empty());
-        assert_eq!(inbox.drain_pokes(1).len(), POKE_INBOX_LIMIT);
+        let retained = inbox.drain_pokes(1);
+        assert_eq!(retained.len(), POKE_INBOX_LIMIT);
+        assert!(retained.iter().all(|poke| poke.sender_uid.is_none()));
         assert!(inbox.drain_pokes(1).is_empty());
+    }
+
+    #[test]
+    fn blocking_filters_on_receive_without_evicting_preexisting_messages() {
+        let mut inbox = Inbox::default();
+        let blocked = STANDARD.encode([1; 20]);
+        let other = STANDARD.encode([2; 20]);
+        let peer_uid = |id| match id {
+            ClientId(2) => Some(blocked.clone()),
+            ClientId(3) => Some(other.clone()),
+            _ => None,
+        };
+        let direct = |from| message(MessageTarget::Client(ClientId(1)), from);
+        let poke = |from| message(MessageTarget::Poke(ClientId(from)), from);
+        inbox.receive(vec![direct(2), poke(2)], ClientId(1), Some(7), peer_uid);
+        inbox.set_blocked_senders(vec![blocked.clone()]);
+        let ignored = (0..CHAT_INBOX_LIMIT)
+            .map(|_| direct(2))
+            .chain((0..POKE_INBOX_LIMIT).map(|_| poke(2)))
+            .collect();
+        inbox.receive(ignored, ClientId(1), Some(7), peer_uid);
+
+        inbox.receive(
+            vec![
+                direct(3),
+                poke(3),
+                poke(4),
+                message(MessageTarget::Channel, 2),
+            ],
+            ClientId(1),
+            Some(7),
+            peer_uid,
+        );
+        inbox.set_blocked_senders(Vec::new());
+        let lines = inbox.drain();
+        assert_eq!(
+            lines.iter().map(|line| line.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(matches!(&lines[0].scope, ChatScope::Direct { uid, .. } if uid == &blocked));
+        assert!(matches!(&lines[1].scope, ChatScope::Direct { uid, .. } if uid == &other));
+        assert_eq!(lines[2].scope, ChatScope::Channel { id: 7 });
+        let pokes = inbox.drain_pokes(0);
+        assert_eq!(
+            pokes
+                .iter()
+                .map(|poke| poke.sender_uid.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some(blocked.as_str()), Some(other.as_str()), None]
+        );
+        inbox.receive(vec![direct(2), poke(2)], ClientId(1), Some(7), peer_uid);
+        assert_eq!(inbox.drain().len(), 1);
+        assert_eq!(inbox.drain_pokes(0).len(), 1);
     }
 
     #[test]
