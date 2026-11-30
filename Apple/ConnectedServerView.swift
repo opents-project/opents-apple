@@ -35,6 +35,7 @@ struct ConnectedServerView: View {
     @State private var showingContacts = false
     @State private var showingSoundSettings = false
     @State private var offlineMessagesTarget: OfflineMessagesTarget?
+    @State private var privilegeKeyTarget: PrivilegeKeyTarget?
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -545,11 +546,24 @@ struct ConnectedServerView: View {
                     && model.generation == target.generation
             }
         }
+        .sheet(item: $privilegeKeyTarget) { target in
+            PrivilegeKeyView(target: target) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
         .onChange(of: isSelectedConnection) { _, selected in
-            if !selected { offlineMessagesTarget = nil }
+            if !selected {
+                offlineMessagesTarget = nil
+                privilegeKeyTarget = nil
+            }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
             offlineMessagesTarget = nil
+            privilegeKeyTarget = nil
+        }
+        .onChange(of: model.generation) { _, _ in
+            privilegeKeyTarget = nil
         }
         .alert("Channel Password", isPresented: Binding(get: { lockedRoom != nil }, set: { if !$0 { lockedRoom = nil } }), presenting: lockedRoom) { room in
             SecureField("Password", text: $password)
@@ -999,6 +1013,10 @@ struct ConnectedServerView: View {
                 Button("Local contacts", systemImage: "person.2") { showingContacts = true }
                 Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
                 if model.connectedSession != nil {
+                    Button("Use Privilege Key", systemImage: "key") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
+                    }
                     ServerInviteCopyButton(address: model.address)
                     if let room = inviteChannel {
                         ServerInviteCopyButton(address: model.address, channelID: room.id)

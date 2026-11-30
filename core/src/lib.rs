@@ -729,7 +729,7 @@ async fn run(
                 continue;
             }
             _ = &mut group_deadline, if pending_group.as_ref().is_some_and(|p| p.waiting()) => {
-                if let Some(p) = &mut pending_group { p.fail("Permission request timed out"); }
+                if let Some(p) = &mut pending_group { p.expire(); }
                 continue;
             }
             request = group_receiver.recv() => {

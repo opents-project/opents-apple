@@ -128,6 +128,7 @@ enum Action {
     },
     ListBans,
     RemoveBan(u32),
+    RedeemPrivilegeKey(String),
     Groups,
     AssignableGroups,
     DirectoryGroups,
@@ -225,6 +226,21 @@ pub(crate) struct Request {
 
 #[uniffi::export]
 impl Session {
+    pub async fn redeem_privilege_key(&self, key: String, generation: u64) -> Option<String> {
+        let key = key.trim();
+        if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Some("Enter a single privilege key.".into());
+        }
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::RedeemPrivilegeKey(key.into()),
+        )
+        .await
+        .error
+    }
+
     pub async fn moderate_member(
         &self,
         operation: MemberModeration,
@@ -541,6 +557,7 @@ impl Request {
                 | Action::Moderate { .. }
                 | Action::ListBans
                 | Action::RemoveBan(_)
+                | Action::RedeemPrivilegeKey(_)
                 | Action::AssignableGroups
                 | Action::DirectoryGroups
                 | Action::Catalog
@@ -693,6 +710,10 @@ impl Request {
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (_, Action::RedeemPrivilegeKey(key)) => OutPrivilegeKeyUsePart {
+                token: key.as_str().into(),
+            }
+            .to_packet(),
             (
                 _,
                 Action::Moderate {
@@ -870,7 +891,7 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub fn start(
-        request: Request,
+        mut request: Request,
         con: &mut Connection,
         ready: bool,
         generation: u64,
@@ -894,6 +915,9 @@ impl Pending {
         };
         match result {
             Ok(Some(handle)) => {
+                if let Action::RedeemPrivilegeKey(key) = &mut request.action {
+                    *key = String::new();
+                }
                 *pending = Some(Self {
                     handle,
                     kind: request.kind,
@@ -922,6 +946,15 @@ impl Pending {
 
     pub fn waiting(&self) -> bool {
         self.reply.is_some()
+    }
+
+    pub fn expire(&mut self) {
+        let message = if matches!(self.action, Action::RedeemPrivilegeKey(_)) {
+            "The server did not confirm whether the privilege key was used."
+        } else {
+            "Permission request timed out"
+        };
+        self.fail(message);
     }
 
     pub fn confirmed_channel_deletion(
@@ -1146,6 +1179,19 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if matches!(self.action, Action::RedeemPrivilegeKey(_)) {
+            response.error = result.err().map(|error| match error.error {
+                tsclientlib::TsError::PrivilegeKeyInvalid => {
+                    "This privilege key is invalid or has already been used.".into()
+                }
+                _ => match error.missing_permission {
+                    Some(permission) => format!("{} (#{})", error.error, permission.0),
+                    None => error.error.to_string(),
+                },
+            });
+            let _ = reply.send(response.into());
+            return;
+        }
         if matches!(self.action, Action::ListBans) {
             let bans = match result {
                 Ok(()) if self.bans.is_empty() => {
@@ -1303,6 +1349,15 @@ mod tests {
 
     fn wire(request: Request) -> String {
         String::from_utf8(request.command().unwrap().0.content().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn privilege_key_uses_the_native_command_without_a_group_id() {
+        let request = Request {
+            group: 0,
+            ..request(GroupKind::Server, Action::RedeemPrivilegeKey("QA+/some==".into()))
+        };
+        assert_eq!(wire(request), r"privilegekeyuse token=QA+\/some==");
     }
 
     #[test]
