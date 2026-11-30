@@ -1,6 +1,193 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Connection failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接失败"
+          }
+        }
+      }
+    },
+    "Choose group icon…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择组图标…"
+          }
+        }
+      }
+    },
+    "Couldn’t upload group icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法上传组图标"
+          }
+        }
+      }
+    },
+    "Avatar": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "头像"
+          }
+        }
+      }
+    },
+    "Client diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "客户端诊断日志"
+          }
+        }
+      }
+    },
+    "Could not open the selected identity.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开所选身份。"
+          }
+        }
+      }
+    },
+    "No diagnostic events": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无诊断事件"
+          }
+        }
+      }
+    },
+    "Share client diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享客户端诊断日志"
+          }
+        }
+      }
+    },
+    "Clear client diagnostics?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空客户端诊断日志？"
+          }
+        }
+      }
+    },
+    "Choose avatar…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择头像…"
+          }
+        }
+      }
+    },
+    "Remove avatar": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除头像"
+          }
+        }
+      }
+    },
+    "Remove avatar?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除头像？"
+          }
+        }
+      }
+    },
+    "Couldn’t update avatar": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新头像"
+          }
+        }
+      }
+    },
+    "The server denied the avatar update (permission ID: %@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更新头像（权限编号：%@）。"
+          }
+        }
+      }
+    },
+    "The server denied the avatar update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝更新头像。"
+          }
+        }
+      }
+    },
+    "The server did not confirm the avatar update.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认头像更新。"
+          }
+        }
+      }
+    },
+    "The server is processing another request. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器正在处理另一项请求，请重试。"
+          }
+        }
+      }
+    },
     "Server Properties": {
       "extractionState": "manual",
       "localizations": {

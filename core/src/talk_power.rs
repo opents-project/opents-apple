@@ -16,6 +16,9 @@ pub enum TalkPowerChange {
         uid: String,
         granted: bool,
     },
+    Avatar {
+        revision: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, uniffi::Enum)]
@@ -43,11 +46,11 @@ impl Request {
             .clients
             .get(&book.own_client)
             .ok_or(TalkPowerFailure::Interrupted)?;
-        if me.channel.0 != self.channel {
+        if me.channel.0 != self.channel && !matches!(&self.change, TalkPowerChange::Avatar { .. }) {
             return Err(TalkPowerFailure::ChannelChanged);
         }
         match &self.change {
-            TalkPowerChange::Request { .. } => Ok(me),
+            TalkPowerChange::Request { .. } | TalkPowerChange::Avatar { .. } => Ok(me),
             TalkPowerChange::Member {
                 client_id,
                 database_id,
@@ -84,6 +87,7 @@ impl Request {
                     == reason.as_deref()
             }
             TalkPowerChange::Member { granted, .. } => target.talk_power_granted == *granted,
+            TalkPowerChange::Avatar { revision } => target.avatar_hash == *revision,
         }
     }
 
@@ -99,10 +103,23 @@ impl Request {
                 talk_power_granted: Some(*granted),
             }
             .to_packet(),
+            TalkPowerChange::Avatar { revision } => {
+                book.client_update().set_avatar_hash(revision).to_packet()
+            }
         }
     }
 
     pub(crate) fn start(self, con: &mut Connection) -> Option<Pending> {
+        if let TalkPowerChange::Avatar { revision } = &self.change {
+            if !revision.is_empty()
+                && (revision.len() != 32 || !revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                let _ = self.reply.send(Some(TalkPowerFailure::Other {
+                    message: "Invalid avatar revision".into(),
+                }));
+                return None;
+            }
+        }
         let command = (|| {
             let book = con.get_state().map_err(|_| TalkPowerFailure::Interrupted)?;
             let target = self.target(book)?;

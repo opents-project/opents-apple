@@ -38,6 +38,7 @@ private struct LiveGroupPermissionsView: View {
     let serverName: String
     @ObservedObject var model: ServerModel
     let isCurrent: @MainActor () -> Bool
+    @StateObject private var artwork = ServerArtwork()
 
     @State private var kind = GroupKind.server
     @State private var groups: [ListedGroup] = []
@@ -234,7 +235,10 @@ private struct LiveGroupPermissionsView: View {
                 }
                 ForEach(groups, id: \.id) { group in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: group.name).lineLimit(1)
+                        HStack {
+                            ServerArtworkImage(source: group.badgeSource, size: 14, fallback: group.builtInBadge)
+                            Text(verbatim: group.name).lineLimit(1)
+                        }
                         if group.id == defaultGroup {
                             Text("Default group").font(.caption).foregroundStyle(.secondary)
                         }
@@ -249,6 +253,7 @@ private struct LiveGroupPermissionsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .environment(\.serverArtwork, isCurrent() ? .init(store: artwork, session: session, generation: generation) : nil)
             .disabled(busy)
 
             Divider()
@@ -265,6 +270,17 @@ private struct LiveGroupPermissionsView: View {
                 HStack {
                     Text(verbatim: selectedGroup.name).font(.title3.weight(.semibold)).lineLimit(1)
                     Spacer()
+                    if !busy, !loadingRules, ruleError == nil,
+                       let iconPermission = definitions.values.first(where: { $0.name == "i_icon_id" }) {
+                        GroupIconPicker(session: session, generation: generation, current: {
+                            isCurrent() && !busy && groupID == selectedGroup.id && kind == selectedGroup.kind
+                        }, assign: { iconID in
+                            let existing = rules[iconPermission.id]
+                            setDraft(.init(id: iconPermission.id, name: iconPermission.name, value: Int32(bitPattern: iconID),
+                                           negated: existing?.negated ?? false, skip: existing?.skip ?? false))
+                        })
+                        .id(selectedGroup.id)
+                    }
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .padding(.horizontal, 16)
@@ -441,6 +457,7 @@ private struct LiveGroupPermissionsView: View {
         defer { busy = false }
         actionError = nil
         var failures: [String] = []
+        var changedIcon = false
         for (id, change) in drafts.sorted(by: { $0.key < $1.key }) {
             guard isCurrent(), !Task.isCancelled, groupID == group.id, kind == group.kind else { return }
             let response: GroupPermissionResponse
@@ -456,11 +473,19 @@ private struct LiveGroupPermissionsView: View {
             if let error = response.error {
                 failures.append("#\(id) · \(error)")
             } else {
+                changedIcon = changedIcon || definitions[id]?.name == "i_icon_id"
                 switch change {
                 case .set(let permission): rules[id] = permission
                 case .remove: rules[id] = nil
                 }
                 drafts[id] = nil
+            }
+        }
+        if changedIcon {
+            let response = await session.listPermissionDirectoryGroups(kind: group.kind, generation: generation)
+            guard isCurrent(), !Task.isCancelled, groupID == group.id, kind == group.kind else { return }
+            if response.error == nil {
+                groups = response.groups
             }
         }
         actionError = failures.isEmpty ? nil : failures.joined(separator: "\n")

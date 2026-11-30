@@ -149,6 +149,8 @@ final class ServerModel: ObservableObject {
         channelTreeDefaults.set(data, forKey: Self.channelExpansionKeyPrefix + serverKey)
     }
 
+    private var diagnosticConnection: Int?
+
     func connect() {
         guard !active else { return }
         guard !ServerInvite.matches(address) else {
@@ -157,9 +159,15 @@ final class ServerModel: ObservableObject {
         }
         error = nil
         invitePrivilegeKeyResult = nil
+        let diagnostic = ClientDiagnostics.shared.begin()
         let identity: String
         do { identity = try IdentityStore().forConnection(selectedUID: selectedIdentityUID) }
-        catch { self.error = error.localizedDescription; return }
+        catch {
+            ClientDiagnostics.shared.record(.identityUnavailable, connection: diagnostic)
+            self.error = error.localizedDescription
+            return
+        }
+        diagnosticConnection = diagnostic
         connectionIdentity = storedIdentityUid(credential: identity)
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingInvitePrivilegeKey = login.takeInvitePrivilegeKey(for: destination)
@@ -177,6 +185,8 @@ final class ServerModel: ObservableObject {
             while !Task.isCancelled {
                 let update = connection.snapshot()
                 if let failure = update.error {
+                    ClientDiagnostics.shared.record(.connectionFailed, connection: diagnostic)
+                    self?.diagnosticConnection = nil
                     self?.disconnect()
                     self?.error = NSLocalizedString(failure, comment: "Connection error")
                     return
@@ -185,11 +195,14 @@ final class ServerModel: ObservableObject {
                     self?.applySnapshot(update, previous: previous)
                     if update.reconnecting {
                         if previous?.reconnecting != true {
+                            ClientDiagnostics.shared.record(.reconnecting, connection: diagnostic)
                             self?.play(.disconnected)
                             self?.audio.disconnect(preservingPreferences: true)
                         }
                     } else if !update.server.isEmpty {
                         if previous?.server.isEmpty != false || previous?.audioGeneration != update.audioGeneration {
+                            let reconnected = previous?.reconnecting == true || previous?.server.isEmpty == false
+                            ClientDiagnostics.shared.record(reconnected ? .reconnected : .connected, connection: diagnostic)
                             if let self {
                                 let voice = connection.audio()
                                 voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
@@ -446,6 +459,10 @@ final class ServerModel: ObservableObject {
     }
 
     func disconnect() {
+        if let diagnosticConnection {
+            ClientDiagnostics.shared.record(.disconnected, connection: diagnosticConnection)
+            self.diagnosticConnection = nil
+        }
         if let session { receiveChat(session.takeChat()) }
         chatAccount = nil
         chatObservation = nil

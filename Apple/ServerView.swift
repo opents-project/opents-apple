@@ -21,6 +21,9 @@ struct ServerView: View {
     @State private var managingIdentities = false
     @State private var managingContacts = false
     @State private var testingMicrophone = false
+    #if os(iOS)
+    @State private var showingClientDiagnostics = false
+    #endif
 
     var body: some View {
         if model.server.isEmpty {
@@ -89,6 +92,10 @@ struct ServerView: View {
 
     private var connectionForm: some View {
         Form {
+            #if os(iOS)
+            Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
+                .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
+            #endif
             Section("Connect to a server") {
                 ConnectionAddressField(address: $model.address, nickname: $model.nickname,
                                        login: $model.login)
@@ -192,6 +199,9 @@ struct ChannelRows: View {
                     Image(systemName: current == node.id ? "person.wave.2.fill" : "bubble.left")
                 }
                 Spacer(minLength: 4)
+                if node.room.iconId != 0 {
+                    ServerArtworkImage(source: .customIcon(node.room.iconId))
+                }
                 if node.room.subscribed || current == node.id {
                     if !node.room.members.isEmpty {
                         HStack(spacing: 3) {

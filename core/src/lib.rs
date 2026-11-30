@@ -57,6 +57,8 @@ pub struct RoomMember {
     pub name: String,
     pub is_self: bool,
     pub uid: Option<String>,
+    pub avatar_revision: Option<String>,
+    pub icon_id: u32,
     pub away_message: Option<String>,
     pub talk_power: i32,
     pub talk_power_granted: bool,
@@ -80,6 +82,7 @@ pub struct Room {
     pub parent: u64,
     pub predecessor: u64,
     pub name: String,
+    pub icon_id: u32,
     pub codec: String,
     pub audio_supported: bool,
     pub kind: String,
@@ -443,6 +446,10 @@ impl Session {
             return Some("Unable to queue the nickname change.".into());
         }
         result.await.unwrap_or_else(|_| Some("Connection closed".into()))
+    }
+
+    pub async fn set_avatar_revision(&self, revision: String, generation: u64) -> Option<TalkPowerFailure> {
+        self.change_talk_power(TalkPowerChange::Avatar { revision }, 0, generation).await
     }
 
     pub async fn change_talk_power(
@@ -1252,6 +1259,7 @@ async fn run(
                 .map(|id| ListedGroup {
                     kind: GroupKind::Server,
                     id: id.0,
+                    icon_id: book.server_groups.get(id).map_or(0, |group| group.icon.0),
                     name: book.server_groups.get(id).map_or_else(
                         || format!("#{}", id.0),
                         |group| group.name.clone(),
@@ -1267,6 +1275,8 @@ async fn run(
                 name: client.name.clone(),
                 is_self: client.id == book.own_client,
                 uid: client.uid.as_ref().map(|uid| uid.to_string()),
+                avatar_revision: (!client.avatar_hash.is_empty()).then(|| client.avatar_hash.clone()),
+                icon_id: client.icon.0,
                 away_message: if client.id == book.own_client {
                     confirmed_away.clone()
                 } else {
@@ -1279,6 +1289,7 @@ async fn run(
                 channel_group: (channel_group.0 != 0).then(|| ListedGroup {
                     kind: GroupKind::Channel,
                     id: channel_group.0,
+                    icon_id: book.channel_groups.get(&channel_group).map_or(0, |group| group.icon.0),
                     name: book.channel_groups.get(&channel_group).map_or_else(
                         || format!("#{}", channel_group.0),
                         |group| group.name.clone(),
@@ -1325,6 +1336,7 @@ async fn run(
                     Vec::new()
                 };
                 Room {
+                    icon_id: room.icon.map_or(0, |icon| icon.0),
                     id: room.id.0,
                     parent: room.parent.0,
                     predecessor: room.order.0,

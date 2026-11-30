@@ -10,6 +10,7 @@ pub struct ListedGroup {
     pub kind: GroupKind,
     pub id: u64,
     pub name: String,
+    pub icon_id: u32,
 }
 
 #[derive(Clone, uniffi::Enum)]

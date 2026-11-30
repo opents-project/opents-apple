@@ -280,6 +280,15 @@ private struct MemberRow: View {
                     .foregroundStyle(.green)
                     .fixedSize()
             }
+            ForEach(member.serverGroups.filter { $0.iconId != 0 }.prefix(3), id: \.id) { group in
+                ServerArtworkImage(source: group.badgeSource, size: 12, fallback: group.builtInBadge)
+                    .help(Text(verbatim: group.name))
+            }
+            if let group = member.channelGroup, group.iconId != 0 {
+                ServerArtworkImage(source: group.badgeSource, size: 12, fallback: group.builtInBadge)
+                    .help(Text(verbatim: group.name))
+            }
+            if member.iconId != 0 { ServerArtworkImage(source: .customIcon(member.iconId), size: 12) }
             if let request = member.talkPowerRequest {
                 Label("Talk Power Requested", systemImage: "hand.raised.fill")
                     .labelStyle(.iconOnly)
@@ -398,6 +407,7 @@ struct ServerMemberDetails: View {
     let member: RoomMember
     let channel: String
     let inheritedGroupSource: String?
+    var avatarControls: AvatarControls? = nil
 
     var body: some View {
         Form {
@@ -405,8 +415,10 @@ struct ServerMemberDetails: View {
                 Label {
                     Text(verbatim: member.name).font(.title2.weight(.semibold))
                 } icon: {
-                    Image(systemName: member.isSelf ? "person.crop.circle.fill" : "person.crop.circle")
+                    ServerArtworkImage(source: avatar, size: 44,
+                                       fallback: member.isSelf ? "person.crop.circle.fill" : "person.crop.circle")
                 }
+                avatarControls
                 LabeledContent("Channel", value: channel)
                 if let away = member.awayMessage {
                     LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
@@ -431,17 +443,34 @@ struct ServerMemberDetails: View {
                 audioStatus("Speakers / headphones", enabled: member.outputEnabled, muted: member.outputMuted)
             }
             Section("Groups") {
-                LabeledContent("Server groups") {
-                    let names = member.serverGroups.map(\.name)
-                    Text(verbatim: names.isEmpty ? "—" : names.joined(separator: ", "))
-                }
-                LabeledContent("Channel group") { Text(verbatim: member.channelGroup?.name ?? "—") }
+                LabeledContent("Server groups") { groupBadges(member.serverGroups) }
+                LabeledContent("Channel group") { groupBadges(member.channelGroup.map { [$0] } ?? []) }
                 if let inheritedGroupSource {
                     LabeledContent("Inherited from", value: inheritedGroupSource)
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var avatar: ServerImage? {
+        guard let uid = member.uid, let revision = member.avatarRevision else { return nil }
+        return .avatar(uid: uid, revision: revision)
+    }
+
+    @ViewBuilder private func groupBadges(_ groups: [ListedGroup]) -> some View {
+        if groups.isEmpty {
+            Text(verbatim: "—")
+        } else {
+            VStack(alignment: .trailing, spacing: 4) {
+                ForEach(groups, id: \.id) { group in
+                    HStack {
+                        Text(verbatim: group.name)
+                        ServerArtworkImage(source: group.badgeSource, fallback: group.builtInBadge)
+                    }
+                }
+            }
+        }
     }
 
     private func audioStatus(_ title: LocalizedStringKey, enabled: Bool, muted: Bool) -> some View {

@@ -33,8 +33,8 @@ enum PermissionSample: CaseIterable {
 
     var state: PermissionsState {
         let groups = [
-            ListedGroup(kind: .server, id: 6, name: "Example Members"),
-            ListedGroup(kind: .channel, id: 6, name: "Example Guests")
+            ListedGroup(kind: .server, id: 6, name: "Example Members", iconId: 0),
+            ListedGroup(kind: .channel, id: 6, name: "Example Guests", iconId: 0)
         ]
         switch self {
         case .populated:

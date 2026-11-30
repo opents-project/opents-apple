@@ -1,6 +1,6 @@
 //! Changes a disposable loopback TS3 server. Run with OPENTS_TEST_SERVER,
 //! OPENTS_TEST_QUERY and OPENTS_TEST_QUERY_PASSWORD, and pass --ignored.
-use opents_core::{generate_identity, ServerPropertyPatch, Session, Snapshot};
+use opents_core::{generate_identity, GroupKind, GroupPermission, ServerPropertyPatch, Session, Snapshot};
 use std::{
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpStream},
@@ -39,6 +39,77 @@ async fn wait_for(session: &Session, condition: impl Fn(&Snapshot) -> bool) -> S
     })
     .await
     .expect("Timed out waiting for the isolated server")
+}
+
+#[tokio::test]
+#[ignore = "uploads images and changes one group on a disposable loopback TS3 server"]
+async fn avatar_and_group_icon_round_trip() {
+    use base64::Engine as _;
+    let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER").unwrap().parse().unwrap();
+    let control: SocketAddr = std::env::var("OPENTS_TEST_QUERY").unwrap().parse().unwrap();
+    assert!(voice.ip().is_loopback() && control.ip().is_loopback());
+    let tcp = TcpStream::connect(control).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut stream = BufReader::new(tcp);
+    let password = std::env::var("OPENTS_TEST_QUERY_PASSWORD").unwrap();
+    assert!(!password.chars().any(|c| c.is_whitespace() || matches!(c, '\\' | '|')));
+    query(&mut stream, &format!("login serveradmin {password}"));
+    query(&mut stream, "use sid=1");
+    let session = Session::new(voice.to_string(), "OpenTS-Artwork-QA".into(), generate_identity(), None);
+    let connected = wait_for(&session, |s| s.current_channel.is_some()).await;
+    let member = connected.rooms.iter().flat_map(|r| &r.member_details).find(|m| m.is_self).unwrap();
+    let uid = member.uid.clone().unwrap();
+    let db = member.database_id;
+    query(&mut stream, &format!("servergroupaddclient sgid=6 cldbid={db}"));
+    let generation = connected.audio_generation;
+    wait_for(&session, |s| s.rooms.iter().flat_map(|r| &r.member_details).any(|m| {
+        m.is_self && m.server_groups.iter().any(|g| g.id == 6)
+    })).await;
+
+    let path = std::env::temp_dir().join(format!("opents-artwork-fixture-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    let _cleanup = Cleanup(path.clone());
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9hDXsAAAAASUVORK5CYII=").unwrap();
+    let revision = "e3c49070bdcd9ed780c32f633dfb6076";
+    // TeamSpeak may report the upper half of the icon ID space as signed integers.
+    let icon_id = 3_602_956_989u32;
+    let source = path.join("source.png").to_str().unwrap().to_owned();
+    std::fs::write(&source, &png).unwrap();
+    let artwork = session.channel_file_job_for_generation(0, String::new(), generation);
+    assert_eq!(artwork.upload_avatar(source.clone()).await.error, None);
+    assert_eq!(session.set_avatar_revision(revision.into(), generation).await, None);
+    let avatar = path.join("avatar.png").to_str().unwrap().to_owned();
+    assert_eq!(artwork.download_avatar(uid.clone(), avatar.clone()).await.error, None);
+    assert_eq!(std::fs::read(avatar).unwrap(), png);
+    assert_eq!(artwork.remove_avatar().await.error, None);
+    assert_eq!(session.set_avatar_revision(String::new(), generation).await, None);
+    let absent_avatar = artwork.download_avatar(uid, path.join("absent.png").to_str().unwrap().into()).await;
+    assert!(absent_avatar.error.is_some());
+
+    assert_eq!(artwork.upload_server_icon(icon_id, source).await.error, None);
+    let icon = path.join("icon.png").to_str().unwrap().to_owned();
+    assert_eq!(artwork.download_server_icon(icon_id, icon.clone()).await.error, None);
+    assert_eq!(std::fs::read(icon).unwrap(), png);
+    let catalog = session.permission_catalog(generation).await;
+    let definition = catalog.definitions.into_iter().find(|p| p.name == "i_icon_id").unwrap();
+    let icon_permission = GroupPermission { id: definition.id, name: Some(definition.name), value: icon_id as i32,
+                                           negated: false, skip: false };
+    let response = session.set_group_permission(GroupKind::Server, 6, icon_permission, generation).await;
+    assert_eq!(response.error, None);
+    let groups = session.list_groups(GroupKind::Server, generation).await;
+    assert!(groups.groups.iter().any(|g| g.id == 6 && g.icon_id == icon_id));
+    let assigned = query(&mut stream, "servergrouplist");
+    assert!(
+        assigned.contains(&format!("iconid={icon_id}"))
+            || assigned.contains(&format!("iconid={}", icon_id as i32))
+    );
+    session.disconnect();
+    println!("Avatar upload, advertised revision, download and removal passed; uploaded group icon and assignment read back");
 }
 
 #[tokio::test]

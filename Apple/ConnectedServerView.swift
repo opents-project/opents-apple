@@ -192,7 +192,24 @@ struct ConnectedServerView: View {
         #endif
     }
 
+    @StateObject private var artwork = ServerArtwork()
+    #if os(iOS)
+    @State private var showingClientDiagnostics = false
+    #endif
+
+    private var artworkContext: ServerArtworkContext? {
+        guard isSelectedConnection, let session = model.connectedSession else { return nil }
+        return .init(store: artwork, session: session, generation: model.generation)
+    }
+
     var body: some View {
+        connectionContent.environment(\.serverArtwork, artworkContext)
+        #if os(iOS)
+            .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
+        #endif
+    }
+
+    private var connectionContent: some View {
         #if os(macOS)
         memberMoveFeedback(channelActionDialogs(connectionDialogs(memberGroupDialogs)))
         #else
@@ -1120,6 +1137,9 @@ struct ConnectedServerView: View {
                     }
                 }
                 Button("Event Sounds", systemImage: "bell") { showingSoundSettings = true }
+                #if os(iOS)
+                Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
+                #endif
                 Button("Offline Messages", systemImage: "envelope") {
                     guard isSelectedConnection, let session = model.connectedSession else { return }
                     offlineMessagesTarget = .init(session: session, generation: model.generation)
@@ -1182,7 +1202,11 @@ struct ConnectedServerView: View {
         if case .member(let target)? = selection, let result = findMember(target) {
             let inheritedSource = inheritedGroupSource(for: result.member, in: result.room)
             let canRequestDetails = tabSelected && model.groupPermissionSession != nil && target.databaseID != 0
-            ServerMemberDetails(member: result.member, channel: result.room.name, inheritedGroupSource: inheritedSource)
+            let avatarControls = (isSelectedConnection && result.member.isSelf) ? model.connectedSession.map {
+                AvatarControls(session: $0, generation: model.generation, hasAvatar: result.member.avatarRevision != nil)
+            } : nil
+            ServerMemberDetails(member: result.member, channel: result.room.name, inheritedGroupSource: inheritedSource,
+                                avatarControls: avatarControls)
                 .id(target)
                 .task(id: canRequestDetails ? target : nil) {
                     guard canRequestDetails, !Task.isCancelled, selection == .member(target),

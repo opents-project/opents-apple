@@ -38,6 +38,7 @@ fn project_groups(
                 kind: GroupKind::Server,
                 id: group.id.0,
                 name: group.name.clone(),
+                icon_id: group.icon.0,
             })
             .collect(),
         GroupKind::Channel => book
@@ -48,6 +49,7 @@ fn project_groups(
                 kind: GroupKind::Channel,
                 id: group.id.0,
                 name: group.name.clone(),
+                icon_id: group.icon.0,
             })
             .collect(),
     };

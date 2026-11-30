@@ -68,6 +68,10 @@ struct OpenTSApp: App {
             ServerLogWindow(tabs: tabs)
         }
         .defaultSize(width: 760, height: 490)
+        Window("Client diagnostics", id: ClientDiagnosticsView.windowID) {
+            ClientDiagnosticsView()
+        }
+        .defaultSize(width: 580, height: 380)
         MenuBarExtra("OpenTS", systemImage: tabs.hasActiveConnection ? "waveform.circle.fill" : "waveform") {
             StatusMenu(tabs: tabs, model: tabs.selected.model, updater: updater)
         }
@@ -112,6 +116,7 @@ private struct ServerToolCommands: Commands {
                 .disabled(tabs.selected.model.groupPermissionSession == nil)
             Button("Server log") { openWindow(id: ServerLogWindow.windowID) }
                 .disabled(tabs.selected.model.connectedSession == nil)
+            Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }
         }
     }
 

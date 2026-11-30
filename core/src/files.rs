@@ -85,12 +85,31 @@ enum Operation {
     CreateDirectory,
     Rename(String),
     Delete,
-    Upload(std::fs::File, u64),
-    Download(PathBuf),
+    Upload(std::fs::File, u64, bool),
+    Download(DownloadTarget),
+}
+
+#[derive(Clone)]
+struct DownloadTarget {
+    path: PathBuf,
+    maximum_size: Option<u64>,
+}
+
+impl DownloadTarget {
+    fn fresh(path: PathBuf) -> Self {
+        Self {
+            path,
+            maximum_size: None,
+        }
+    }
 }
 impl Operation {
     fn is_mutation(&self) -> bool {
         matches!(self, Self::CreateDirectory | Self::Rename(_) | Self::Delete)
+    }
+
+    fn is_server_image(&self) -> bool {
+        matches!(self, Self::Download(target) if target.maximum_size.is_some())
     }
 }
 
@@ -177,8 +196,36 @@ impl ChannelFileJob {
         self.request(path, Operation::Delete).await
     }
     pub async fn download(&self, path: String, destination: String) -> ChannelFileResult {
-        self.request(path, Operation::Download(destination.into()))
+        self.request(
+            path,
+            Operation::Download(DownloadTarget::fresh(destination.into())),
+        )
+        .await
+    }
+
+    pub async fn download_server_icon(&self, icon_id: u32, destination: String) -> ChannelFileResult {
+        if self.channel != 0 || icon_id == 0 {
+            return Err("Invalid server icon".into()).into();
+        }
+        self.download_server_image(format!("/icon_{icon_id}"), destination, 64 * 1024)
             .await
+    }
+
+    pub async fn download_avatar(&self, uid: String, destination: String) -> ChannelFileResult {
+        use base64::Engine as _;
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(uid.as_bytes()) else {
+            return Err("Invalid avatar identity".into()).into();
+        };
+        if self.channel != 0 || bytes.len() != 20 {
+            return Err("Invalid avatar identity".into()).into();
+        }
+        let uid = tsproto_types::Uid::from_bytes(&bytes);
+        self.download_server_image(
+            format!("/avatar_{}", uid.as_avatar()),
+            destination,
+            1024 * 1024,
+        )
+        .await
     }
     pub async fn upload(&self, path: String, source: String) -> ChannelFileResult {
         let input = std::fs::File::open(source).and_then(|f| {
@@ -189,9 +236,60 @@ impl ChannelFileJob {
             Ok((f, meta.len()))
         });
         match input {
-            Ok((file, size)) => self.request(path, Operation::Upload(file, size)).await,
+            Ok((file, size)) => self.request(path, Operation::Upload(file, size, false)).await,
             Err(e) => Err(e.to_string()).into(),
         }
+    }
+
+    pub async fn upload_avatar(&self, source: String) -> ChannelFileResult {
+        if self.channel != 0 {
+            return Err("Invalid avatar destination".into()).into();
+        }
+        let input = std::fs::File::open(source).and_then(|file| {
+            let metadata = file.metadata()?;
+            if !metadata.is_file() || !(1..=1024 * 1024).contains(&metadata.len()) {
+                return Err(io::Error::other("Invalid avatar image size"));
+            }
+            Ok((file, metadata.len()))
+        });
+        match input {
+            Ok((file, size)) => self
+                .request("/avatar_".into(), Operation::Upload(file, size, true))
+                .await,
+            Err(error) => Err(error.to_string()).into(),
+        }
+    }
+
+    pub async fn remove_avatar(&self) -> ChannelFileResult {
+        if self.channel != 0 {
+            return Err("Invalid avatar destination".into()).into();
+        }
+        self.request("/avatar_".into(), Operation::Delete).await
+    }
+
+    pub async fn upload_server_icon(&self, icon_id: u32, source: String) -> ChannelFileResult {
+        if self.channel != 0 || icon_id == 0 {
+            return Err("Invalid server icon".into()).into();
+        }
+        self.upload(format!("/icon_{icon_id}"), source).await
+    }
+}
+
+impl ChannelFileJob {
+    async fn download_server_image(
+        &self,
+        path: String,
+        destination: String,
+        maximum_size: u64,
+    ) -> ChannelFileResult {
+        self.request(
+            path,
+            Operation::Download(DownloadTarget {
+                path: destination.into(),
+                maximum_size: Some(maximum_size),
+            }),
+        )
+        .await
     }
 }
 
@@ -224,6 +322,14 @@ pub(crate) struct Worker {
 }
 impl Worker {
     pub(crate) fn start(&mut self, r: Request, con: &mut Connection, ready: bool, generation: u64) {
+        if ready
+            && generation == r.generation
+            && !*r.cancel.borrow()
+            && !r.op.is_server_image()
+            && self.active.as_ref().is_some_and(|active| active.request.op.is_server_image())
+        {
+            self.finish(Err("File operation took priority over the server image".into()));
+        }
         if self
             .active
             .as_ref()
@@ -291,13 +397,13 @@ impl Worker {
                     name,
                 }
                 .send_with_result(con),
-                Operation::Upload(_, size) => OutInitUploadPart {
+                Operation::Upload(_, size, overwrite) => OutInitUploadPart {
                     channel_id,
                     channel_password,
                     name,
                     client_filetransfer_id,
                     size: *size,
-                    overwrite: false,
+                    overwrite: *overwrite,
                     resume: false,
                     protocol: 1,
                 }
@@ -322,7 +428,13 @@ impl Worker {
                     r.progress.download_created.store(false, Ordering::Relaxed);
                 }
                 // A failed data socket can lead the control disconnect event.
-                let negotiation_timeout = if r.download_attempts == 0 { 20 } else { 40 };
+                let negotiation_timeout = if r.op.is_server_image() {
+                    5
+                } else if r.download_attempts == 0 {
+                    20
+                } else {
+                    40
+                };
                 self.active = Some(Active {
                     request: r,
                     command,
@@ -352,7 +464,9 @@ impl Worker {
     pub(crate) fn disconnected(&mut self) {
         self.abandoned.clear();
         let Some(a) = &mut self.active else { return };
-        if matches!(a.request.op, Operation::Download(_)) {
+        if a.request.op.is_server_image() {
+            self.finish(Err("Connection interrupted".into()));
+        } else if matches!(a.request.op, Operation::Download(_)) {
             a.interrupted.send_replace(true);
             if a.copy.is_none() {
                 self.suspend_download();
@@ -364,6 +478,10 @@ impl Worker {
 
     fn suspend_download(&mut self) {
         let mut a = self.active.take().expect("active download");
+        if a.request.op.is_server_image() {
+            let _ = a.request.reply.send(Err("Server image transfer interrupted".into()));
+            return;
+        }
         if a.request.download_attempts < 2 {
             a.request.download_attempts += 1;
             self.suspended = Some(a.request);
@@ -522,7 +640,7 @@ impl Worker {
                 }
             }
             StreamItem::FileUpload(id, result) if id.0 == a.id => {
-                if let Operation::Upload(file, size) = &a.request.op {
+                if let Operation::Upload(file, size, _) = &a.request.op {
                     if result.seek_position != 0 {
                         self.finish(Err("Unexpected upload offset".into()));
                         return None;
@@ -551,12 +669,12 @@ impl Worker {
                 }
             }
             StreamItem::FileDownload(id, result) if id.0 == a.id && a.copy.is_none() => {
-                if let Operation::Download(path) = &a.request.op {
-                    let path = path.clone();
+                if let Operation::Download(target) = &a.request.op {
+                    let target = target.clone();
                     let progress = a.request.progress.clone();
                     let interrupted = a.interrupted.subscribe();
                     a.copy = Some(tokio::spawn(async move {
-                        copy_download(path, result.stream, result.size, &progress, interrupted)
+                        copy_download(target, result.stream, result.size, &progress, interrupted)
                             .await
                     }));
                 }
@@ -577,18 +695,21 @@ impl std::fmt::Display for DownloadInterrupted {
 impl std::error::Error for DownloadInterrupted {}
 
 async fn copy_download(
-    path: PathBuf,
+    target: DownloadTarget,
     mut stream: impl AsyncRead + Unpin,
     size: u64,
     progress: &Progress,
     mut interrupted: watch::Receiver<bool>,
 ) -> io::Result<()> {
+    if target.maximum_size.is_some_and(|maximum| size == 0 || size > maximum) {
+        return Err(io::Error::other("Server image has an invalid size"));
+    }
     let offset = progress.bytes.load(Ordering::Relaxed);
     let mut file = File::options()
         .read(true)
         .write(true)
         .create_new(!progress.download_created.load(Ordering::Relaxed))
-        .open(path)
+        .open(&target.path)
         .await?;
     progress.download_created.store(true, Ordering::Relaxed);
     if file.metadata().await?.len() != offset {
@@ -778,7 +899,8 @@ mod tests {
 
     #[tokio::test]
     async fn suspended_download_can_be_cancelled() {
-        let (mut worker, cancel, reply) = active(Operation::Download("unused".into()));
+        let (mut worker, cancel, reply) =
+            active(Operation::Download(DownloadTarget::fresh("unused".into())));
         worker.disconnected();
         assert!(worker.suspended.is_some());
         cancel.send_replace(true);
@@ -789,7 +911,8 @@ mod tests {
 
     #[tokio::test]
     async fn suspended_download_cannot_follow_a_different_server() {
-        let (mut worker, _cancel, reply) = active(Operation::Download("unused".into()));
+        let (mut worker, _cancel, reply) =
+            active(Operation::Download(DownloadTarget::fresh("unused".into())));
         worker.set_server_key("first");
         worker.disconnected();
         worker.set_server_key("second");
@@ -875,7 +998,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn reset_after_upload_needs_matching_server_confirmation() {
         let source = || std::fs::File::open("Cargo.toml").unwrap();
-        let (mut worker, _cancel, mut done) = active(Operation::Upload(source(), 32));
+        let (mut worker, _cancel, mut done) = active(Operation::Upload(source(), 32, false));
         let confirmation = worker.active.as_ref().unwrap().upload_confirmed.subscribe();
         worker.active.as_mut().unwrap().copy =
             Some(tokio::spawn(confirm_upload(confirmation, async {
@@ -910,6 +1033,7 @@ mod tests {
         let (mut worker, _cancel, done) = active(Operation::Upload(
             std::fs::File::open("Cargo.toml").unwrap(),
             32,
+            false,
         ));
         worker.observe(StreamItem::FiletransferFailed(
             tsclientlib::FiletransferHandle(42),
@@ -955,6 +1079,7 @@ mod tests {
         let (mut upload, _u, done) = active(Operation::Upload(
             std::fs::File::open(source).unwrap(),
             size,
+            false,
         ));
         upload.observe(StreamItem::FileUpload(
             FiletransferHandle(42),
@@ -965,7 +1090,9 @@ mod tests {
         ));
         upload.poll().await;
         done.await.unwrap().unwrap();
-        let (mut download, _d, done) = active(Operation::Download(destination.clone()));
+        let (mut download, _d, done) = active(Operation::Download(DownloadTarget::fresh(
+            destination.clone(),
+        )));
         download.observe(StreamItem::FileDownload(
             FiletransferHandle(42),
             FileDownloadResult {

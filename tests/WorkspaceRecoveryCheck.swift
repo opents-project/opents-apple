@@ -9,7 +9,7 @@ import Foundation
         let model = ServerModel(channelTreeDefaults: defaults)
         let firstServer = "ts3:first:1"
         let secondServer = "ts3:second:1"
-        let room = Room(id: 7, parent: 0, predecessor: 0, name: "Studio", codec: "OpusVoice",
+        let room = Room(id: 7, parent: 0, predecessor: 0, name: "Studio", iconId: 0, codec: "OpusVoice",
                         audioSupported: true, kind: "Permanent", members: [], memberDetails: [],
                         subscribed: true, passwordRequired: false, topic: nil, description: nil, capacity: nil, neededTalkPower: nil)
         let live = Snapshot(server: "Local test", serverKey: firstServer, reconnecting: false, audioGeneration: 1, rooms: [room],
