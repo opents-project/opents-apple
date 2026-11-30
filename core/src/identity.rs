@@ -67,6 +67,20 @@ pub fn stored_identity_uid(credential: &str) -> Option<String> {
     Some(identity.key().to_pub().get_uid())
 }
 
+/// The backup contains a private key and is only for an explicit file export.
+#[uniffi::export]
+pub fn export_identity_backup(credential: &str) -> Option<Vec<u8>> {
+    let identity = read_stored(credential)?;
+    let offset = identity.counter();
+    let payload = identity.key().to_ts_obfuscated();
+    Some(
+        format!(
+            "[Identity]\r\nid=OpenTS Identity\r\nidentity=\"{offset}V{payload}\"\r\nnickname=OpenTS\r\n"
+        )
+        .into_bytes(),
+    )
+}
+
 /// One TS3 desktop identity per INI export. Ignore display metadata and only
 /// accept the key in its own section. Errors never contain file contents.
 #[uniffi::export]
@@ -169,5 +183,24 @@ mod tests {
         }
         assert!(parse_identity_export(vec![b'x'; 65537]).is_none());
         assert!(parse_identity_export(vec![0xff]).is_none());
+    }
+
+    #[test]
+    fn backup_restores_default_and_short_imported_keys() {
+        let mut short_scalar = [0x42; 32];
+        short_scalar[0] = 0;
+        for (key, counter) in [
+            (Identity::create().key().clone(), 0),
+            (EccKeyPrivP256::from_short(&short_scalar).unwrap(), 137),
+            (Identity::create().key().clone(), u64::MAX),
+        ] {
+            let uid = key.to_pub().get_uid();
+            let credential = format!("{counter}V{}", key.to_ts());
+            let backup = export_identity_backup(&credential).unwrap();
+            let imported = parse_identity_export(backup).unwrap();
+            assert!(imported.credential == credential);
+            assert_eq!(imported.uid, uid);
+        }
+        assert!(export_identity_backup("bad key").is_none());
     }
 }

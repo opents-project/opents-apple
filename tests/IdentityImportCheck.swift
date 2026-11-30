@@ -39,9 +39,20 @@ enum IdentityImportCheck {
         let active = try reopened.forConnection(selectedUID: nil)
         let selected = try reopened.forConnection(selectedUID: uid)
         precondition(active == original && selected == credential)
+        let defaultBackup = try reopened.backup(selectedUID: nil)
+        let defaultRestored = parseIdentityExport(contents: defaultBackup)
+        precondition(defaultRestored?.credential == original)
+        precondition(defaultRestored?.uid == storedIdentityUid(credential: original))
+        let selectedBackup = try reopened.backup(selectedUID: uid)
+        let selectedRestored = parseIdentityExport(contents: selectedBackup)
+        precondition(selectedRestored?.credential == credential && selectedRestored?.uid == uid)
         do {
             _ = try reopened.forConnection(selectedUID: "missing")
             preconditionFailure("Missing selected UID must fail")
+        } catch IdentityImportError.unavailable {}
+        do {
+            _ = try reopened.backup(selectedUID: "missing")
+            preconditionFailure("Missing selected UID must not export the default")
         } catch IdentityImportError.unavailable {}
         do {
             _ = try reopened.importContents(Data("[Identity]\nidentity=broken".utf8))
@@ -49,6 +60,6 @@ enum IdentityImportCheck {
         } catch IdentityImportError.invalidFile {}
         let saved = try reopened.importedUIDs()
         precondition(saved == [uid])
-        print("PASS: synthetic INI, stable UID, Keychain reload, duplicates, explicit selection and invalid input")
+        print("PASS: synthetic INI, stable UID, Keychain reload, duplicates, explicit selection, backup restore and invalid input")
     }
 }

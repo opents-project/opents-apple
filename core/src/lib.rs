@@ -7,7 +7,7 @@ pub use channel_management::{ChannelCapacity, ChannelChange, ChannelLifetime, Ma
 mod files;
 pub use files::{ChannelFileJob, ChannelFileResult, RemoteChannelFile};
 mod identity;
-pub use identity::{parse_identity_export, stored_identity_uid, ImportedIdentity};
+pub use identity::{export_identity_backup, parse_identity_export, stored_identity_uid, ImportedIdentity};
 mod group_management;
 pub use group_management::{
     GroupPermission, GroupPermissionResponse, MemberModeration, PermissionDefinition, ServerBan, ServerBanResponse, ServerGroupMember,

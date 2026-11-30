@@ -2994,6 +2994,56 @@
         }
       }
     },
+    "Export Identity Backup…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出身份备份…"
+          }
+        }
+      }
+    },
+    "The backup contains your private key. Anyone with the file can connect as you and use your TeamSpeak permissions. Keep it private.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "备份含有私钥。持有此文件的人可以用你的身份连接并使用你的 TeamSpeak 权限。请妥善保管。"
+          }
+        }
+      }
+    },
+    "Identity backup saved.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份备份已保存。"
+          }
+        }
+      }
+    },
+    "Couldn’t prepare the identity backup.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法准备身份备份。"
+          }
+        }
+      }
+    },
+    "Couldn’t save the identity backup.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存身份备份。"
+          }
+        }
+      }
+    },
     "Imported UID: %@": {
       "extractionState": "manual",
       "localizations": {

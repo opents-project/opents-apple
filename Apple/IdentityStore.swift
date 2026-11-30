@@ -2,11 +2,12 @@ import Foundation
 import Security
 
 enum IdentityImportError: LocalizedError {
-    case invalidFile, unavailable
+    case invalidFile, unavailable, backupUnavailable
     var errorDescription: String? {
         switch self {
         case .invalidFile: String(localized: "Couldn’t read a TS3 identity from this file.")
         case .unavailable: String(localized: "The selected identity is unavailable.")
+        case .backupUnavailable: String(localized: "Couldn’t prepare the identity backup.")
         }
     }
 }
@@ -34,6 +35,14 @@ struct IdentityStore {
         guard let key = try load(importedUID: uid), storedIdentityUid(credential: key) == uid
         else { throw IdentityImportError.unavailable }
         return key
+    }
+
+    func backup(selectedUID: String?) throws -> Data {
+        let credential = try forConnection(selectedUID: selectedUID)
+        guard let contents = exportIdentityBackup(credential: credential) else {
+            throw IdentityImportError.backupUnavailable
+        }
+        return contents
     }
 
     func importedUIDs() throws -> [String] {
