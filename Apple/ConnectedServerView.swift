@@ -40,6 +40,7 @@ struct ConnectedServerView: View {
     @State private var temporaryPasswordsTarget: TemporaryPasswordsTarget?
     #if os(macOS)
     @State private var serverComplaintsTarget: ServerComplaintsTarget?
+    @State private var privilegeKeyManagementTarget: PrivilegeKeyTarget?
     #endif
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
@@ -576,6 +577,12 @@ struct ConnectedServerView: View {
                     && model.generation == target.generation
             }
         }
+        .sheet(item: $privilegeKeyManagementTarget) { target in
+            PrivilegeKeyManagementView(target: target, channels: model.channels) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
         #endif
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
@@ -585,6 +592,7 @@ struct ConnectedServerView: View {
                 temporaryPasswordsTarget = nil
                 #if os(macOS)
                 serverComplaintsTarget = nil
+                privilegeKeyManagementTarget = nil
                 #endif
             }
         }
@@ -595,6 +603,7 @@ struct ConnectedServerView: View {
             temporaryPasswordsTarget = nil
             #if os(macOS)
             serverComplaintsTarget = nil
+            privilegeKeyManagementTarget = nil
             #endif
         }
         .onChange(of: model.generation) { _, generation in
@@ -603,6 +612,7 @@ struct ConnectedServerView: View {
             temporaryPasswordsTarget = nil
             #if os(macOS)
             serverComplaintsTarget = nil
+            privilegeKeyManagementTarget = nil
             #endif
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
@@ -1081,6 +1091,10 @@ struct ConnectedServerView: View {
                         temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
                     }
                     #if os(macOS)
+                    Button("Manage Privilege Keys", systemImage: "key.horizontal") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
+                    }
                     Button("Server Complaints", systemImage: "flag") {
                         guard isSelectedConnection, let session = model.connectedSession else { return }
                         serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)

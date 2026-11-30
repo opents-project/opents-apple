@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use tsclientlib::events::{Event, PropertyId};
 use tsclientlib::messages::c2s::*;
 use tsclientlib::prelude::*;
-use tsclientlib::{ClientType, Connection, GroupType, InMessage, MessageHandle};
+use tsclientlib::{ClientType, Connection, GroupType, InMessage, MessageHandle, TokenType};
 use tsproto_packets::packets::OutCommand;
 use tsproto_types::{ChannelGroupId, ChannelId, ClientDbId, ClientId, Permission, ServerGroupId};
 
@@ -107,6 +107,28 @@ pub struct ServerComplaintResponse {
 }
 
 #[derive(uniffi::Record)]
+pub struct ServerPrivilegeKey {
+    pub key: String,
+    pub kind: GroupKind,
+    pub group_id: u64,
+    pub channel_id: u64,
+    pub description: String,
+    pub created_at: i64,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerPrivilegeKeyList {
+    pub keys: Vec<ServerPrivilegeKey>,
+    pub error: Option<String>,
+}
+
+#[derive(uniffi::Record)]
+pub struct CreatedPrivilegeKey {
+    pub key: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(uniffi::Record)]
 pub struct TemporaryServerPassword {
     pub password: String,
     pub description: String,
@@ -170,6 +192,12 @@ enum Action {
     RemoveBan(u32),
     TemporaryPassword(TemporaryPasswordAction),
     RedeemPrivilegeKey(String),
+    ListPrivilegeKeys,
+    CreatePrivilegeKey {
+        channel: ChannelId,
+        description: String,
+    },
+    RevokePrivilegeKey(String),
     Groups,
     AssignableGroups,
     DirectoryGroups,
@@ -288,6 +316,8 @@ struct PendingResponse {
     bans: Vec<ServerBan>,
     complaints: Vec<ServerComplaint>,
     temporary_passwords: Vec<TemporaryServerPassword>,
+    privilege_keys: Vec<ServerPrivilegeKey>,
+    created_privilege_key: Option<String>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
 }
@@ -311,6 +341,52 @@ pub(crate) struct Request {
 
 #[uniffi::export]
 impl Session {
+    pub async fn list_privilege_keys(&self, generation: u64) -> ServerPrivilegeKeyList {
+        let response = self
+            .permission_request(GroupKind::Server, 0, generation, Action::ListPrivilegeKeys)
+            .await;
+        ServerPrivilegeKeyList {
+            keys: response.privilege_keys,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn create_privilege_key(
+        &self,
+        kind: GroupKind,
+        group_id: u64,
+        channel_id: u64,
+        description: String,
+        generation: u64,
+    ) -> CreatedPrivilegeKey {
+        let response = self
+            .permission_request(
+                kind,
+                group_id,
+                generation,
+                Action::CreatePrivilegeKey {
+                    channel: ChannelId(channel_id),
+                    description,
+                },
+            )
+            .await;
+        CreatedPrivilegeKey {
+            key: response.created_privilege_key,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn revoke_privilege_key(&self, key: String, generation: u64) -> Option<String> {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::RevokePrivilegeKey(key),
+        )
+        .await
+        .error
+    }
+
     pub async fn redeem_privilege_key(&self, key: String, generation: u64) -> Option<String> {
         let key = key.trim();
         if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -771,6 +847,8 @@ impl Request {
                 | Action::RemoveBan(_)
                 | Action::TemporaryPassword(_)
                 | Action::RedeemPrivilegeKey(_)
+                | Action::ListPrivilegeKeys
+                | Action::RevokePrivilegeKey(_)
                 | Action::AssignableGroups
                 | Action::DirectoryGroups
                 | Action::Catalog
@@ -791,6 +869,16 @@ impl Request {
             Action::RemoveServerGroupMember(ClientDbId(0)) => Err("Invalid member ID"),
             Action::Set(p) if p.id == 0 => Err("Invalid permission ID"),
             Action::RemoveBan(0) => Err("Invalid ban ID"),
+            Action::CreatePrivilegeKey { channel, .. }
+                if matches!(self.kind, GroupKind::Channel) != (channel.0 != 0) =>
+            {
+                Err("Invalid channel ID")
+            }
+            Action::RevokePrivilegeKey(key)
+                if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) =>
+            {
+                Err("Enter a valid privilege key.")
+            }
             Action::RemoveComplaint {
                 target: ClientDbId(0),
                 ..
@@ -952,6 +1040,28 @@ impl Request {
             }
             .to_packet(),
             (_, Action::RedeemPrivilegeKey(key)) => OutPrivilegeKeyUsePart {
+                token: key.as_str().into(),
+            }
+            .to_packet(),
+            (_, Action::ListPrivilegeKeys) => OutPrivilegeKeyListRequestMessage::new(),
+            (
+                kind,
+                Action::CreatePrivilegeKey {
+                    channel,
+                    description,
+                },
+            ) => OutPrivilegeKeyAddRequestPart {
+                token_type: match kind {
+                    GroupKind::Server => TokenType::ServerGroup,
+                    GroupKind::Channel => TokenType::ChannelGroup,
+                },
+                token_id1: self.group,
+                token_id2: *channel,
+                token_description: Some(description.as_str().into()),
+                token_custom_set: None,
+            }
+            .to_packet(),
+            (_, Action::RevokePrivilegeKey(key)) => OutPrivilegeKeyDeletePart {
                 token: key.as_str().into(),
             }
             .to_packet(),
@@ -1124,6 +1234,8 @@ pub(crate) struct Pending {
     bans: BTreeMap<u32, ServerBan>,
     complaints: Vec<ServerComplaint>,
     temporary_passwords: Vec<TemporaryServerPassword>,
+    privilege_keys: Vec<ServerPrivilegeKey>,
+    created_privilege_keys: Vec<String>,
     overview_rows: OverviewRows,
     definitions: Vec<PermissionDefinition>,
     next_permission_id: u32,
@@ -1158,7 +1270,9 @@ impl Pending {
         };
         match result {
             Ok(Some(handle)) => {
-                if let Action::RedeemPrivilegeKey(key) = &mut request.action {
+                if let Action::RedeemPrivilegeKey(key) | Action::RevokePrivilegeKey(key) =
+                    &mut request.action
+                {
                     *key = String::new();
                 }
                 if let Action::TemporaryPassword(action) = &mut request.action {
@@ -1175,6 +1289,8 @@ impl Pending {
                     bans: BTreeMap::new(),
                     complaints: Vec::new(),
                     temporary_passwords: Vec::new(),
+                    privilege_keys: Vec::new(),
+                    created_privilege_keys: Vec::new(),
                     overview_rows: OverviewRows::default(),
                     definitions: Vec::new(),
                     next_permission_id: 1,
@@ -1201,6 +1317,11 @@ impl Pending {
     pub fn expire(&mut self) {
         let message = if matches!(self.action, Action::RedeemPrivilegeKey(_)) {
             "The server did not confirm whether the privilege key was used."
+        } else if matches!(
+            self.action,
+            Action::CreatePrivilegeKey { .. } | Action::RevokePrivilegeKey(_)
+        ) {
+            "The server did not confirm the privilege key change. Refresh before retrying."
         } else if matches!(
             self.action,
             Action::TemporaryPassword(TemporaryPasswordAction::AwaitingMutation)
@@ -1237,6 +1358,33 @@ impl Pending {
     pub fn observe(&mut self, message: &InMessage) {
         if !self.waiting() {
             return;
+        }
+        match (&self.action, message) {
+            (Action::ListPrivilegeKeys, InMessage::TokenList(list))
+                if self.matches_return_code(list.return_code.as_deref()) =>
+            {
+                self.privilege_keys
+                    .extend(list.iter().map(|row| ServerPrivilegeKey {
+                        key: row.token.clone(),
+                        kind: match row.token_type {
+                            TokenType::ServerGroup => GroupKind::Server,
+                            TokenType::ChannelGroup => GroupKind::Channel,
+                        },
+                        group_id: row.token_id1,
+                        channel_id: row.token_id2.0,
+                        description: row.token_description.clone(),
+                        created_at: row.token_create_time.unix_timestamp(),
+                    }));
+                return;
+            }
+            (Action::CreatePrivilegeKey { .. }, InMessage::TokenAdd(add))
+                if self.matches_return_code(add.return_code.as_deref()) =>
+            {
+                self.created_privilege_keys
+                    .extend(add.iter().map(|row| row.token.clone()));
+                return;
+            }
+            _ => {}
         }
         if matches!(self.action, Action::ListComplaints) {
             if let InMessage::ComplainList(list) = message {
@@ -1467,6 +1615,39 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if matches!(
+            self.action,
+            Action::ListPrivilegeKeys
+                | Action::CreatePrivilegeKey { .. }
+                | Action::RevokePrivilegeKey(_)
+        ) {
+            let mut key_response = PendingResponse::default();
+            match result {
+                Ok(()) => match self.action {
+                    Action::ListPrivilegeKeys => {
+                        key_response.privilege_keys = self.privilege_keys;
+                        key_response
+                            .privilege_keys
+                            .sort_unstable_by_key(|key| std::cmp::Reverse(key.created_at));
+                    }
+                    Action::CreatePrivilegeKey { .. } => {
+                        let mut keys = self.created_privilege_keys.into_iter();
+                        match (keys.next(), keys.next()) {
+                            (Some(key), None) if !key.is_empty() => key_response.created_privilege_key = Some(key),
+                            _ => response.error = Some("The server did not return the new privilege key. Refresh before retrying.".into()),
+                        }
+                    }
+                    _ => {}
+                },
+                Err(error)
+                    if matches!(self.action, Action::ListPrivilegeKeys)
+                        && error.error == tsclientlib::TsError::DatabaseEmptyResult => {}
+                Err(error) => response.error = Some(moderation_error(error)),
+            }
+            key_response.group = response;
+            let _ = reply.send(key_response);
+            return;
+        }
         if matches!(self.action, Action::ListComplaints) {
             let mut complaints = match result {
                 Ok(()) => self.complaints,
@@ -1788,6 +1969,8 @@ mod tests {
             bans: BTreeMap::new(),
             complaints: Vec::new(),
             temporary_passwords: Vec::new(),
+            privilege_keys: Vec::new(),
+            created_privilege_keys: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1832,6 +2015,8 @@ mod tests {
             bans: BTreeMap::new(),
             complaints: Vec::new(),
             temporary_passwords: Vec::new(),
+            privilege_keys: Vec::new(),
+            created_privilege_keys: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1876,6 +2061,8 @@ mod tests {
             bans: BTreeMap::new(),
             complaints: Vec::new(),
             temporary_passwords: Vec::new(),
+            privilege_keys: Vec::new(),
+            created_privilege_keys: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2033,6 +2220,8 @@ mod tests {
             bans: BTreeMap::new(),
             complaints: Vec::new(),
             temporary_passwords: Vec::new(),
+            privilege_keys: Vec::new(),
+            created_privilege_keys: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -2106,6 +2295,8 @@ mod tests {
             bans: BTreeMap::new(),
             complaints: Vec::new(),
             temporary_passwords: Vec::new(),
+            privilege_keys: Vec::new(),
+            created_privilege_keys: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
