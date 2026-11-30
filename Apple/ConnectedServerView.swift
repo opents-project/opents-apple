@@ -37,6 +37,7 @@ struct ConnectedServerView: View {
     @State private var offlineMessagesTarget: OfflineMessagesTarget?
     @State private var privilegeKeyTarget: PrivilegeKeyTarget?
     @State private var memberComplaintTarget: MemberComplaintTarget?
+    @State private var temporaryPasswordsTarget: TemporaryPasswordsTarget?
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
@@ -559,21 +560,30 @@ struct ConnectedServerView: View {
                     && model.generation == target.member.generation
             }
         }
+        .sheet(item: $temporaryPasswordsTarget) { target in
+            TemporaryPasswordsView(target: target, channels: model.channels) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
                 offlineMessagesTarget = nil
                 privilegeKeyTarget = nil
                 memberComplaintTarget = nil
+                temporaryPasswordsTarget = nil
             }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
             offlineMessagesTarget = nil
             privilegeKeyTarget = nil
             memberComplaintTarget = nil
+            temporaryPasswordsTarget = nil
         }
         .onChange(of: model.generation) { _, generation in
             privilegeKeyTarget = nil
             memberComplaintTarget = nil
+            temporaryPasswordsTarget = nil
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
             }
@@ -1045,6 +1055,10 @@ struct ConnectedServerView: View {
                     Button("Use Privilege Key", systemImage: "key") {
                         guard isSelectedConnection, let session = model.connectedSession else { return }
                         privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
+                    }
+                    Button("Temporary Server Passwords", systemImage: "clock") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
                     }
                     ServerInviteCopyButton(address: model.address)
                     if let room = inviteChannel {

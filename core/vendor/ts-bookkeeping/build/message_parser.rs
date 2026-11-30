@@ -26,6 +26,13 @@ impl MessageDeclarations<'static> {
 		let ip = ban_list.attributes.iter_mut().find(|attribute| *attribute == "ip")
 			.expect("BanList IP declaration");
 		*ip = "ip@banlist".into();
+		let temporary_password_list = res.msg_group.iter_mut().flat_map(|group| group.msg.iter_mut())
+			.find(|message| message.name == "ServerTempPasswordList")
+			.expect("ServerTempPasswordList declaration");
+		// The destination channel password may be omitted if no password was supplied.
+		let channel_password = temporary_password_list.attributes.iter_mut()
+			.find(|attribute| *attribute == "tcpw").expect("ServerTempPasswordList channel password");
+		*channel_password = "tcpw?".into();
 		res
 	}
 

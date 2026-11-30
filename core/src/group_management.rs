@@ -90,6 +90,21 @@ pub struct ServerBan {
     pub reason: String,
 }
 
+#[derive(uniffi::Record)]
+pub struct TemporaryServerPassword {
+    pub password: String,
+    pub description: String,
+    pub creator: String,
+    pub expires_at: i64,
+    pub channel_id: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct TemporaryServerPasswordResponse {
+    pub passwords: Vec<TemporaryServerPassword>,
+    pub error: Option<String>,
+}
+
 #[derive(uniffi::Enum)]
 pub enum MemberModeration {
     KickChannel,
@@ -132,6 +147,7 @@ enum Action {
     },
     ListBans,
     RemoveBan(u32),
+    TemporaryPassword(TemporaryPasswordAction),
     RedeemPrivilegeKey(String),
     Groups,
     AssignableGroups,
@@ -158,6 +174,48 @@ enum Action {
         target: MemberTarget,
         channel: ChannelId,
     },
+}
+
+enum TemporaryPasswordAction {
+    List,
+    Create {
+        password: String,
+        description: String,
+        duration: Duration,
+        channel: ChannelId,
+        channel_password: String,
+    },
+    Revoke(String),
+    AwaitingMutation,
+}
+
+impl TemporaryPasswordAction {
+    fn command(&self) -> Result<OutCommand, String> {
+        Ok(match self {
+            Self::List => OutServerTempPasswordListRequestMessage::new(),
+            Self::Create {
+                password,
+                description,
+                duration,
+                channel,
+                channel_password,
+            } => OutServerTempPasswordAddPart {
+                password: password.as_str().into(),
+                description: description.as_str().into(),
+                duration: (*duration)
+                    .try_into()
+                    .map_err(|_| "Invalid validity period")?,
+                target_channel_id: *channel,
+                target_channel_password: channel_password.as_str().into(),
+            }
+            .to_packet(),
+            Self::Revoke(password) => OutServerTempPasswordDelPart {
+                password: password.as_str().into(),
+            }
+            .to_packet(),
+            Self::AwaitingMutation => return Err("Temporary password request already sent".into()),
+        })
+    }
 }
 
 pub(crate) struct MemberTarget {
@@ -207,6 +265,7 @@ impl MemberTarget {
 #[derive(Default)]
 struct PendingResponse {
     bans: Vec<ServerBan>,
+    temporary_passwords: Vec<TemporaryServerPassword>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
 }
@@ -305,6 +364,77 @@ impl Session {
         self.group_request(GroupKind::Server, 0, generation, Action::RemoveBan(id))
             .await
             .error
+    }
+
+    pub async fn list_temporary_server_passwords(
+        &self,
+        generation: u64,
+    ) -> TemporaryServerPasswordResponse {
+        let response = self
+            .permission_request(
+                GroupKind::Server,
+                0,
+                generation,
+                Action::TemporaryPassword(TemporaryPasswordAction::List),
+            )
+            .await;
+        TemporaryServerPasswordResponse {
+            passwords: response.temporary_passwords,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn create_temporary_server_password(
+        &self,
+        password: String,
+        description: String,
+        duration_seconds: u32,
+        channel_id: u64,
+        channel_password: String,
+        generation: u64,
+    ) -> Option<String> {
+        if password.trim().is_empty() {
+            return Some("Enter a temporary server password.".into());
+        }
+        if duration_seconds == 0 {
+            return Some("Enter a positive validity period.".into());
+        }
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::TemporaryPassword(TemporaryPasswordAction::Create {
+                password,
+                description,
+                duration: Duration::from_secs(duration_seconds.into()),
+                channel: ChannelId(channel_id),
+                channel_password: if channel_id == 0 {
+                    String::new()
+                } else {
+                    channel_password
+                },
+            }),
+        )
+        .await
+        .error
+    }
+
+    pub async fn revoke_temporary_server_password(
+        &self,
+        password: String,
+        generation: u64,
+    ) -> Option<String> {
+        if password.is_empty() {
+            return Some("Enter a temporary server password.".into());
+        }
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::TemporaryPassword(TemporaryPasswordAction::Revoke(password)),
+        )
+        .await
+        .error
     }
 
     pub async fn list_permission_directory_groups(
@@ -586,6 +716,7 @@ impl Request {
                 | Action::Complain { .. }
                 | Action::ListBans
                 | Action::RemoveBan(_)
+                | Action::TemporaryPassword(_)
                 | Action::RedeemPrivilegeKey(_)
                 | Action::AssignableGroups
                 | Action::DirectoryGroups
@@ -744,6 +875,7 @@ impl Request {
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
+            (_, Action::TemporaryPassword(action)) => action.command()?,
             (_, Action::Complain { target, message }) => OutComplainAddPart {
                 target_client_db_id: target.database_id,
                 message: message.as_str().into(),
@@ -920,6 +1052,7 @@ pub(crate) struct Pending {
     action: Action,
     rows: Vec<GroupPermission>,
     bans: BTreeMap<u32, ServerBan>,
+    temporary_passwords: Vec<TemporaryServerPassword>,
     overview_rows: OverviewRows,
     definitions: Vec<PermissionDefinition>,
     next_permission_id: u32,
@@ -957,6 +1090,11 @@ impl Pending {
                 if let Action::RedeemPrivilegeKey(key) = &mut request.action {
                     *key = String::new();
                 }
+                if let Action::TemporaryPassword(action) = &mut request.action {
+                    if !matches!(action, TemporaryPasswordAction::List) {
+                        *action = TemporaryPasswordAction::AwaitingMutation;
+                    }
+                }
                 *pending = Some(Self {
                     handle,
                     kind: request.kind,
@@ -964,6 +1102,7 @@ impl Pending {
                     action: request.action,
                     rows: Vec::new(),
                     bans: BTreeMap::new(),
+                    temporary_passwords: Vec::new(),
                     overview_rows: OverviewRows::default(),
                     definitions: Vec::new(),
                     next_permission_id: 1,
@@ -990,6 +1129,11 @@ impl Pending {
     pub fn expire(&mut self) {
         let message = if matches!(self.action, Action::RedeemPrivilegeKey(_)) {
             "The server did not confirm whether the privilege key was used."
+        } else if matches!(
+            self.action,
+            Action::TemporaryPassword(TemporaryPasswordAction::AwaitingMutation)
+        ) {
+            "The server did not confirm the temporary password change. Refresh before retrying."
         } else {
             "Permission request timed out"
         };
@@ -1020,6 +1164,22 @@ impl Pending {
 
     pub fn observe(&mut self, message: &InMessage) {
         if !self.waiting() {
+            return;
+        }
+        if matches!(
+            self.action,
+            Action::TemporaryPassword(TemporaryPasswordAction::List)
+        ) {
+            if let InMessage::ServerTempPasswordList(list) = message {
+                self.temporary_passwords
+                    .extend(list.iter().map(|row| TemporaryServerPassword {
+                        password: row.password_clear.clone(),
+                        description: row.description.clone(),
+                        creator: row.nickname.clone(),
+                        expires_at: row.end.unix_timestamp(),
+                        channel_id: row.target_channel_id.0,
+                    }));
+            }
             return;
         }
         if matches!(self.action, Action::ListBans) {
@@ -1218,6 +1378,23 @@ impl Pending {
             return;
         }
         let mut response = GroupPermissionResponse::default();
+        if let Action::TemporaryPassword(action) = &self.action {
+            let mut passwords = Vec::new();
+            match result {
+                Ok(()) => passwords = self.temporary_passwords,
+                Err(error)
+                    if matches!(action, TemporaryPasswordAction::List)
+                        && error.error == tsclientlib::TsError::DatabaseEmptyResult => {}
+                Err(error) => response.error = Some(moderation_error(error)),
+            }
+            passwords.sort_unstable_by_key(|row| row.expires_at);
+            let _ = reply.send(PendingResponse {
+                temporary_passwords: passwords,
+                group: response,
+                ..Default::default()
+            });
+            return;
+        }
         if matches!(self.action, Action::RedeemPrivilegeKey(_)) {
             response.error = result.err().map(|error| match error.error {
                 tsclientlib::TsError::PrivilegeKeyInvalid => {
@@ -1379,6 +1556,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn temporary_password_notification_can_omit_the_channel_password() {
+        let mut bytes = [0u8; 11];
+        bytes[10] = PacketType::Command as u8;
+        let header = InHeader::new(Direction::S2C, &bytes);
+        let wire = br"notifyservertemppasswordlist nickname=QA uid=serveradmin desc= pw_clear=A\sB start=1539346669 end=1539346711 tcid=0";
+        let InMessage::ServerTempPasswordList(rows) = InMessage::new(&header, wire).unwrap() else {
+            panic!("expected a temporary password list");
+        };
+        let row = rows.iter().next().unwrap();
+        assert_eq!(row.password_clear, "A B");
+        assert_eq!(row.end.unix_timestamp(), 1539346711);
+        assert!(row.target_channel_password.is_none());
+    }
+
     fn request(kind: GroupKind, action: Action) -> Request {
         Request {
             kind,
@@ -1397,7 +1589,10 @@ mod tests {
     fn privilege_key_uses_the_native_command_without_a_group_id() {
         let request = Request {
             group: 0,
-            ..request(GroupKind::Server, Action::RedeemPrivilegeKey("QA+/some==".into()))
+            ..request(
+                GroupKind::Server,
+                Action::RedeemPrivilegeKey("QA+/some==".into()),
+            )
         };
         assert_eq!(wire(request), r"privilegekeyuse token=QA+\/some==");
     }
@@ -1480,6 +1675,7 @@ mod tests {
             action: Action::ListServerGroupMembers,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1522,6 +1718,7 @@ mod tests {
             action: Action::Delete,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1564,6 +1761,7 @@ mod tests {
             action: action(),
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1719,6 +1917,7 @@ mod tests {
             action: Action::Catalog,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,
@@ -1790,6 +1989,7 @@ mod tests {
             action: Action::Read,
             rows: Vec::new(),
             bans: BTreeMap::new(),
+            temporary_passwords: Vec::new(),
             overview_rows: OverviewRows::default(),
             definitions: Vec::new(),
             next_permission_id: 1,

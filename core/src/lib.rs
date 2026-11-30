@@ -975,7 +975,8 @@ async fn run(
                 | InMessage::ServerGroupClientList(_)
                 | InMessage::PermList(_)
                 | InMessage::PermOverview(_)
-                | InMessage::BanList(_)),
+                | InMessage::BanList(_)
+                | InMessage::ServerTempPasswordList(_)),
             ) => {
                 if let Some(p) = &mut pending_group {
                     p.observe(&message);
