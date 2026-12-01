@@ -26,7 +26,14 @@ struct MobileConnectionsHome: View {
     var body: some View {
         List {
             if let error = model.error {
-                Section { Text(verbatim: error).foregroundStyle(.red) }
+                Section {
+                    let summary = ConnectionFailureSummary(error)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(summary.title).font(.headline)
+                        if let message = summary.message { Text(message).foregroundStyle(.secondary) }
+                    }
+                    ConnectionFailureDetails(failure: error)
+                }
             }
             if hasBookmarks {
                 BookmarkSection(address: $model.address, nickname: $model.nickname,

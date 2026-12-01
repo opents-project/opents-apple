@@ -115,6 +115,7 @@ final class ServerTabs: ObservableObject {
 
     func connect(_ draft: Connection, replacingCurrent: Bool = false) {
         guard connection?.id == draft.id, connectionAttempt?.active != true else { return }
+        connection = draft
         cancelConnectionAttempt()
         if replacingCurrent, selected.id == draft.sourceID, selected.model.active, draft.canReplace {
             disconnect(selected.model)
@@ -154,6 +155,11 @@ final class ServerTabs: ObservableObject {
         attemptObserver = nil
         connectionAttempt?.disconnect()
         connectionAttempt = nil
+    }
+
+    func cancelConnection() {
+        cancelConnectionAttempt()
+        connection = nil
     }
 
     func connectionSheetDismissed() {
@@ -306,11 +312,43 @@ extension ServerTabs.Connection {
 
 private struct ServerConnectionPresentation: ViewModifier {
     @ObservedObject var tabs: ServerTabs
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    #endif
+
+    private var showsStatusOverlay: Bool {
+        #if os(iOS)
+        widthClass == .regular && tabs.connectionAttempt != nil
+        #else
+        false
+        #endif
+    }
+
+    private var sheetDraft: Binding<ServerTabs.Connection?> {
+        Binding {
+            showsStatusOverlay ? nil : tabs.connection
+        } set: { draft in
+            if !showsStatusOverlay { tabs.connection = draft }
+        }
+    }
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $tabs.connection, onDismiss: tabs.connectionSheetDismissed) { draft in
+            .allowsHitTesting(!showsStatusOverlay)
+            .accessibilityHidden(showsStatusOverlay)
+            .overlay {
+                #if os(iOS)
+                if showsStatusOverlay, let draft = tabs.connection, let attempt = tabs.connectionAttempt {
+                    ConnectionAttemptView(model: attempt, showsInlineOverlay: true, retry: { tabs.connect(draft) },
+                                          edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
+                }
+                #endif
+            }
+            .sheet(item: sheetDraft, onDismiss: tabs.connectionSheetDismissed) { draft in
                 ServerConnectionSheet(draft: draft, tabs: tabs)
+            }
+            .onChange(of: showsStatusOverlay) { wasVisible, isVisible in
+                if wasVisible && !isVisible { tabs.connectionSheetDismissed() }
             }
             .alert("Connection failed", isPresented: Binding(
                 get: { tabs.connectionError != nil }, set: { if !$0 { tabs.connectionError = nil } }
@@ -536,7 +574,7 @@ struct ServerConnectionSheet: View {
         Group {
             if let attempt = tabs.connectionAttempt {
                 ConnectionAttemptView(model: attempt, retry: { tabs.connect(draft) },
-                                      edit: tabs.cancelConnectionAttempt, cancel: cancel)
+                                      edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
                     .interactiveDismissDisabled()
             } else {
                 form
@@ -642,81 +680,178 @@ struct ServerConnectionSheet: View {
     }
 
     private var cancelButton: some View {
-        Button("Cancel", role: .cancel, action: cancel)
+        Button("Cancel", role: .cancel, action: tabs.cancelConnection)
             .keyboardShortcut(.cancelAction)
-    }
-
-    private func cancel() {
-        tabs.cancelConnectionAttempt()
-        tabs.connection = nil
     }
 }
 
 private struct ConnectionAttemptView: View {
     @ObservedObject var model: ServerModel
+    var showsInlineOverlay = false
     let retry: () -> Void
     let edit: () -> Void
     let cancel: () -> Void
 
+    @ViewBuilder
     var body: some View {
-        VStack(spacing: 16) {
-            if let failure = model.error {
-                failureSummary(failure)
-            } else {
-                ProgressView("Connecting…")
-            }
-            Text(verbatim: model.address).foregroundStyle(.secondary)
-
-            ViewThatFits(in: .horizontal) {
-                HStack { actions }.fixedSize(horizontal: true, vertical: false)
-                VStack { actions }
-            }
-
-            if let failure = model.error {
-                DisclosureGroup("Error details") {
-                    ScrollView {
-                        Text(verbatim: failure)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 8)
-                    }
-                    .frame(maxHeight: 124)
-                }
-                .frame(maxWidth: 380)
-            }
-        }
-        .multilineTextAlignment(.center)
-        .padding(24)
         #if os(macOS)
-        .frame(minWidth: 428, maxWidth: 428, minHeight: 170)
+        panel.frame(width: 428)
         #else
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if showsInlineOverlay { wideStatusOverlay } else { compactContent }
         #endif
     }
 
-    private func failureSummary(_ failure: String) -> some View {
-        let timedOut = failure == String(localized: "Server connection timed out") ||
-            failure.contains("Connect(TsProto(Timeout(")
-        let title: LocalizedStringKey = timedOut ? "Connection timed out" : "Connection failed"
-        return VStack(spacing: 8) {
-            Text(title)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if timedOut {
-                Text("The server didn’t respond. Check the server address, port, and network, then try again.")
-                    .foregroundStyle(.secondary)
+    private var panel: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                summary(alignment: .leading)
+                if let failure = model.error { ConnectionFailureDetails(failure: failure) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    cancelButton
+                    Spacer(minLength: 12)
+                    recoveryActions
+                }
+                VStack(alignment: .trailing) {
+                    cancelButton
+                    recoveryActions
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .padding(14)
         }
     }
 
-    @ViewBuilder private var actions: some View {
+    #if os(iOS)
+    private var wideStatusOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.24).ignoresSafeArea().accessibilityHidden(true)
+            ViewThatFits(in: .vertical) {
+                widePanel.fixedSize(horizontal: false, vertical: true)
+                ScrollView { widePanel }
+            }
+            .frame(maxWidth: 428)
+            .background(.background, in: RoundedRectangle(cornerRadius: 24))
+            .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityIdentifier("connection-attempt-panel")
+            .padding(20)
+        }
+    }
+
+    @ViewBuilder private var widePanel: some View {
+        if model.error == nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) {
+                    summary(alignment: .leading)
+                    Spacer(minLength: 0)
+                    cancelButton
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    summary(alignment: .leading)
+                    cancelButton
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(20)
+        } else {
+            panel
+        }
+    }
+
+    private var compactContent: some View {
+        VStack(spacing: 16) {
+            summary(alignment: .center)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    cancelButton
+                    recoveryActions
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                VStack {
+                    cancelButton
+                    recoveryActions
+                }
+            }
+            if let failure = model.error { ConnectionFailureDetails(failure: failure).frame(maxWidth: 380) }
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #endif
+
+    private func summary(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 8) {
+            if let failure = model.error {
+                let summary = ConnectionFailureSummary(failure)
+                Text(summary.title).font(.headline).accessibilityAddTraits(.isHeader)
+                if let message = summary.message {
+                    Text(message).foregroundStyle(.secondary)
+                }
+            } else if alignment == .leading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Connecting…").font(.headline)
+                }
+            } else {
+                ProgressView("Connecting…")
+            }
+            Text(verbatim: model.address).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+    }
+
+    private var cancelButton: some View {
         Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+    }
+
+    @ViewBuilder private var recoveryActions: some View {
         if model.error != nil {
             Button("Edit connection", action: edit)
             Button("Retry", action: retry).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+struct ConnectionFailureDetails: View {
+    let failure: String
+
+    var body: some View {
+        DisclosureGroup("Error details") {
+            ScrollView {
+                Text(verbatim: failure)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+            }
+            .frame(maxHeight: 124)
+        }
+    }
+}
+
+struct ConnectionFailureSummary {
+    let title: LocalizedStringKey
+    let message: LocalizedStringKey?
+
+    init(_ failure: String) {
+        if failure.hasPrefix("Failed to resolve address: Invalid IP") ||
+            failure.hasPrefix("Failed to resolve address: Failed to parse port:") {
+            title = "Invalid server address"
+            message = "Check the server address and port, then try again."
+        } else if failure == String(localized: "Server connection timed out") || failure.contains("Connect(TsProto(Timeout(") {
+            title = "Connection timed out"
+            message = "The server didn’t respond. Check the server address, port, and network, then try again."
+        } else {
+            title = "Connection failed"
+            message = nil
         }
     }
 }

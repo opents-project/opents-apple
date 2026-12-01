@@ -364,6 +364,28 @@
         }
       }
     },
+    "Invalid server address": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器地址格式不正确"
+          }
+        }
+      }
+    },
+    "Check the server address and port, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查服务器地址和端口后重试。"
+          }
+        }
+      }
+    },
     "The server didn’t respond. Check the server address, port, and network, then try again.": {
       "extractionState": "manual",
       "localizations": {
