@@ -9,8 +9,6 @@ struct MobileConnectionsHome: View {
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
-    @State private var bookmarkEdit: BookmarkEdit?
-    @State private var bookmarkOrderMode: EditMode = .inactive
 
     private enum Utility: String, Identifiable {
         case microphone, identities, contacts, diagnostics, bookmarks
@@ -49,10 +47,7 @@ struct MobileConnectionsHome: View {
                 NavigationStack { homeList(showsBookmarks: true) }
             }
         }
-        .sheet(item: $utility, onDismiss: {
-            bookmarkEdit = nil
-            bookmarkOrderMode = .inactive
-        }, content: utilitySheet)
+        .sheet(item: $utility, content: utilitySheet)
     }
 
     private func bookmarks(inSidebar: Bool = false) -> some View {
@@ -163,37 +158,7 @@ struct MobileConnectionsHome: View {
         case .identities: IdentityImportView(selectedUID: $model.selectedIdentityUID)
         case .contacts: LocalContactsView()
         case .diagnostics: ClientDiagnosticsView()
-        case .bookmarks:
-            NavigationStack {
-                List {
-                    BookmarkSection(address: $model.address, nickname: $model.nickname,
-                                    identityUID: $model.selectedIdentityUID, login: $model.login,
-                                    openEditor: { bookmarkEdit = $0 })
-                }
-                .listStyle(.insetGrouped)
-                .navigationTitle("Manage bookmarks")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        if !bookmarkOrderMode.isEditing { Button("Done") { self.utility = nil } }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        let title: LocalizedStringKey = bookmarkOrderMode.isEditing ? "Done" : "Reorder"
-                        Button(title) {
-                            withAnimation { bookmarkOrderMode = bookmarkOrderMode.isEditing ? .inactive : .active }
-                        }
-                    }
-                }
-                .environment(\.editMode, $bookmarkOrderMode)
-                .navigationDestination(isPresented: Binding(
-                    get: { bookmarkEdit != nil }, set: { if !$0 { bookmarkEdit = nil } }
-                )) {
-                    if let edit = bookmarkEdit {
-                        BookmarkEditor(draft: edit.bookmark, login: edit.login)
-                            .navigationBarBackButtonHidden()
-                    }
-                }
-            }
+        case .bookmarks: BookmarkManager(model: model)
         #if DEBUG
         case .offlineFiles: OfflineFilesView()
         case .offlineLog: OfflineServerLogView()
