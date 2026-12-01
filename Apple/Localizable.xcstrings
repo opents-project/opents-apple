@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Date unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日期不详"
+          }
+        }
+      }
+    },
     "Incorrect server password": {
       "extractionState": "manual",
       "localizations": {

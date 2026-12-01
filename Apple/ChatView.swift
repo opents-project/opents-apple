@@ -295,13 +295,36 @@ private struct ChatTranscriptRows: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 8) {
-            ForEach(lines) { line in
+            ForEach(Array(zip(lines.indices, lines)), id: \.1.id) { index, line in
+                if beginsDay(at: index) {
+                    Group {
+                        if let receivedAt = line.receivedAt { Text(receivedAt, style: .date) }
+                        else { Text("Date unknown") }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: line.sender).font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Text(verbatim: line.sender)
+                        if let receivedAt = line.receivedAt { Text(receivedAt, style: .time) }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func beginsDay(at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        switch (lines[index - 1].receivedAt, lines[index].receivedAt) {
+        case let (previous?, current?): return !Calendar.current.isDate(previous, inSameDayAs: current)
+        case (nil, nil): return false
+        default: return true
+        }
     }
 }
