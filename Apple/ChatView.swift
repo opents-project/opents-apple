@@ -87,7 +87,7 @@ struct ChatView: View {
                 .lineLimit(1).truncationMode(.middle)
         }
         .accessibilityLabel("Chat destination")
-        .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
+        .accessibilityValue(Text("\(Text(recipientLabel)), \(model.unreadChatCount) unread messages"))
     }
 
     private func conversationButtons(_ conversations: [ChatConversation]) -> some View {
@@ -98,9 +98,14 @@ struct ChatView: View {
         }
     }
 
-    private func destinationTitle(_ title: Text, conversation: ChatConversation?) -> Text {
+    private func destinationTitle(_ title: Text, conversation: ChatConversation?) -> some View {
         let count = conversation.map { model.chat[$0].unread } ?? 0
-        return count > 0 ? Text("\(title) (\(count))") : title
+        let label = count > 0 ? Text("\(title) (\(count))") : title
+        return Group {
+            if scope == conversation { Label { label } icon: { Image(systemName: "checkmark") } }
+            else { label }
+        }
+        .accessibilityAddTraits(scope == conversation ? .isSelected : [])
     }
 
     private func destinationTitle(_ label: some View, count: Int) -> some View {
