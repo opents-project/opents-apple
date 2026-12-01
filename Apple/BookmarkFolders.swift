@@ -5,11 +5,29 @@ struct BookmarkFolder: Identifiable, Codable, Equatable {
     var name: String
 }
 
+enum BookmarkRootEntry: Identifiable {
+    enum ID: Hashable, Codable {
+        case bookmark(UUID)
+        case folder(UUID)
+    }
+
+    case bookmark(ServerBookmark)
+    case folder(BookmarkFolder)
+
+    var id: ID {
+        switch self {
+        case .bookmark(let bookmark): .bookmark(bookmark.id)
+        case .folder(let folder): .folder(folder.id)
+        }
+    }
+}
+
 struct BookmarkFolders: Codable {
     static let storageKey = "serverBookmarkFolders.v1"
 
     private(set) var entries: [BookmarkFolder] = []
     private var assignments: [UUID: BookmarkFolder.ID] = [:]
+    private var rootOrder: [BookmarkRootEntry.ID]?
 
     static func saved(from data: Data) -> Self {
         (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
@@ -20,6 +38,18 @@ struct BookmarkFolders: Codable {
         return Dictionary(grouping: bookmarks) { bookmark in
             assignments[bookmark.id].flatMap { folderIDs.contains($0) ? $0 : nil }
         }
+    }
+
+    func rootEntries(ungrouped: [ServerBookmark]) -> [BookmarkRootEntry] {
+        let current = ungrouped.map(BookmarkRootEntry.bookmark) + entries.map(BookmarkRootEntry.folder)
+        guard let rootOrder else { return current }
+        var remaining = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = rootOrder.compactMap { remaining.removeValue(forKey: $0) }
+        return ordered + current.filter { remaining[$0.id] != nil }
+    }
+
+    mutating func reorderRoot(_ order: [BookmarkRootEntry.ID]) {
+        rootOrder = order
     }
 
     mutating func saveName(_ name: String, for folderID: BookmarkFolder.ID?) {
@@ -38,11 +68,18 @@ struct BookmarkFolders: Codable {
         if let folderID, !entries.contains(where: { $0.id == folderID }) { return false }
         guard assignments[bookmarkID] != folderID else { return false }
         assignments[bookmarkID] = folderID
+        if folderID != nil { rootOrder?.removeAll { $0 == .bookmark(bookmarkID) } }
         return true
+    }
+
+    mutating func removeBookmark(_ bookmarkID: ServerBookmark.ID) {
+        assignments[bookmarkID] = nil
+        rootOrder?.removeAll { $0 == .bookmark(bookmarkID) }
     }
 
     mutating func remove(_ folderID: BookmarkFolder.ID) {
         entries.removeAll { $0.id == folderID }
         assignments = assignments.filter { $0.value != folderID }
+        rootOrder?.removeAll { $0 == .folder(folderID) }
     }
 }

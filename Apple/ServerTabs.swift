@@ -522,8 +522,8 @@ struct ServerConnectionSheet: View {
     @ObservedObject var tabs: ServerTabs
     @State private var managingIdentities = false
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
-    @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
     @State private var savesBookmark = false
+    @State private var bookmarkName = ""
     @State private var formError: String?
 
     private var canConnect: Bool {
@@ -593,10 +593,6 @@ struct ServerConnectionSheet: View {
     #endif
 
     @ViewBuilder private var connectionFields: some View {
-        if !ServerBookmark.saved(from: bookmarkData).isEmpty || !BookmarkFolders.saved(from: folderData).entries.isEmpty {
-            BookmarkSection(address: $draft.address, nickname: $draft.nickname, identityUID: $draft.identityUID,
-                            login: $draft.login, connect: loadBookmark, showsManagementActions: false)
-        }
         Section {
             ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $draft.login,
                                    title: "Address or invite link", label: "Server address")
@@ -615,16 +611,14 @@ struct ServerConnectionSheet: View {
         }
         Section {
             Toggle("Save as bookmark", isOn: $savesBookmark)
+            if savesBookmark {
+                LabeledContent("Bookmark name") {
+                    TextField("Bookmark name", text: $bookmarkName, prompt: Text(verbatim: draft.address))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                }
+            }
             if let formError { Text(verbatim: formError).foregroundStyle(.red) }
-        }
-    }
-
-    private func loadBookmark(_ bookmark: ServerBookmark) {
-        do {
-            try draft.load(bookmark)
-            formError = nil
-        } catch {
-            formError = error.localizedDescription
         }
     }
 
@@ -633,10 +627,12 @@ struct ServerConnectionSheet: View {
         formError = nil
         if savesBookmark {
             do {
-                bookmarkData = try ServerBookmark.addingConnection(address: draft.address, nickname: draft.nickname,
-                                                                   identityUID: draft.identityUID, login: draft.login,
+                bookmarkData = try ServerBookmark.addingConnection(name: bookmarkName, address: draft.address,
+                                                                   nickname: draft.nickname, identityUID: draft.identityUID,
+                                                                   login: draft.login,
                                                                    to: bookmarkData)
                 savesBookmark = false
+                bookmarkName = ""
             } catch {
                 formError = error.localizedDescription
                 return

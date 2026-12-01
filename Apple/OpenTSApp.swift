@@ -6,8 +6,6 @@ struct OpenTSApp: App {
     #if os(macOS)
     @StateObject private var updater = AppUpdater()
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
-    @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
-    @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     #endif
 
     var body: some Scene {
@@ -35,20 +33,7 @@ struct OpenTSApp: App {
                     .disabled(!tabs.hasActiveConnection)
             }
             CommandMenu("Bookmarks") {
-                let bookmarks = ServerBookmark.saved(from: bookmarkData)
-                let folders = BookmarkFolders.saved(from: bookmarkFolderData)
-                let grouped = folders.groupedBookmarks(bookmarks)
-                if bookmarks.isEmpty && folders.entries.isEmpty { Button("No Bookmarks") {}.disabled(true) }
-                bookmarkCommands(grouped[nil, default: []])
-                ForEach(folders.entries) { folder in
-                    Menu {
-                        let members = grouped[folder.id, default: []]
-                        if members.isEmpty { Button("No Bookmarks") {}.disabled(true) }
-                        bookmarkCommands(members)
-                    } label: {
-                        Text(verbatim: folder.name)
-                    }
-                }
+                BookmarkConnectionMenuItems(connect: tabs.connect(to:))
             }
             ServerToolCommands(tabs: tabs)
         }
@@ -87,12 +72,6 @@ struct OpenTSApp: App {
     #if os(macOS)
     private func channelSpacingChoice(_ choice: ChannelTreeDensity) -> Binding<Bool> {
         Binding(get: { channelTreeDensity == choice }, set: { _ in channelTreeDensity = choice })
-    }
-
-    private func bookmarkCommands(_ bookmarks: [ServerBookmark]) -> some View {
-        ForEach(bookmarks) { bookmark in
-            Button { tabs.connect(to: bookmark) } label: { Text(verbatim: bookmark.name) }
-        }
     }
     #endif
 }

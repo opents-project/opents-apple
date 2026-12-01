@@ -1237,6 +1237,13 @@ struct ConnectedServerView: View {
     @ViewBuilder private func moreActions(includesAwayStatus: Bool = true) -> some View {
         Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
         if includesAwayStatus { awayStatusButton() }
+        #if os(iOS)
+        if let mobileTabs {
+            Menu("Bookmarks", systemImage: "bookmark") {
+                BookmarkConnectionMenuItems(connect: mobileTabs.connect(to:))
+            }
+        }
+        #endif
         Button("Change Nickname", systemImage: "pencil", action: editNickname)
             .disabled(!canEditSelf)
         selfTalkPowerAction

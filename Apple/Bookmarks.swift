@@ -61,9 +61,9 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
         (try? JSONDecoder().decode([Self].self, from: data)) ?? []
     }
 
-    static func addingConnection(address: String, nickname: String, identityUID: String?,
+    static func addingConnection(name: String, address: String, nickname: String, identityUID: String?,
                                  login: ConnectionLogin, to data: Data) throws -> Data {
-        let bookmark = Self(name: "", address: address, nickname: nickname,
+        let bookmark = Self(name: name, address: address, nickname: nickname,
                             identity: .init(uid: identityUID)).normalized
         return try updatedData(for: bookmark, login: login.withoutInvitePrivilegeKey, in: data) {
             try BookmarkPasswordStore().save($0, for: $1)
@@ -86,6 +86,41 @@ struct BookmarkEdit: Identifiable {
     var id: UUID { bookmark.id }
 }
 
+struct BookmarkConnectionMenuItems: View {
+    let connect: (ServerBookmark) -> Void
+    @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
+    @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
+
+    var body: some View {
+        let bookmarks = ServerBookmark.saved(from: bookmarkData)
+        let folders = BookmarkFolders.saved(from: folderData)
+        let grouped = folders.groupedBookmarks(bookmarks)
+        if bookmarks.isEmpty && folders.entries.isEmpty { noBookmarks }
+        ForEach(folders.rootEntries(ungrouped: grouped[nil, default: []])) { entry in
+            switch entry {
+            case .bookmark(let bookmark):
+                bookmarkButton(bookmark)
+            case .folder(let folder):
+                Menu {
+                    let members = grouped[folder.id, default: []]
+                    if members.isEmpty { noBookmarks }
+                    ForEach(members) { bookmarkButton($0) }
+                } label: {
+                    Text(verbatim: folder.name)
+                }
+            }
+        }
+    }
+
+    private var noBookmarks: some View {
+        Button("No Bookmarks") {}.disabled(true)
+    }
+
+    private func bookmarkButton(_ bookmark: ServerBookmark) -> some View {
+        Button { connect(bookmark) } label: { Text(verbatim: bookmark.name) }
+    }
+}
+
 struct BookmarkSection: View {
     @Binding var address: String
     @Binding var nickname: String
@@ -93,6 +128,7 @@ struct BookmarkSection: View {
     @Binding var login: ConnectionLogin
     var connect: ((ServerBookmark) -> Void)? = nil
     var showsManagementActions = true
+    var inSidebar = false
     var selectedBookmarkID: ServerBookmark.ID? = nil
     var activate: ((ServerBookmark) -> Void)? = nil
     var openEditor: ((BookmarkEdit) -> Void)? = nil
@@ -105,6 +141,20 @@ struct BookmarkSection: View {
     @State private var folderName = ""
     @State private var folderToDelete: BookmarkFolder?
     @State private var failure: String?
+    #if os(iOS)
+    @Environment(\.editMode) private var editMode
+    @State private var sortingFolderID: BookmarkFolder.ID?
+
+    private var sorting: Bool { openEditor != nil && editMode?.wrappedValue.isEditing == true }
+    #endif
+
+    private var showsRowOptions: Bool {
+        #if os(iOS)
+        showsManagementActions && !sorting
+        #else
+        true
+        #endif
+    }
 
     private var bookmarks: [ServerBookmark] {
         ServerBookmark.saved(from: data)
@@ -113,22 +163,24 @@ struct BookmarkSection: View {
     var body: some View {
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
-        Section("Bookmarks") {
-            ForEach(grouped[nil, default: []]) { bookmark in
-                bookmarkRow(bookmark, in: nil, folders: folders.entries)
+        let root = folders.rootEntries(ungrouped: grouped[nil, default: []])
+        Group {
+            #if os(iOS)
+            if sorting {
+                sortingRows(root, grouped: grouped, folders: folders.entries)
+            } else {
+                bookmarkList(root, grouped: grouped, folders: folders.entries)
             }
-            ForEach(folders.entries) { folder in
-                folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders.entries)
-            }
-            if showsManagementActions {
-                Button("Add Bookmark", systemImage: "bookmark.badge.plus") {
-                    let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
-                                                  identity: .init(uid: identityUID))
-                    edit(bookmark, login: login.withoutInvitePrivilegeKey)
-                }
-                Button("New Folder", systemImage: "folder.badge.plus") { editFolderName(nil) }
-            }
+            #else
+            bookmarkList(root, grouped: grouped, folders: folders.entries)
+            #endif
         }
+        #if os(iOS)
+        .onChange(of: sorting) { _, active in
+            sortingFolderID = active && expandedFolders.count == 1 ? expandedFolders.first : nil
+        }
+        .listSectionSeparator(inSidebar ? .hidden : .automatic)
+        #endif
         .sheet(item: $editing) { edit in
             NavigationStack {
                 BookmarkEditor(draft: edit.bookmark, login: edit.login)
@@ -164,35 +216,192 @@ struct BookmarkSection: View {
         }
     }
 
+    private func bookmarkList(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
+                              folders: [BookmarkFolder]) -> some View {
+        Section {
+            ForEach(root) { entry in
+                switch entry {
+                case .bookmark(let bookmark):
+                    bookmarkRow(bookmark, in: nil, folders: folders)
+                case .folder(let folder):
+                    folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders)
+                }
+            }
+            if showsManagementActions {
+                managementButton("Add Bookmark", symbol: "bookmark") {
+                    let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
+                                                  identity: .init(uid: identityUID))
+                    edit(bookmark, login: login.withoutInvitePrivilegeKey)
+                }
+                managementButton("New Folder", symbol: "folder") { editFolderName(nil) }
+            }
+        } header: {
+            if openEditor == nil { Text("Bookmarks") }
+        }
+    }
+
+    #if os(iOS)
+    @ViewBuilder private func sortingRows(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
+                                          folders: [BookmarkFolder]) -> some View {
+        if let folder = folders.first(where: { $0.id == sortingFolderID }) {
+            Section {
+                Button("Bookmarks", systemImage: "chevron.left") { sortingFolderID = nil }
+                let members = grouped[folder.id, default: []]
+                if members.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
+                bookmarkRows(members, in: folder.id, folders: folders)
+            } header: {
+                Text(verbatim: folder.name)
+            }
+        } else {
+            Section {
+                ForEach(root) { entry in
+                    sortingRow(entry)
+                }
+                .onMove { source, destination in
+                    var ordered = root.map(\.id)
+                    ordered.move(fromOffsets: source, toOffset: destination)
+                    updateFolders { $0.reorderRoot(ordered) }
+                }
+            }
+        }
+    }
+
+    private func sortingRow(_ entry: BookmarkRootEntry) -> some View {
+        Button {
+            switch entry {
+            case .bookmark(let bookmark): editBookmark(bookmark)
+            case .folder(let folder): sortingFolderID = folder.id
+            }
+        } label: {
+            HStack {
+                switch entry {
+                case .bookmark(let bookmark):
+                    mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
+                case .folder(let folder):
+                    mobileRowLabel(Text(verbatim: folder.name), symbol: "folder")
+                }
+                Spacer(minLength: 0)
+                if case .folder = entry {
+                    mobileChevron
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
+
     private func folderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder]) -> some View {
         DisclosureGroup(isExpanded: Binding(
             get: { expandedFolders.contains(folder.id) },
             set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } }
         )) {
             if bookmarks.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
-            ForEach(bookmarks) { bookmark in
-                bookmarkRow(bookmark, in: folder.id, folders: folders)
-            }
+            bookmarkRows(bookmarks, in: folder.id, folders: folders)
         } label: {
             HStack {
+                #if os(iOS)
+                mobileRowLabel(Text(verbatim: folder.name), symbol: "folder")
+                #else
                 Label { Text(verbatim: folder.name) } icon: { Image(systemName: "folder") }
+                #endif
                 Spacer()
-                Menu {
-                    Button("Rename Folder", systemImage: "pencil") { editFolderName(folder) }
-                    Button("Delete Folder", systemImage: "trash", role: .destructive) { folderToDelete = folder }
-                } label: {
-                    Label("Folder options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                if showsRowOptions {
+                    rowOptions("Folder options") {
+                        Button("Rename Folder", systemImage: "pencil") { editFolderName(folder) }
+                        Button("Delete Folder", systemImage: "trash", role: .destructive) { folderToDelete = folder }
+                    }
                 }
             }
         }
+        #if os(iOS)
+        .listRowSeparator(inSidebar ? .hidden : .automatic)
+        #endif
+    }
+
+    private func rowOptions<Actions: View>(_ title: LocalizedStringKey,
+                                           @ViewBuilder actions: () -> Actions) -> some View {
+        Menu(content: actions) {
+            Label(title, systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        #if os(iOS)
+        .buttonStyle(.borderless)
+        #endif
+    }
+
+    #if os(iOS)
+    private var mobileChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.primary)
+            .accessibilityHidden(true)
+    }
+
+    private func mobileRowLabel(_ title: Text, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 36, height: 36)
+                .background(inSidebar ? .clear : Color.accentColor.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            title
+        }
+    }
+    #endif
+
+    private func managementButton(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            #if os(iOS)
+            mobileRowLabel(Text(title), symbol: symbol)
+            #else
+            Label(title, systemImage: symbol)
+            #endif
+        }
+    }
+
+    private func bookmarkRows(_ members: [ServerBookmark], in folderID: BookmarkFolder.ID?,
+                              folders: [BookmarkFolder]) -> some View {
+        ForEach(members) { bookmark in
+            bookmarkRow(bookmark, in: folderID, folders: folders)
+        }
+        .onMove(perform: openEditor == nil ? nil : { source, destination in
+            reorderBookmarks(members, from: source, to: destination)
+        })
     }
 
     @ViewBuilder
     private func bookmarkRow(
         _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
     ) -> some View {
-        if let connect {
-            Button { connect(bookmark) } label: {
+        if let open = connect ?? (openEditor == nil ? nil : editBookmark) {
+            #if os(iOS)
+            HStack(spacing: 8) {
+                Button { open(bookmark) } label: {
+                    mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if showsRowOptions {
+                    rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
+                }
+                if !sorting {
+                    mobileChevron
+                        .frame(minWidth: 12, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture { open(bookmark) }
+                }
+            }
+            .listRowSeparator(inSidebar ? .hidden : .automatic)
+            #else
+            Button { open(bookmark) } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "server.rack")
                         .foregroundStyle(Color.accentColor)
@@ -201,27 +410,17 @@ struct BookmarkSection: View {
                         .accessibilityHidden(true)
                     Text(verbatim: bookmark.name)
                     Spacer(minLength: 4)
-                    #if os(iOS)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                    #endif
                 }
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            #if os(macOS)
             .accessibilityAddTraits(selectedBookmarkID == bookmark.id ? .isSelected : [])
             .listRowBackground(RoundedRectangle(cornerRadius: 6)
                 .fill(selectedBookmarkID == bookmark.id ? Color.accentColor.opacity(0.18) : .clear))
             .simultaneousGesture(TapGesture(count: 2).onEnded { activate?(bookmark) },
                                  including: activate == nil ? .none : .all)
-            #endif
             .contextMenu { bookmarkActions(bookmark, in: folderID, folders: folders) }
+            #endif
         } else {
             HStack {
                 Button {
@@ -243,10 +442,10 @@ struct BookmarkSection: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Menu {
-                    bookmarkActions(bookmark, in: folderID, folders: folders)
-                } label: {
-                    Label("Bookmark options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                if showsRowOptions {
+                    rowOptions("Bookmark options") {
+                        bookmarkActions(bookmark, in: folderID, folders: folders)
+                    }
                 }
             }
         }
@@ -256,13 +455,7 @@ struct BookmarkSection: View {
     private func bookmarkActions(
         _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
     ) -> some View {
-        Button("Edit Bookmark") {
-            perform {
-                var draft = bookmark
-                if draft.identity == nil { draft.identity = .init(uid: identityUID) }
-                edit(draft, login: try bookmark.login(allowMissingPasswords: true))
-            }
-        }
+        Button("Edit Bookmark", systemImage: "pencil") { editBookmark(bookmark) }
         if !folders.isEmpty {
             Menu("Move to Folder", systemImage: "folder") {
                 if folderID != nil {
@@ -277,6 +470,14 @@ struct BookmarkSection: View {
             }
         }
         Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
+    }
+
+    private func editBookmark(_ bookmark: ServerBookmark) {
+        perform {
+            var draft = bookmark
+            if draft.identity == nil { draft.identity = .init(uid: identityUID) }
+            edit(draft, login: try bookmark.login(allowMissingPasswords: true))
+        }
     }
 
     private func edit(_ bookmark: ServerBookmark, login: ConnectionLogin) {
@@ -302,14 +503,25 @@ struct BookmarkSection: View {
         }
     }
 
+    private func reorderBookmarks(_ members: [ServerBookmark], from source: IndexSet, to destination: Int) {
+        perform {
+            var ordered = members
+            ordered.move(fromOffsets: source, toOffset: destination)
+            let memberIDs = Set(members.map(\.id))
+            var next = ordered.makeIterator()
+            data = try JSONEncoder().encode(bookmarks.map { memberIDs.contains($0.id) ? next.next() ?? $0 : $0 })
+        }
+    }
+
     private func deleteBookmark(_ bookmark: ServerBookmark) {
         perform {
             let encoded = try JSONEncoder().encode(bookmarks.filter { $0.id != bookmark.id })
             var folders = BookmarkFolders.saved(from: folderData)
-            let updatedFolders = folders.move(bookmark.id, to: nil) ? try JSONEncoder().encode(folders) : nil
+            folders.removeBookmark(bookmark.id)
+            let updatedFolders = try JSONEncoder().encode(folders)
             if bookmark.hasPasswords == true { try BookmarkPasswordStore().remove(bookmark.id) }
             data = encoded
-            if let updatedFolders { folderData = updatedFolders }
+            folderData = updatedFolders
         }
     }
 

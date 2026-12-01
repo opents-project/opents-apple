@@ -8,7 +8,7 @@ struct MobileConnectionsHome: View {
     @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
     @State private var bookmarkEdit: BookmarkEdit?
-    @State private var pendingBookmark: ServerBookmark?
+    @State private var bookmarkOrderMode: EditMode = .inactive
 
     private enum Utility: String, Identifiable {
         case microphone, identities, contacts, diagnostics, bookmarks
@@ -52,7 +52,10 @@ struct MobileConnectionsHome: View {
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(.large)
         .mobileAxisToolbar { vertical in homeActions(vertical: vertical) }
-        .sheet(item: $utility, onDismiss: utilityDismissed, content: utilitySheet)
+        .sheet(item: $utility, onDismiss: {
+            bookmarkEdit = nil
+            bookmarkOrderMode = .inactive
+        }, content: utilitySheet)
     }
 
     @ToolbarContentBuilder private func homeActions(vertical: Bool) -> some ToolbarContent {
@@ -86,14 +89,6 @@ struct MobileConnectionsHome: View {
         Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
     }
 
-    private func utilityDismissed() {
-        bookmarkEdit = nil
-        if let bookmark = pendingBookmark {
-            pendingBookmark = nil
-            tabs.connect(to: bookmark)
-        }
-    }
-
     private var bookmarksButton: some View {
         Button("Manage bookmarks", systemImage: "bookmark") { utility = .bookmarks }
     }
@@ -124,20 +119,26 @@ struct MobileConnectionsHome: View {
         case .diagnostics: ClientDiagnosticsView()
         case .bookmarks:
             NavigationStack {
-                Form {
+                List {
                     BookmarkSection(address: $model.address, nickname: $model.nickname,
-                                    identityUID: $model.selectedIdentityUID, login: $model.login, connect: { bookmark in
-                        pendingBookmark = bookmark
-                        self.utility = nil
-                    }, openEditor: { bookmarkEdit = $0 })
+                                    identityUID: $model.selectedIdentityUID, login: $model.login,
+                                    openEditor: { bookmarkEdit = $0 })
                 }
-                .navigationTitle("Bookmarks")
+                .listStyle(.insetGrouped)
+                .navigationTitle("Manage bookmarks")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { self.utility = nil }
+                        if !bookmarkOrderMode.isEditing { Button("Done") { self.utility = nil } }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        let title: LocalizedStringKey = bookmarkOrderMode.isEditing ? "Done" : "Reorder"
+                        Button(title) {
+                            withAnimation { bookmarkOrderMode = bookmarkOrderMode.isEditing ? .inactive : .active }
+                        }
                     }
                 }
+                .environment(\.editMode, $bookmarkOrderMode)
                 .navigationDestination(isPresented: Binding(
                     get: { bookmarkEdit != nil }, set: { if !$0 { bookmarkEdit = nil } }
                 )) {
