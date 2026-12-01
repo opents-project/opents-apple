@@ -16,6 +16,7 @@ final class ServerTabs: ObservableObject {
         var nickname: String
         var identityUID: String?
         var login: ConnectionLogin
+        var replacesSource = false
     }
 
     @Published private(set) var entries: [Tab]
@@ -114,12 +115,20 @@ final class ServerTabs: ObservableObject {
     }
 
     func connect(_ draft: Connection, replacingCurrent: Bool = false) {
+        var draft = draft
+        draft.replacesSource = replacingCurrent && draft.canReplace
+        startAttempt(draft)
+    }
+
+    func retryConnection() {
+        guard let draft = connection else { return }
+        startAttempt(draft)
+    }
+
+    private func startAttempt(_ draft: Connection) {
         guard connection?.id == draft.id, connectionAttempt?.active != true else { return }
         connection = draft
         cancelConnectionAttempt()
-        if replacingCurrent, selected.id == draft.sourceID, selected.model.active, draft.canReplace {
-            disconnect(selected.model)
-        }
         let model = ServerModel()
         model.setTabSelected(false)
         model.address = draft.address
@@ -132,18 +141,19 @@ final class ServerTabs: ObservableObject {
             Task { @MainActor in
                 guard let self, let model, self.connectionAttempt === model,
                       self.connection?.id == draftID, model.active, !model.server.isEmpty else { return }
-                self.finishConnection(model)
+                self.finishConnection(model, replacing: draft.replacesSource ? draft.sourceID : nil)
             }
         }
         startConnection(model)
     }
 
-    private func finishConnection(_ model: ServerModel) {
+    private func finishConnection(_ model: ServerModel, replacing sourceID: Tab.ID?) {
         let tab = Tab(model: model)
         let inactiveTabs = entries.filter { !$0.model.active }
         entries.append(tab)
         observe(tab)
         select(tab)
+        if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
         inactiveTabs.forEach { observers[$0.id] = nil }
         entries.removeAll { !$0.model.active }
         connectionAttempt = nil
@@ -338,8 +348,8 @@ private struct ServerConnectionPresentation: ViewModifier {
             .accessibilityHidden(showsStatusOverlay)
             .overlay {
                 #if os(iOS)
-                if showsStatusOverlay, let draft = tabs.connection, let attempt = tabs.connectionAttempt {
-                    ConnectionAttemptView(model: attempt, showsInlineOverlay: true, retry: { tabs.connect(draft) },
+                if showsStatusOverlay, let attempt = tabs.connectionAttempt {
+                    ConnectionAttemptView(model: attempt, showsInlineOverlay: true, retry: tabs.retryConnection,
                                           edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
                 }
                 #endif
@@ -538,7 +548,7 @@ struct ServerConnectionSheet: View {
     var body: some View {
         Group {
             if let attempt = tabs.connectionAttempt {
-                ConnectionAttemptView(model: attempt, retry: { tabs.connect(draft) },
+                ConnectionAttemptView(model: attempt, retry: tabs.retryConnection,
                                       edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
                     .interactiveDismissDisabled()
             } else {
