@@ -243,10 +243,11 @@ struct BookmarkSection: View {
     var selectedBookmarkID: ServerBookmark.ID? = nil
     var activate: ((ServerBookmark) -> Void)? = nil
     var openEditor: ((BookmarkEdit) -> Void)? = nil
+    var folderExpansion: Binding<Set<BookmarkFolder.ID>>? = nil
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
     @State private var editing: BookmarkEdit?
-    @State private var expandedFolders: Set<BookmarkFolder.ID> = []
+    @State private var localExpandedFolders: Set<BookmarkFolder.ID> = []
     @State private var editingFolderName = false
     @State private var folderToRename: BookmarkFolder?
     @State private var folderName = ""
@@ -261,6 +262,11 @@ struct BookmarkSection: View {
     @State private var orderFrames: [BookmarkRootEntry.ID: CGRect] = [:]
     @State private var dropPosition: BookmarkDropPosition?
     #endif
+
+    private var expandedFolders: Set<BookmarkFolder.ID> {
+        get { (folderExpansion ?? $localExpandedFolders).wrappedValue }
+        nonmutating set { (folderExpansion ?? $localExpandedFolders).wrappedValue = newValue }
+    }
 
     private var showsRowOptions: Bool {
         #if os(iOS)

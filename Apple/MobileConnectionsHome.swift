@@ -9,6 +9,7 @@ struct MobileConnectionsHome: View {
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
+    @State private var expandedFolders: Set<BookmarkFolder.ID> = []
 
     private enum Utility: String, Identifiable {
         case microphone, identities, contacts, diagnostics, bookmarks
@@ -53,7 +54,8 @@ struct MobileConnectionsHome: View {
     private func bookmarks(inSidebar: Bool = false) -> some View {
         BookmarkSection(address: $model.address, nickname: $model.nickname,
                         identityUID: $model.selectedIdentityUID, login: $model.login,
-                        connect: tabs.connect(to:), showsManagementActions: false, inSidebar: inSidebar)
+                        connect: tabs.connect(to:), showsManagementActions: false, inSidebar: inSidebar,
+                        folderExpansion: $expandedFolders)
     }
 
     private func homeList(showsBookmarks: Bool) -> some View {
