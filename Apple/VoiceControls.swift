@@ -149,7 +149,6 @@ struct VoiceControls: View {
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
-    @State private var showingProfiles = false
     @State private var showingRecording = false
     #if os(macOS)
     @State private var audioPopover: AudioPopover?
@@ -204,7 +203,6 @@ struct VoiceControls: View {
             }
         }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
-        .sheet(isPresented: $showingProfiles) { CaptureProfilesView(audio: audio) }
         .sheet(isPresented: $showingRecording) {
             VoiceRecordingView(audio: audio) {
                 guard let session = model.connectedSession, let channel = model.currentChannel else { return }
@@ -214,7 +212,7 @@ struct VoiceControls: View {
         .popover(isPresented: $showingThreshold) {
             VStack(alignment: .leading) {
                 LabeledContent("Activation threshold", value: "\(Int(audio.threshold)) dBFS")
-                Slider(value: $audio.threshold, in: -70 ... -10, step: 1)
+                Slider(value: Binding(get: { audio.threshold }, set: audio.setThreshold), in: -70 ... -10, step: 1)
                     .accessibilityLabel("Activation threshold")
                     .disabled(audio.calibrating)
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
@@ -325,7 +323,6 @@ struct VoiceControls: View {
             Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
             if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
-            Button("Capture profiles", systemImage: "slider.horizontal.3") { showingProfiles = true }
             Divider()
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }

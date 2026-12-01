@@ -50,6 +50,15 @@ enum MacAudioDevicesCheck {
         routes.inventory = initial
         precondition(routes.bindings(microphone: true) == selected && routes.actual.isEmpty)
 
+        var serverA = MacDeviceSelection(store: store, serverKey: "A")
+        serverA.inventory = initial
+        precondition(serverA.preferred == routes.preferred)
+        serverA.choose(.input, uid: nil)
+        precondition(MacDeviceSelection(store: store, serverKey: "A").preferred == [.output: phones.uid])
+        precondition(MacDeviceSelection(store: store, serverKey: "B").preferred == routes.preferred)
+        serverA.choose(.input, uid: mic.uid)
+        precondition(MacDeviceSelection(store: store, serverKey: "A").preferred == routes.preferred)
+
         var unplugged = initial
         unplugged.devices[.output] = [speaker]
         precondition(routes.updateInventory(unplugged, microphone: true, outputActive: true))

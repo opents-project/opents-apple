@@ -22,30 +22,40 @@ struct DeviceBindingFailure: Error {
 
 struct MacDeviceSelection {
     private let store: UserDefaults
+    private let serverKey: String?
     private(set) var preferred: [DeviceSide: String] = [:]
     private(set) var savedNames: [DeviceSide: String] = [:]
     var inventory: DeviceInventory?
     var actual: [DeviceSide: MacAudioDevice] = [:]
 
-    init(store: UserDefaults = .standard) {
+    init(store: UserDefaults = .standard, serverKey: String? = nil) {
+        self.serverKey = serverKey
         self.store = store
         for side in DeviceSide.allCases {
-            let entry = store.dictionary(forKey: Self.key(side))
+            let entry = store.dictionary(forKey: key(side)) ?? store.dictionary(forKey: "audioDevice." + side.rawValue)
             preferred[side] = entry?["uid"] as? String
             savedNames[side] = entry?["name"] as? String
         }
     }
 
-    private static func key(_ side: DeviceSide) -> String { "audioDevice.\(side.rawValue)" }
+    private func key(_ side: DeviceSide) -> String {
+        if side == .input, let serverKey { return "audioDevice.input." + serverKey }
+        return "audioDevice." + side.rawValue
+    }
 
     mutating func choose(_ side: DeviceSide, uid: String?) {
-        let key = Self.key(side)
+        let key = key(side)
         if let uid {
             guard let device = inventory?.devices[side]?.first(where: { $0.uid == uid }) else { return }
             store.set(["uid": uid, "name": device.name], forKey: key)
             savedNames[side] = device.name
         } else {
-            store.removeObject(forKey: key)
+            if side == .input, serverKey != nil {
+                // An explicit system default overrides an older, app-wide input choice.
+                store.set([String: String](), forKey: key)
+            } else {
+                store.removeObject(forKey: key)
+            }
             savedNames[side] = nil
         }
         preferred[side] = uid

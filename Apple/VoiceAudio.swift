@@ -13,7 +13,7 @@ final class VoiceAudio: ObservableObject {
 
     @Published private(set) var captureMode = VoiceCaptureMode.pushToTalk
     var voiceActivated: Bool { captureMode == .voiceActivation }
-    @Published var threshold = -40.0 { didSet { updateTransmission() } }
+    @Published private(set) var threshold = -40.0
     @Published private(set) var continuousArmed = false
     @Published private(set) var calibrating = false
     @Published private(set) var calibrationFailed = false
@@ -62,10 +62,19 @@ final class VoiceAudio: ObservableObject {
             microphoneMuted = microphonePreferenceKey.map { UserDefaults.standard.bool(forKey: $0) } ?? false
             requestedOutput = true
         }
+        threshold = UserDefaults.standard.object(forKey: "voiceActivationThreshold.v1." + serverKey) as? Double ?? -40
         applyCaptureMode(.saved(for: serverKey))
         resumeMicrophone = !microphoneMuted && !voiceActivated && MicrophoneCapture.isAuthorized
         self.voice = voice
         if tabSelected { activateTabAudio() }
+    }
+
+    func setThreshold(_ value: Double) {
+        threshold = min(-10, max(-70, value))
+        if let serverKey {
+            UserDefaults.standard.set(threshold, forKey: "voiceActivationThreshold.v1." + serverKey)
+        }
+        updateTransmission()
     }
 
     func setCaptureMode(_ mode: VoiceCaptureMode) {
@@ -177,7 +186,7 @@ final class VoiceAudio: ObservableObject {
 
     private func activateTabAudio() {
         #if os(macOS)
-        devices = MacDeviceSelection()
+        devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
         deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
         #elseif os(iOS)
@@ -231,11 +240,12 @@ final class VoiceAudio: ObservableObject {
     }
 
     func handoffAudio(to target: VoiceAudio) {
+        var targetDevices = MacDeviceSelection(serverKey: target.serverKey)
         let targetMic = target.resumeMicrophone && MicrophoneCapture.isAuthorized
         guard tabSelected, !target.tabSelected, target.engine == nil,
               let engine, engine.isRunning, let player, let targetVoice = target.voice,
               installedTap == targetMic,
-              devices.preferred == MacDeviceSelection().preferred else { return }
+              devices.preferred == targetDevices.preferred else { return }
 
         // Stop submitting or playing the old connection before changing either route.
         tabSelected = false
@@ -259,7 +269,9 @@ final class VoiceAudio: ObservableObject {
         target.output = target.requestedOutput
         target.standardInput = standardInput
         target.message = standardInput ? String(localized: "Voice processing unavailable. Using standard microphone input.") : nil
-        target.devices = devices
+        targetDevices.inventory = devices.inventory
+        targetDevices.actual = devices.actual
+        target.devices = targetDevices
         target.captureRoute = captureRoute
         target.gate = CaptureGate()
         captureRoute?.replace(.init(voice: targetVoice, gate: target.gate, recordingFeed: target.recordingFeed))
@@ -442,7 +454,7 @@ final class VoiceAudio: ObservableObject {
             calibrating = false
             calibrationTask = nil
             calibrationFailed = result == nil
-            if let result { threshold = result }
+            if let result { setThreshold(result) }
             updateTransmission()
         }
     }
