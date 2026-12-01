@@ -17,23 +17,42 @@ struct MobileServerTabsView: View {
                     .zIndex(selected ? 1 : 0)
             }
         }
-        .sheet(item: $tabs.connection, onDismiss: tabs.presentPendingInvite) { draft in
-            ServerConnectionSheet(draft: draft, connect: tabs.connect)
-        }
+        .serverConnectionPresentation(tabs)
     }
 }
 
 extension View {
+    @ViewBuilder func mobileConnectionsSidebarWidth(in windowWidth: CGFloat, widePhoneWidth: CGFloat? = nil) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            navigationSplitViewColumnWidth(min(440, max(245, (windowWidth * 0.45).rounded())))
+        } else {
+            navigationSplitViewColumnWidth(min: widePhoneWidth.map { $0 * 0.55 } ?? 170,
+                                           ideal: widePhoneWidth.map { $0 * 0.565 } ?? 245,
+                                           max: widePhoneWidth.map { $0 * 0.58 } ?? 440)
+        }
+    }
+
+    @ViewBuilder func mobileAxisToolbar<Items: ToolbarContent>(
+        @ToolbarContentBuilder items: @escaping (Bool) -> Items
+    ) -> some View {
+        if #available(iOS 27.1, *) {
+            modifier(MobileAxisToolbar(items: items))
+        } else {
+            toolbar { items(false) }
+        }
+    }
+
     @ViewBuilder
-    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String = "", subtitle: String? = nil) -> some View {
+    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String = "",
+                                       subtitle: String? = nil,
+                                       alignsLeading: Bool = false) -> some View {
         if let tabs {
             if #available(iOS 27.1, *) {
-                modifier(AdaptiveConnectionToolbar(tabs: tabs, title: navigationTitle, subtitle: subtitle))
+                modifier(AdaptiveConnectionToolbar(tabs: tabs, title: navigationTitle, subtitle: subtitle,
+                                                   alignsLeading: alignsLeading))
             } else {
                 self.navigationTitle(navigationTitle).toolbar {
-                    ToolbarItem(placement: .principal) {
-                        MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
-                    }
+                    mobileConnectionTitle(tabs: tabs, subtitle: subtitle, alignsLeading: alignsLeading)
                 }
             }
         } else {
@@ -43,10 +62,36 @@ extension View {
 }
 
 @available(iOS 27.1, *)
+private struct MobileAxisToolbar<Items: ToolbarContent>: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+    let items: (Bool) -> Items
+
+    func body(content: Content) -> some View {
+        content.toolbar { items(verticalEdge != nil) }
+    }
+}
+
+@ToolbarContentBuilder
+private func mobileConnectionTitle(tabs: ServerTabs, subtitle: String?,
+                                   alignsLeading: Bool) -> some ToolbarContent {
+    if alignsLeading, #available(iOS 26.0, *) {
+        ToolbarItem(placement: .topBarLeading) {
+            MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    } else {
+        ToolbarItem(placement: alignsLeading ? .topBarLeading : .principal) {
+            MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
+        }
+    }
+}
+
+@available(iOS 27.1, *)
 private struct AdaptiveConnectionToolbar: ViewModifier {
     let tabs: ServerTabs
     let title: String
     let subtitle: String?
+    let alignsLeading: Bool
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
 
     func body(content: Content) -> some View {
@@ -60,9 +105,7 @@ private struct AdaptiveConnectionToolbar: ViewModifier {
                 }
         } else {
             content.navigationTitle(title).toolbar {
-                ToolbarItem(placement: .principal) {
-                    MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
-                }
+                mobileConnectionTitle(tabs: tabs, subtitle: subtitle, alignsLeading: alignsLeading)
             }
         }
     }
@@ -98,16 +141,15 @@ struct MobileServerConnectionMenu: View {
             Section {
                 Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
                 Button("Disconnect from Current", systemImage: "bolt.horizontal.circle") {
-                    selected.model.disconnect()
+                    tabs.disconnect(selected.model)
                 }
                 .disabled(!selected.model.active)
                 if tabs.entries.count > 1 {
                     Button("Disconnect from All", systemImage: "bolt.slash") { tabs.disconnectAll() }
                         .disabled(!tabs.hasActiveConnection)
-                    Button("Remove Connection", systemImage: "xmark", role: .destructive) { tabs.close(selected) }
                 }
             } header: {
-                if iconOnly { Text(verbatim: title) }
+                Text("Connections")
             }
         } label: {
             if iconOnly {
@@ -115,11 +157,10 @@ struct MobileServerConnectionMenu: View {
                     .accessibilityValue(Text(verbatim: title))
             } else {
                 HStack(spacing: 5) {
-                    VStack(spacing: 1) {
-                        Text(verbatim: title).font(.headline).lineLimit(1)
-                        if let subtitle, subtitle != title {
-                            Text(verbatim: subtitle).font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                        }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Connections").font(.headline)
+                        Text(verbatim: subtitle.flatMap { $0 == title ? nil : "\(title) · \($0)" } ?? title)
+                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
@@ -135,7 +176,6 @@ struct MobileServerConnectionMenu: View {
 
 struct MobileServerConnectionsSection: View {
     @ObservedObject var tabs: ServerTabs
-    var showsAudioControls = false
 
     var body: some View {
         Section {
@@ -147,7 +187,7 @@ struct MobileServerConnectionsSection: View {
                 Text("Connections")
                 Spacer()
                 Button("New Connection", systemImage: "plus") {
-                    tabs.requestConnection(forceNewTab: true)
+                    tabs.requestConnection()
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -193,22 +233,19 @@ struct MobileServerConnectionsSection: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(Text(model.reconnecting ? "Reconnecting…" : model.active ? "Connected" : "Disconnected"))
-            if showsAudioControls {
-                MobileConnectionAudioActions(audio: model.audio,
-                                             connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
-                                             reconnecting: model.reconnecting)
-            }
+            MobileConnectionAudioActions(audio: model.audio,
+                                         connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
+                                         reconnecting: model.reconnecting)
         }
-        .frame(minHeight: showsAudioControls ? 48 : 44)
+        .frame(minHeight: 48)
         .padding(.horizontal, 8)
         .listRowBackground(Capsule().fill(selected ? Color.accentColor.opacity(0.14) : Color.clear)
             .padding(.vertical, 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .selectionDisabled()
         .contextMenu {
-            Button("Disconnect", systemImage: "bolt.horizontal.circle", action: model.disconnect)
+            Button("Disconnect", systemImage: "bolt.horizontal.circle") { tabs.disconnect(model) }
                 .disabled(!model.active)
-            Button("Remove Connection", systemImage: "xmark", role: .destructive) { tabs.close(tab) }
         }
     }
 }

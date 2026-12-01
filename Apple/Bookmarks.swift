@@ -61,6 +61,15 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
         (try? JSONDecoder().decode([Self].self, from: data)) ?? []
     }
 
+    static func addingConnection(address: String, nickname: String, identityUID: String?,
+                                 login: ConnectionLogin, to data: Data) throws -> Data {
+        let bookmark = Self(name: "", address: address, nickname: nickname,
+                            identity: .init(uid: identityUID)).normalized
+        return try updatedData(for: bookmark, login: login.withoutInvitePrivilegeKey, in: data) {
+            try BookmarkPasswordStore().save($0, for: $1)
+        }
+    }
+
     var normalized: Self {
         var copy = self
         copy.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,26 +80,31 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
     }
 }
 
+struct BookmarkEdit: Identifiable {
+    let bookmark: ServerBookmark
+    let login: ConnectionLogin
+    var id: UUID { bookmark.id }
+}
+
 struct BookmarkSection: View {
     @Binding var address: String
     @Binding var nickname: String
     @Binding var identityUID: String?
     @Binding var login: ConnectionLogin
+    var connect: ((ServerBookmark) -> Void)? = nil
+    var showsManagementActions = true
+    var selectedBookmarkID: ServerBookmark.ID? = nil
+    var activate: ((ServerBookmark) -> Void)? = nil
+    var openEditor: ((BookmarkEdit) -> Void)? = nil
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
-    @State private var editing: Edit?
+    @State private var editing: BookmarkEdit?
     @State private var expandedFolders: Set<BookmarkFolder.ID> = []
     @State private var editingFolderName = false
     @State private var folderToRename: BookmarkFolder?
     @State private var folderName = ""
     @State private var folderToDelete: BookmarkFolder?
     @State private var failure: String?
-
-    private struct Edit: Identifiable {
-        var bookmark: ServerBookmark
-        var login: ConnectionLogin
-        var id: UUID { bookmark.id }
-    }
 
     private var bookmarks: [ServerBookmark] {
         ServerBookmark.saved(from: data)
@@ -106,20 +120,22 @@ struct BookmarkSection: View {
             ForEach(folders.entries) { folder in
                 folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders.entries)
             }
-            Button("Add Bookmark", systemImage: "bookmark.badge.plus") {
-                let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
-                                              identity: .init(uid: identityUID))
-                editing = Edit(bookmark: bookmark, login: login.withoutInvitePrivilegeKey)
+            if showsManagementActions {
+                Button("Add Bookmark", systemImage: "bookmark.badge.plus") {
+                    let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
+                                                  identity: .init(uid: identityUID))
+                    edit(bookmark, login: login.withoutInvitePrivilegeKey)
+                }
+                Button("New Folder", systemImage: "folder.badge.plus") { editFolderName(nil) }
             }
-            Button("New Folder", systemImage: "folder.badge.plus") { editFolderName(nil) }
         }
         .sheet(item: $editing) { edit in
-            BookmarkEditor(draft: edit.bookmark, login: edit.login) { result, options in
-                data = try ServerBookmark.updatedData(for: result, login: options, in: data) {
-                    try BookmarkPasswordStore().save($0, for: $1)
-                }
-                editing = nil
+            NavigationStack {
+                BookmarkEditor(draft: edit.bookmark, login: edit.login)
             }
+            #if os(macOS)
+            .frame(minWidth: 400, minHeight: 420)
+            #endif
         }
         .alert(folderToRename == nil ? String(localized: "New Folder") : String(localized: "Rename Folder"),
                isPresented: $editingFolderName) {
@@ -171,54 +187,104 @@ struct BookmarkSection: View {
         }
     }
 
+    @ViewBuilder
     private func bookmarkRow(
         _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
     ) -> some View {
-        HStack {
-            Button {
-                perform {
-                    let options = try bookmark.login()
-                    address = bookmark.address
-                    nickname = bookmark.nickname
-                    login = options
-                    if bookmark.identity != nil {
-                        identityUID = bookmark.connectionIdentity(fallingBackTo: identityUID)
-                    }
-                }
-            } label: {
-                VStack(alignment: .leading) {
+        if let connect {
+            Button { connect(bookmark) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "server.rack")
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 36, height: 36)
+                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                        .accessibilityHidden(true)
                     Text(verbatim: bookmark.name)
-                    Text(verbatim: "\(bookmark.nickname) · \(bookmark.address)")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    #if os(iOS)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                    #endif
                 }
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Spacer()
-            Menu {
-                Button("Edit Bookmark") {
+            #if os(macOS)
+            .accessibilityAddTraits(selectedBookmarkID == bookmark.id ? .isSelected : [])
+            .listRowBackground(RoundedRectangle(cornerRadius: 6)
+                .fill(selectedBookmarkID == bookmark.id ? Color.accentColor.opacity(0.18) : .clear))
+            .simultaneousGesture(TapGesture(count: 2).onEnded { activate?(bookmark) },
+                                 including: activate == nil ? .none : .all)
+            #endif
+            .contextMenu { bookmarkActions(bookmark, in: folderID, folders: folders) }
+        } else {
+            HStack {
+                Button {
                     perform {
-                        var draft = bookmark
-                        if draft.identity == nil { draft.identity = .init(uid: identityUID) }
-                        editing = Edit(bookmark: draft, login: try bookmark.login(allowMissingPasswords: true))
-                    }
-                }
-                if !folders.isEmpty {
-                    Menu("Move to Folder", systemImage: "folder") {
-                        if folderID != nil {
-                            Button("Ungrouped") { updateFolders { $0.move(bookmark.id, to: nil) } }
-                        }
-                        ForEach(folders.filter { $0.id != folderID }) { folder in
-                            Button {
-                                updateFolders { $0.move(bookmark.id, to: folder.id) }
-                                expandedFolders.insert(folder.id)
-                            } label: { Text(verbatim: folder.name) }
+                        let options = try bookmark.login()
+                        address = bookmark.address
+                        nickname = bookmark.nickname
+                        login = options
+                        if bookmark.identity != nil {
+                            identityUID = bookmark.connectionIdentity(fallingBackTo: identityUID)
                         }
                     }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(verbatim: bookmark.name)
+                        Text(verbatim: "\(bookmark.nickname) · \(bookmark.address)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
-            } label: {
-                Label("Bookmark options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                Spacer()
+                Menu {
+                    bookmarkActions(bookmark, in: folderID, folders: folders)
+                } label: {
+                    Label("Bookmark options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func bookmarkActions(
+        _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
+    ) -> some View {
+        Button("Edit Bookmark") {
+            perform {
+                var draft = bookmark
+                if draft.identity == nil { draft.identity = .init(uid: identityUID) }
+                edit(draft, login: try bookmark.login(allowMissingPasswords: true))
+            }
+        }
+        if !folders.isEmpty {
+            Menu("Move to Folder", systemImage: "folder") {
+                if folderID != nil {
+                    Button("Ungrouped") { updateFolders { $0.move(bookmark.id, to: nil) } }
+                }
+                ForEach(folders.filter { $0.id != folderID }) { folder in
+                    Button {
+                        updateFolders { $0.move(bookmark.id, to: folder.id) }
+                        expandedFolders.insert(folder.id)
+                    } label: { Text(verbatim: folder.name) }
+                }
+            }
+        }
+        Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
+    }
+
+    private func edit(_ bookmark: ServerBookmark, login: ConnectionLogin) {
+        let edit = BookmarkEdit(bookmark: bookmark, login: login)
+        if let openEditor {
+            openEditor(edit)
+        } else {
+            editing = edit
         }
     }
 
@@ -253,47 +319,50 @@ struct BookmarkSection: View {
     }
 }
 
-private struct BookmarkEditor: View {
+struct BookmarkEditor: View {
     @State var draft: ServerBookmark
     @State var login: ConnectionLogin
-    let save: (ServerBookmark, ConnectionLogin) throws -> Void
+    @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @State private var managingIdentities = false
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Bookmark name", text: $draft.name)
-                ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login,
-                                       usesPrivilegeKey: false)
-                TextField("Your nickname", text: $draft.nickname)
-                ConnectionLoginFields(login: $login)
-                Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
-                    .sheet(isPresented: $managingIdentities) {
-                        IdentityImportView(selectedUID: Binding(
-                            get: { draft.identity?.uid },
-                            set: { draft.identity = .init(uid: $0) }
-                        ))
-                    }
-                if let failure { Text(verbatim: failure).foregroundStyle(.red) }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Bookmark")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        do { try save(draft.normalized, login) }
-                        catch { failure = error.localizedDescription }
-                    }
+        Form {
+            TextField("Bookmark name", text: $draft.name)
+            ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login,
+                                   usesPrivilegeKey: false)
+            TextField("Your nickname", text: $draft.nickname)
+            ConnectionLoginFields(login: $login)
+            Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
+            if let failure { Text(verbatim: failure).foregroundStyle(.red) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Bookmark")
+        .sheet(isPresented: $managingIdentities) {
+            IdentityImportView(selectedUID: Binding(
+                get: { draft.identity?.uid },
+                set: { draft.identity = .init(uid: $0) }
+            ))
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save)
                     .disabled(draft.normalized.address.isEmpty || draft.normalized.nickname.isEmpty
                               || ServerInvite.matches(draft.address))
-                }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 400, minHeight: 420)
-        #endif
+    }
+
+    private func save() {
+        do {
+            data = try ServerBookmark.updatedData(for: draft.normalized, login: login, in: data) {
+                try BookmarkPasswordStore().save($0, for: $1)
+            }
+            dismiss()
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }

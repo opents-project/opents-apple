@@ -33,7 +33,7 @@ enum BookmarkConnectionCheck {
         try checkWriteFailure(bookmark: bookmark, original: legacy, existing: metadata)
         checkConnectionRouting()
         checkInviteRouting()
-        print("PASS: bookmark identity fallback, password failure, and replacement/new/stale draft isolation")
+        print("PASS: bookmark identity fallback, password failure, and staged/canceled/stale draft isolation")
         print("PASS: system invite review, pending draft isolation, and invalid link handling")
         if CommandLine.arguments.contains("--without-keychain") { return }
 
@@ -90,7 +90,7 @@ enum BookmarkConnectionCheck {
         precondition(invite.id != originalDraft.id && invite.sourceID == source.id && !invite.canReplace)
         precondition(invite.address == "new.example.org:10000" && invite.nickname == "Local Nickname")
         precondition(invite.identityUID == identity && invite.login.defaultChannel == "/5")
-        precondition(invite.login.serverPassword.isEmpty && invite.includesInvitePrivilegeKey)
+        precondition(invite.login.serverPassword.isEmpty && invite.login.invitePrivilegeKey != nil)
         precondition(source.model.address == "voice.example.org" && source.model.login.serverPassword == "original")
 
         tabs.openInvite(URL(string: "ts3server://new.example.org?port=0")!)
@@ -99,29 +99,34 @@ enum BookmarkConnectionCheck {
 
     @MainActor
     private static func checkConnectionRouting() {
-        let tabs = ServerTabs()
+        var started: [ServerModel] = []
+        let tabs = ServerTabs(startConnection: { started.append($0) })
         let source = tabs.selected
         source.model.address = "127.0.0.1:20311"
         source.model.login = ConnectionLogin(serverPassword: "original", defaultChannel: "Room", channelPassword: "one")
         tabs.requestConnection()
         var draft = tabs.connection!
         draft.login.channelPassword = "replacement"
-        let replaced = tabs.prepareConnection(draft, inNewTab: false)
-        precondition(replaced === source.model && tabs.entries.count == 1)
-        precondition(replaced.login.channelPassword == "replacement")
+        tabs.connect(draft, replacingCurrent: true)
+        let staged = tabs.connectionAttempt!
+        precondition(started.count == 1 && started.first === staged && staged !== source.model)
+        precondition(tabs.entries.count == 1 && tabs.selected.id == source.id)
+        precondition(staged.login.channelPassword == "replacement" && source.model.login.channelPassword == "one")
 
-        tabs.requestConnection(forceNewTab: true)
+        tabs.connection = nil
+        tabs.connectionSheetDismissed()
+        precondition(tabs.connectionAttempt == nil && tabs.selected.id == source.id)
+        tabs.requestConnection()
         var newDraft = tabs.connection!
         newDraft.address = "127.0.0.1:20312"
         newDraft.login = ConnectionLogin(serverPassword: "second")
-        let added = tabs.prepareConnection(newDraft, inNewTab: true)
-        precondition(added !== replaced && tabs.entries.count == 2 && tabs.selected.model === added)
-        precondition(added.login.serverPassword == "second" && added.login.channelPassword.isEmpty)
-        precondition(replaced.login.serverPassword == "original" && replaced.login.channelPassword == "replacement")
+        tabs.connect(newDraft)
+        let second = tabs.connectionAttempt!
+        precondition(second !== staged && tabs.entries.count == 1 && tabs.selected.id == source.id)
+        precondition(second.login.serverPassword == "second" && second.login.channelPassword.isEmpty)
 
-        let stale = tabs.prepareConnection(draft, inNewTab: false)
-        precondition(stale !== added && stale !== replaced && tabs.entries.count == 3)
-        precondition(stale.login.channelPassword == "replacement" && added.login.serverPassword == "second")
-        precondition(tabs.connection == nil)
+        tabs.connect(draft, replacingCurrent: true)
+        precondition(started.count == 2 && tabs.connectionAttempt === second && tabs.connection?.id == newDraft.id)
+        precondition(tabs.entries.count == 1 && tabs.selected.id == source.id)
     }
 }

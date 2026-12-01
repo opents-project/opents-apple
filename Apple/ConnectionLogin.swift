@@ -61,30 +61,32 @@ struct ConnectionAddressField: View {
     @Binding var address: String
     @Binding var nickname: String
     @Binding var login: ConnectionLogin
+    private let title: LocalizedStringKey
+    private let label: LocalizedStringKey?
     @FocusState private var editingAddress: Bool
     @State private var invalidInvite = false
     var usesPrivilegeKey = true
     @State private var skippedBookmarkPrivilegeKey = false
 
     init(address: Binding<String>, nickname: Binding<String>, login: Binding<ConnectionLogin>,
-         usesPrivilegeKey: Bool = true) {
+         usesPrivilegeKey: Bool = true, title: LocalizedStringKey = "Address or server nickname",
+         label: LocalizedStringKey? = nil) {
         _address = address
         _nickname = nickname
         _login = login
         self.usesPrivilegeKey = usesPrivilegeKey
+        self.title = title
+        self.label = label
     }
 
     var body: some View {
-        TextField("Address or server nickname", text: Binding(get: { address }, set: editAddress))
-            .autocorrectionDisabled()
-            .focused($editingAddress)
-            .onSubmit {
-                if ServerInvite.matches(address) { loadInvite() }
+        if let label {
+            LabeledContent(label) {
+                addressInput.multilineTextAlignment(.trailing)
             }
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.URL)
-            #endif
+        } else {
+            addressInput
+        }
         if ServerInvite.matches(address) {
             Button("Load invite link", systemImage: "link", action: loadInvite)
         }
@@ -96,6 +98,19 @@ struct ConnectionAddressField: View {
         } else if skippedBookmarkPrivilegeKey {
             Text("Invite privilege keys aren’t saved in bookmarks.").foregroundStyle(.secondary)
         }
+    }
+
+    private var addressInput: some View {
+        TextField(title, text: Binding(get: { address }, set: editAddress))
+            .autocorrectionDisabled()
+            .focused($editingAddress)
+            .onSubmit {
+                if ServerInvite.matches(address) { loadInvite() }
+            }
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.URL)
+            #endif
     }
 
     private func editAddress(_ text: String) {

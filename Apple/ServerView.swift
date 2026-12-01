@@ -6,59 +6,28 @@ struct ServerView: View {
     #if os(macOS)
     var tabs: ServerTabs? = nil
     var connections: ServerConnectionsSection? = nil
-    @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
-    #else
-    var mobileTabs: ServerTabs? = nil
-    @Environment(\.horizontalSizeClass) private var widthClass
-    #endif
     #if DEBUG
     @State private var showingFilesPreview = false
     @State private var showingLogPreview = false
-    #endif
-    #if DEBUG && os(macOS)
     @State private var showingPermissionPreview = false
     #endif
     @State private var managingIdentities = false
     @State private var managingContacts = false
     @State private var testingMicrophone = false
-    #if os(iOS)
-    @State private var showingClientDiagnostics = false
+    #else
+    let mobileTabs: ServerTabs
     #endif
 
     var body: some View {
         if model.server.isEmpty {
             #if os(macOS)
-            if let connections {
-                NavigationSplitView {
-                    List { connections }
-                        .listStyle(.sidebar)
-                        .environment(\.sidebarRowSize, channelTreeDensity == .compact ? .small : .medium)
-                        .toolbar(removing: .sidebarToggle)
-                        .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
-                } detail: {
-                    connectionForm
-                }
-                .navigationSplitViewStyle(.balanced)
+            if let tabs {
+                MacConnectionsHome(model: model, tabs: tabs, tabSelected: tabSelected)
             } else {
                 connectionForm
             }
             #else
-            if let mobileTabs, mobileTabs.entries.count > 1 {
-                if UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular {
-                    NavigationSplitView {
-                        List { MobileServerConnectionsSection(tabs: mobileTabs) }
-                            .listStyle(.sidebar)
-                            .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
-                    } detail: {
-                        mobileConnectionForm(tabs: mobileTabs)
-                    }
-                    .navigationSplitViewStyle(.balanced)
-                } else {
-                    NavigationStack { mobileConnectionForm(tabs: mobileTabs) }
-                }
-            } else {
-                connectionForm
-            }
+            NavigationStack { MobileConnectionsHome(model: model, tabs: mobileTabs) }
             #endif
         } else {
             Group {
@@ -82,28 +51,14 @@ struct ServerView: View {
         }
     }
 
-    #if os(iOS)
-    private func mobileConnectionForm(tabs: ServerTabs) -> some View {
-        connectionForm
-            .navigationBarTitleDisplayMode(.inline)
-            .mobileServerConnectionToolbar(tabs: tabSelected ? tabs : nil)
-    }
-    #endif
-
+    #if os(macOS)
     private var connectionForm: some View {
         Form {
-            #if os(iOS)
-            Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
-                .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
-            #endif
             Section("Connect to a server") {
                 ConnectionAddressField(address: $model.address, nickname: $model.nickname,
                                        login: $model.login)
                 TextField("Your nickname", text: $model.nickname)
                 ConnectionLoginFields(login: $model.login)
-                #if os(iOS)
-                if let error = model.error { Text(error).foregroundStyle(.red) }
-                #endif
                 Button("Microphone test", systemImage: "mic") { testingMicrophone = true }
                     .sheet(isPresented: $testingMicrophone) { MicrophoneTestView() }
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
@@ -130,17 +85,14 @@ struct ServerView: View {
                 .sheet(isPresented: $showingFilesPreview) { OfflineFilesView() }
             Button("Offline server log") { showingLogPreview = true }
                 .sheet(isPresented: $showingLogPreview) { OfflineServerLogView() }
-            #endif
-            #if DEBUG && os(macOS)
             Button("Offline permission preview") { showingPermissionPreview = true }
                 .sheet(isPresented: $showingPermissionPreview) { OfflinePermissionsView() }
             #endif
-            #if os(macOS)
             if let error = model.error { Text(error).foregroundStyle(.red) }
-            #endif
         }
         .formStyle(.grouped)
     }
+    #endif
 }
 
 #if os(macOS)

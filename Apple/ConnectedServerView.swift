@@ -155,23 +155,19 @@ struct ConnectedServerView: View {
     }
     #endif
 
-    private func splitSidebar(alongside: Bool, minWidth: CGFloat, idealWidth: CGFloat, maxWidth: CGFloat) -> some View {
+    private func splitSidebar(alongside: Bool, windowWidth: CGFloat, splitWidth: CGFloat?) -> some View {
         sidebar
             #if os(macOS)
             .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
             #else
             .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
-                                           navigationTitle: model.server)
-            #endif
-            .navigationSplitViewColumnWidth(min: minWidth, ideal: idealWidth, max: maxWidth)
-            #if os(iOS)
-            .toolbar {
-                if tabSelected {
-                    ToolbarItem(placement: .navigation) { channelTreeMenu }
-                    if usesCompactNavigation {
-                        actions(closeChatReplacesDetail: !alongside, inSidebar: true)
-                    }
+                                           navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
+            .mobileConnectionsSidebarWidth(in: windowWidth, widePhoneWidth: splitWidth)
+            .mobileAxisToolbar { vertical in
+                if tabSelected && usesCompactNavigation {
+                    actions(closeChatReplacesDetail: !alongside, inSidebar: true, vertical: vertical)
                 }
             }
             #endif
@@ -182,11 +178,13 @@ struct ConnectedServerView: View {
         mobileDetail(chatAlongside: alongside, splitWidth: splitWidth)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(usesCompactNavigation && showingChat && !alongside)
-            .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
+            .mobileServerConnectionToolbar(tabs: tabSelected && (!usesMobileConnectionsSidebar || columns == .detailOnly)
+                                           ? mobileTabs : nil,
                                            navigationTitle: detailTitle(chatAlongside: alongside),
-                                           subtitle: detailTitle(chatAlongside: alongside))
-            .toolbar {
-                if tabSelected { actions(closeChatReplacesDetail: !alongside) }
+                                           subtitle: detailTitle(chatAlongside: alongside),
+                                           alignsLeading: usesPhoneColumnNavigation)
+            .mobileAxisToolbar { vertical in
+                if tabSelected { actions(closeChatReplacesDetail: !alongside, vertical: vertical) }
             }
         #else
         detailContent(chatAlongside: alongside)
@@ -310,17 +308,13 @@ struct ConnectedServerView: View {
             #else
             let splitWidth: CGFloat? = nil
             #endif
-            let sidebarMinimumWidth = splitWidth.map { $0 * 0.55 } ?? 170
-            let sidebarIdealWidth = splitWidth.map { $0 * 0.565 } ?? 245
-            let sidebarMaximumWidth = splitWidth.map { $0 * 0.58 } ?? 440
             VStack(spacing: 0) {
                 if tabSelected, let poke = model.pendingPokes.first {
                     ClientPokeBanner(poke: poke, dismiss: model.dismissPoke)
                     Divider()
                 }
                 NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-                    splitSidebar(alongside: alongside, minWidth: sidebarMinimumWidth,
-                                 idealWidth: sidebarIdealWidth, maxWidth: sidebarMaximumWidth)
+                    splitSidebar(alongside: alongside, windowWidth: geometry.size.width, splitWidth: splitWidth)
                 } detail: {
                     splitDetail(alongside: alongside, splitWidth: splitWidth)
                 }
@@ -746,7 +740,7 @@ struct ConnectedServerView: View {
                 }
                 #else
                 if let mobileTabs, usesMobileConnectionsSidebar {
-                    MobileServerConnectionsSection(tabs: mobileTabs, showsAudioControls: true)
+                    MobileServerConnectionsSection(tabs: mobileTabs)
                 }
                 Section {
                     channelRows
@@ -1001,24 +995,22 @@ struct ConnectedServerView: View {
     }
     #endif
 
+    #if os(macOS)
     private var channelTreeMenu: some View {
         Menu {
             channelTreeActions
         } label: {
             Label("Channel list actions", systemImage: "list.bullet")
                 .labelStyle(.iconOnly)
-                #if os(macOS)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
-                #endif
         }
-        #if os(macOS)
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        #endif
         .help("Channel list actions")
     }
+    #endif
 
     private var channelTreeActions: some View {
         let generation = model.generation
@@ -1116,7 +1108,35 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
-    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false) -> some ToolbarContent {
+    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false,
+                                                vertical: Bool = false) -> some ToolbarContent {
+        #if os(iOS)
+        if #available(iOS 27.0, *), vertical || widePhoneSplit || UIDevice.current.userInterfaceIdiom == .pad {
+            if !inSidebar || !showingChat {
+                ToolbarItem(placement: .primaryAction) {
+                    chatButton(closeChatReplacesDetail: closeChatReplacesDetail)
+                }
+                .visibilityPriority(.high)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                mobileChannelActionsMenu.labelStyle(.iconOnly)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+            }
+            .visibilityPriority(.low)
+            ToolbarOverflowMenu {
+                moreActions(includesAwayStatus: false)
+            }
+        } else {
+            regularActions(closeChatReplacesDetail: closeChatReplacesDetail, inSidebar: inSidebar)
+        }
+        #else
+        regularActions(closeChatReplacesDetail: closeChatReplacesDetail, inSidebar: inSidebar)
+        #endif
+    }
+
+    @ToolbarContentBuilder private func regularActions(closeChatReplacesDetail: Bool, inSidebar: Bool) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             #if os(macOS)
             HStack(spacing: 0) {
@@ -1134,63 +1154,82 @@ struct ConnectedServerView: View {
             }
             #endif
             Menu {
-                Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
-                Button("Away Status", systemImage: "moon.fill", action: editAwayStatus)
-                    .disabled(!canEditSelf)
-                Button("Change Nickname", systemImage: "pencil", action: editNickname)
-                    .disabled(!canEditSelf)
-                selfTalkPowerAction
-                Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
-                    .disabled(!isSelectedConnection || whisperAccount == nil)
-                Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
-                    .disabled(!isSelectedConnection || model.chatAccount == nil)
-                Button("Local contacts", systemImage: "person.2") { showingContacts = true }
-                Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
-                if model.connectedSession != nil {
-                    Button("Use Privilege Key", systemImage: "key") {
-                        guard isSelectedConnection, let session = model.connectedSession else { return }
-                        privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
-                    }
-                    Button("Temporary Server Passwords", systemImage: "clock") {
-                        guard isSelectedConnection, let session = model.connectedSession else { return }
-                        temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
-                    }
-                    #if os(macOS)
-                    Button("Server Properties", systemImage: "gearshape") {
-                        guard isSelectedConnection, let session = model.connectedSession else { return }
-                        serverPropertiesTarget = .init(session: session, generation: model.generation)
-                    }
-                    Button("Manage Privilege Keys", systemImage: "key.horizontal") {
-                        guard isSelectedConnection, let session = model.connectedSession else { return }
-                        privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
-                    }
-                    Button("Server Complaints", systemImage: "flag") {
-                        guard isSelectedConnection, let session = model.connectedSession else { return }
-                        serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)
-                    }
-                    #endif
-                    ServerInviteCopyButton(address: model.address)
-                    if let room = inviteChannel {
-                        ServerInviteCopyButton(address: model.address, channelID: room.id)
-                    }
-                }
-                Button("Notifications and Sounds", systemImage: "bell") { showingSoundSettings = true }
                 #if os(iOS)
-                Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
+                mobileChannelActionsMenu
                 #endif
-                Button("Offline Messages", systemImage: "envelope") {
-                    guard isSelectedConnection, let session = model.connectedSession else { return }
-                    offlineMessagesTarget = .init(session: session, generation: model.generation)
-                }
-                .disabled(model.connectedSession == nil)
-                Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
-                    #if os(macOS)
-                    if let tabs { tabs.disconnect(model) } else { model.disconnect() }
-                    #else
-                    model.disconnect()
-                    #endif
-                }
+                moreActions()
             } label: { Label("More", systemImage: "ellipsis.circle") }
+        }
+    }
+
+    #if os(iOS)
+    private var mobileChannelActionsMenu: some View {
+        Menu("Channel actions", systemImage: "list.bullet") { channelTreeActions }
+    }
+    #endif
+
+    private func awayStatusButton(showsStatus: Bool = false) -> some View {
+        let away = selfMember?.awayMessage != nil
+        return Button("Away Status", systemImage: showsStatus && !away ? "moon" : "moon.fill", action: editAwayStatus)
+            .disabled(!canEditSelf)
+            .accessibilityAddTraits(showsStatus && away ? .isSelected : [])
+    }
+
+    @ViewBuilder private func moreActions(includesAwayStatus: Bool = true) -> some View {
+        Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
+        if includesAwayStatus { awayStatusButton() }
+        Button("Change Nickname", systemImage: "pencil", action: editNickname)
+            .disabled(!canEditSelf)
+        selfTalkPowerAction
+        Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
+            .disabled(!isSelectedConnection || whisperAccount == nil)
+        Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
+            .disabled(!isSelectedConnection || model.chatAccount == nil)
+        Button("Local contacts", systemImage: "person.2") { showingContacts = true }
+        Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
+        if model.connectedSession != nil {
+            Button("Use Privilege Key", systemImage: "key") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+            Button("Temporary Server Passwords", systemImage: "clock") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+            #if os(macOS)
+            Button("Server Properties", systemImage: "gearshape") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                serverPropertiesTarget = .init(session: session, generation: model.generation)
+            }
+            Button("Manage Privilege Keys", systemImage: "key.horizontal") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+            Button("Server Complaints", systemImage: "flag") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+            #endif
+            ServerInviteCopyButton(address: model.address)
+            if let room = inviteChannel {
+                ServerInviteCopyButton(address: model.address, channelID: room.id)
+            }
+        }
+        Button("Notifications and Sounds", systemImage: "bell") { showingSoundSettings = true }
+        #if os(iOS)
+        Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
+        #endif
+        Button("Offline Messages", systemImage: "envelope") {
+            guard isSelectedConnection, let session = model.connectedSession else { return }
+            offlineMessagesTarget = .init(session: session, generation: model.generation)
+        }
+        .disabled(model.connectedSession == nil)
+        Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
+            #if os(macOS)
+            if let tabs { tabs.disconnect(model) } else { model.disconnect() }
+            #else
+            if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
+            #endif
         }
     }
 

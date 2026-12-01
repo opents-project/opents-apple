@@ -14,14 +14,6 @@ struct OpenTSApp: App {
         #if os(macOS)
         Window("OpenTS", id: "main") {
             openingInvites(ServerTabsView(tabs: tabs))
-                .alert("Bookmark", isPresented: Binding(
-                    get: { tabs.bookmarkConnectionError != nil },
-                    set: { if !$0 { tabs.bookmarkConnectionError = nil } }
-                )) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(verbatim: tabs.bookmarkConnectionError ?? "")
-                }
         }
         .defaultSize(width: 820, height: 540)
         .handlesExternalEvents(matching: ServerInvite.schemes)
@@ -34,7 +26,7 @@ struct OpenTSApp: App {
                     .keyboardShortcut("-", modifiers: .command)
             }
             CommandMenu("Connections") {
-                Button("Connect…") { tabs.requestConnection(forceNewTab: tabs.hasActiveConnection) }
+                Button("Connect…", action: tabs.requestConnection)
                     .keyboardShortcut("s", modifiers: .command)
                 Button("Disconnect from Current") { tabs.disconnect(tabs.selected.model) }
                     .keyboardShortcut("d", modifiers: .command)
@@ -137,7 +129,7 @@ private struct StatusMenu: View {
         else if model.active { if model.server.isEmpty { Text("Connecting…") } else { Text(verbatim: model.server) } }
         Button("Show OpenTS", action: showWindow)
         Button("Connect…") {
-            tabs.requestConnection(forceNewTab: tabs.hasActiveConnection)
+            tabs.requestConnection()
             showWindow()
         }
         Button(model.active && model.server.isEmpty ? "Cancel Connection" : "Disconnect") { tabs.disconnect(model) }
