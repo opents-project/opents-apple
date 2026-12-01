@@ -51,6 +51,7 @@ struct ChatState: Codable {
         var name: String?
         var lines: [Entry] = []
         var draft: String?
+        var draftRevision: UUID?
         var unread = 0
 
         func messages(matching query: String) -> [Entry] {
@@ -84,9 +85,7 @@ struct ChatState: Codable {
             }
             thread.lines.append(Entry(line, receivedAt: receivedAt))
             if thread.lines.count > 500 { thread.lines.removeFirst() }
-            if line.outgoing {
-                if thread.draft == line.text { thread.draft = nil }
-            } else if reading != conversation {
+            if !line.outgoing && reading != conversation {
                 thread.unread += 1
             }
             threads[conversation] = thread
@@ -94,7 +93,17 @@ struct ChatState: Codable {
     }
 
     mutating func setDraft(_ text: String, for conversation: ChatConversation) {
-        threads[conversation, default: Thread()].draft = text.isEmpty ? nil : text
+        var thread = self[conversation]
+        thread.draft = text.isEmpty ? nil : text
+        thread.draftRevision = text.isEmpty ? nil : UUID()
+        threads[conversation] = thread
+    }
+
+    mutating func clearSentDraft(for conversation: ChatConversation, revision: UUID?) {
+        guard var thread = threads[conversation], thread.draftRevision == revision else { return }
+        thread.draft = nil
+        thread.draftRevision = nil
+        threads[conversation] = thread
     }
 
     mutating func name(_ conversation: ChatConversation, _ name: String) {

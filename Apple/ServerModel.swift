@@ -457,14 +457,19 @@ final class ServerModel: ObservableObject {
     }
 
     func sendChat(_ conversation: ChatConversation, account: ChatAccount) {
+        let draft = chat[conversation]
         guard chatAccount == account, let session = connectedSession, chatSending == nil,
-              let scope = chatTarget(conversation), let text = chat[conversation].draft,
+              let scope = chatTarget(conversation), let text = draft.draft,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let draftRevision = draft.draftRevision
         let expected = generation
         chatSending = conversation
         chatErrors[conversation] = nil
         Task {
             let failure = await session.sendChat(scope: scope, text: text, generation: expected)
+            if failure == nil {
+                chatHistory.update(account) { $0.clearSentDraft(for: conversation, revision: draftRevision) }
+            }
             guard self.session === session, chatAccount == account else { return }
             receiveChat(session.takeChat())
             chatSending = nil

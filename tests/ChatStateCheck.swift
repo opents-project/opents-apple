@@ -42,12 +42,20 @@ import Foundation
         }
         precondition(observedUnread == 4)
         store.update(account) { state in
+            let sentPeerRevision = state[peer].draftRevision
+            let sentServerRevision = state[.server].draftRevision
+            state.setDraft("", for: .server)
+            state.setDraft("next message", for: .server)
             // A new transport session may start at ID 1 and assign a new client ID.
             state.receive([
                 line(1, .direct(clientId: 28, uid: "stable-peer"), "peer after reconnect"),
                 line(2, .direct(clientId: 28, uid: "stable-peer"), "send this", outgoing: true),
                 line(3, .server, "previous message", outgoing: true),
+                line(4, .server, "next message", outgoing: true),
             ], reading: nil, names: [:])
+            precondition(state[peer].draft == "send this")
+            state.clearSentDraft(for: peer, revision: sentPeerRevision)
+            state.clearSentDraft(for: .server, revision: sentServerRevision)
         }
         precondition(observedUnread == 5)
         withExtendedLifetime(observation) {}
@@ -58,7 +66,7 @@ import Foundation
         let state = store.load(account)
         precondition(state[room].lines.map(\.text) == ["room only"] && state[room].name == "Room A")
         precondition(state[other].lines.map(\.text) == ["other room"])
-        precondition(state[.server].lines.map(\.text) == ["server only", "previous message"])
+        precondition(state[.server].lines.map(\.text) == ["server only", "previous message", "next message"])
         precondition(state[peer].lines.map(\.text) == ["peer only", "peer after reconnect", "send this"])
         precondition(state[.direct(uid: "different-peer")].lines.map(\.text) == ["reused client ID"])
         let thread = state[room]
@@ -66,6 +74,10 @@ import Foundation
         let legacy = Data(#"{"id":"5012512D-6C12-435D-BDEC-5B2058E947E2","sender":"Member","text":"old message","outgoing":false}"#.utf8)
         let oldEntry = try JSONDecoder().decode(ChatState.Entry.self, from: legacy)
         precondition(oldEntry.text == "old message" && oldEntry.receivedAt == nil)
+        let legacyThread = try JSONDecoder().decode(
+            ChatState.Thread.self, from: Data(#"{"lines":[],"draft":"old draft","unread":0}"#.utf8)
+        )
+        precondition(legacyThread.draft == "old draft" && legacyThread.draftRevision == nil)
         let roomIDs = thread.lines.map(\.id)
         precondition(thread.messages(matching: "  ROOM ONLY\n").map(\.id) == roomIDs)
         precondition(thread.messages(matching: "elISE").map(\.id) == roomIDs)
