@@ -790,7 +790,9 @@ final class VoiceAudio: ObservableObject {
             installedTap = true
         }
         engine.connect(player, to: engine.mainMixerNode, format: stereo)
-        #if os(iOS)
+        #if os(macOS)
+        if processing { MacAudioHardware.alignVoiceProcessingSampleRates(in: engine) }
+        #else
         let inputFormat = mic ? engine.inputNode.outputFormat(forBus: 0) : nil
         #endif
         try engine.start()

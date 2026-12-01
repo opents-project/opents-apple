@@ -160,6 +160,16 @@ enum MacAudioHardware {
         }
     }
 
+    static func alignVoiceProcessingSampleRates(in engine: AVAudioEngine) {
+        let input = engine.inputNode.outputFormat(forBus: 0)
+        let output = engine.outputNode.inputFormat(forBus: 0)
+        guard input.sampleRate > 0, output.channelCount > 0, input.sampleRate != output.sampleRate,
+              let format = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: output.channelCount) else { return }
+        // Voice Processing I/O can reject mismatched client rates at startup.
+        // Keep the playback channels and let the mixer convert the player format.
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+    }
+
     static func readback(_ engine: AVAudioEngine, microphone: Bool,
                          expected: [DeviceSide: AudioDeviceID], defaults: [DeviceSide: AudioDeviceID]) throws -> [DeviceSide: MacAudioDevice] {
         var active: [DeviceSide: MacAudioDevice] = [:]
