@@ -145,42 +145,40 @@ struct WhisperHoldButton: View {
     let canTalk: Bool
     @Environment(\.scenePhase) private var phase
     @GestureState private var holding = false
-    @State private var armed = false
+    @State private var id = UUID()
 
+    private var control: VoiceAudio.WhisperControl { .button(id) }
+    private var armed: Bool { audio.whisperControl == control }
     private var enabled: Bool {
-        canTalk && targets != nil && audio.captureMode == .pushToTalk && audio.microphone && audio.output
+        canTalk && audio.captureMode.allowsWhisper && audio.microphone && audio.output && !audio.calibrating
     }
 
     var body: some View {
-        Image(systemName: armed ? "ear.fill" : "ear")
+        let transmitting = armed && audio.talking
+        Image(systemName: transmitting ? "ear.fill" : "ear")
             .font(.callout.bold())
-            .foregroundStyle(armed ? Color.white : enabled ? Color.accentColor : Color.secondary)
+            .foregroundStyle(transmitting ? Color.white : enabled && targets != nil ? Color.accentColor : Color.secondary)
             .frame(minWidth: 44, minHeight: 44)
-            .background(armed ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+            .background(transmitting ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0).updating($holding) { _, pressed, _ in pressed = true })
             .onChange(of: holding) { _, pressed in
-                if pressed, enabled, let targets {
-                    armed = audio.pressWhisper(targets)
-                } else {
-                    release()
-                }
+                if pressed && enabled { audio.beginWhisper(targets, from: control) }
+                else if !pressed { release() }
             }
-            .onChange(of: enabled) { _, ready in if !ready { release() } }
             .onChange(of: phase) { _, phase in if phase != .active { release() } }
             .onDisappear(perform: release)
-            .accessibilityLabel("Hold to Whisper")
-            .accessibilityAddTraits(.isButton)
-            #if os(iOS)
-            .accessibilityDirectTouch(true, options: .silentOnTouch)
-            #endif
+            .accessibilityRepresentation {
+                Button(armed ? "Stop whispering" : "Hold to Whisper") {
+                    if armed { release() }
+                    else if enabled, let targets { audio.beginWhisper(targets, from: control) }
+                }
+                .disabled(!armed && (!enabled || targets == nil))
+            }
             .help("Hold to Whisper")
-            .disabled(!enabled)
     }
 
     private func release() {
-        guard armed else { return }
-        armed = false
-        _ = audio.pressWhisper(nil)
+        audio.endWhisper(from: control)
     }
 }

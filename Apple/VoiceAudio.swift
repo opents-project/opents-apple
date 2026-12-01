@@ -159,7 +159,13 @@ final class VoiceAudio: ObservableObject {
 
     private var buttonHeld = false
     private var shortcutHeld = false
-    private var whisperHeld = false
+    enum WhisperControl: Equatable {
+        case button(UUID), shortcut
+    }
+
+    @Published private(set) var whisperControl: WhisperControl?
+    private var whisperRecipients: WhisperTargets?
+    private var whisperHeld: Bool { whisperControl != nil }
     private var transmissionChannel: UInt64?
 
     func updateTransmissionChannel(_ channel: UInt64?) {
@@ -206,6 +212,7 @@ final class VoiceAudio: ObservableObject {
         lastEngineRecovery = nil
         #endif
         stopEngine()
+        releaseWhisperForConnection()
         #if os(iOS)
         if ownsAudioSession {
             ownsAudioSession = false
@@ -250,6 +257,7 @@ final class VoiceAudio: ObservableObject {
         // Stop submitting or playing the old connection before changing either route.
         tabSelected = false
         resumeMicrophone = microphone
+        releaseWhisperForConnection()
         suspendManualCapture()
         stopRecording()
         captureRoute?.replace(nil)
@@ -322,7 +330,6 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var shortcutUnavailable = false
     @Published private(set) var whisperShortcutUnavailable = false
     var resolveWhisperShortcutTargets: (() -> WhisperTargets?)?
-    private var whisperShortcutArmed = false
 
     private func loadShortcutPreferences() {
         let defaults = UserDefaults.standard
@@ -346,17 +353,16 @@ final class VoiceAudio: ObservableObject {
 
     func setWhisperShortcutHeld(_ held: Bool) {
         if held {
-            guard !buttonHeld, !shortcutHeld, !whisperHeld,
-                  let targets = resolveWhisperShortcutTargets?() else { return }
-            whisperShortcutArmed = pressWhisper(targets)
-        } else if whisperShortcutArmed {
-            whisperShortcutArmed = false
-            _ = pressWhisper(nil)
+            guard !buttonHeld, !shortcutHeld else { return }
+            beginWhisper(resolveWhisperShortcutTargets?(), from: .shortcut)
+        } else if whisperControl == .shortcut {
+            endWhisper(from: .shortcut)
+            updateWhisperShortcutRegistration()
         }
     }
 
     private func updateWhisperShortcutRegistration() {
-        if canTransmit && captureMode == .pushToTalk && globalWhisperShortcut {
+        if globalWhisperShortcut && ((canTransmit && captureMode.allowsWhisper) || whisperControl == .shortcut) {
             whisperShortcutUnavailable = !TalkHotKey.whisper.activate(for: self)
         } else {
             TalkHotKey.whisper.deactivate(for: self)
@@ -389,26 +395,52 @@ final class VoiceAudio: ObservableObject {
         updateTransmission()
     }
 
-    func pressWhisper(_ targets: WhisperTargets?) -> Bool {
-        #if os(macOS)
-        guard !whisperShortcutArmed else { return false }
-        #endif
-        if targets == nil {
-            guard whisperHeld else { return false }
-            gate.configure(held: false, threshold: nil)
-            whisperHeld = false
-            _ = voice?.setWhisperTargets(targets: nil)
-            updateTransmission()
-            return true
-        }
-        guard !whisperHeld, captureMode == .pushToTalk, canTransmit, let voice else { return false }
+    @discardableResult
+    func beginWhisper(_ targets: WhisperTargets?, from control: WhisperControl) -> Bool {
+        guard !whisperHeld, captureMode.allowsWhisper, canTransmit, !calibrating, let voice,
+              targets != nil || voiceActivated else { return false }
+        gate.configure(held: false, threshold: nil)
         buttonHeld = false
         shortcutHeld = false
-        gate.configure(held: false, threshold: nil)
-        whisperHeld = voice.setWhisperTargets(targets: targets)
-        if !whisperHeld { _ = voice.setWhisperTargets(targets: nil) }
+        whisperControl = control
+        // An empty target list blocks delivery in the core. Only nil restores channel audio.
+        let routed = voice.setWhisperTargets(targets: targets ?? .init(channels: [], clientUids: []))
+        whisperRecipients = routed ? targets : nil
         updateTransmission()
-        return whisperHeld
+        return true
+    }
+
+    func checkWhisperRecipients(in channels: [ChannelNode]) {
+        guard let whisperRecipients else { return }
+        let visible = VisibleWhisperTargets(channels)
+        if !whisperRecipients.channels.allSatisfy({ visible.channels[$0] != nil }) ||
+            !whisperRecipients.clientUids.allSatisfy({ visible.members[$0] != nil }) {
+            suspendWhisper()
+            updateTransmission()
+        }
+    }
+
+    private func suspendWhisper() {
+        guard whisperRecipients != nil else { return }
+        gate.configure(held: false, threshold: nil)
+        _ = voice?.setWhisperTargets(targets: .init(channels: [], clientUids: []))
+        whisperRecipients = nil
+    }
+
+    func endWhisper(from control: WhisperControl) {
+        guard whisperControl == control else { return }
+        gate.configure(held: false, threshold: nil)
+        _ = voice?.setWhisperTargets(targets: nil)
+        whisperRecipients = nil
+        whisperControl = nil
+        updateTransmission()
+    }
+
+    private func releaseWhisperForConnection() {
+        if let control = whisperControl { endWhisper(from: control) }
+        #if os(macOS)
+        updateWhisperShortcutRegistration()
+        #endif
     }
 
     func setContinuousTransmission(_ armed: Bool) {
@@ -421,19 +453,12 @@ final class VoiceAudio: ObservableObject {
         buttonHeld = false
         shortcutHeld = false
         continuousArmed = false
-        #if os(macOS)
-        whisperShortcutArmed = false
-        #endif
-        if whisperHeld {
-            whisperHeld = false
-            _ = voice?.setWhisperTargets(targets: nil)
-        }
+        suspendWhisper()
         cancelCalibration(resume: false)
         talking = false
     }
 
     func releaseViewCapture() {
-        if whisperHeld { _ = pressWhisper(nil) }
         buttonHeld = false
         continuousArmed = false
         cancelCalibration(resume: false)
@@ -441,7 +466,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func calibrateActivation() {
-        guard voiceActivated, canTransmit, !calibrating else { return }
+        guard voiceActivated, canTransmit, !whisperHeld, !calibrating else { return }
         calibrationFailed = false
         calibrating = true
         gate.startCalibration()
@@ -587,9 +612,10 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func updateTransmission() {
-        let manuallyHeld = captureMode == .pushToTalk && (buttonHeld || shortcutHeld || whisperHeld)
-        talking = canTransmit && (manuallyHeld || continuousArmed)
-        gate.configure(held: talking, threshold: canTransmit && voiceActivated && !calibrating ? threshold : nil)
+        let manuallyHeld = captureMode == .pushToTalk && (buttonHeld || shortcutHeld)
+        talking = canTransmit && (whisperHeld ? whisperRecipients != nil : manuallyHeld || continuousArmed)
+        let listening = canTransmit && voiceActivated && !calibrating && !whisperHeld
+        gate.configure(held: talking, threshold: listening ? threshold : nil)
     }
 
     func disconnect(preservingPreferences: Bool = false) {

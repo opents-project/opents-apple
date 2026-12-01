@@ -1716,6 +1716,18 @@ mod tests {
             Some(tsproto_packets::packets::PacketType::VoiceWhisper)
         );
 
+        // Losing the recipient during a hold invalidates queued whisper audio.
+        // Fresh frames stay blocked until the platform explicitly releases the hold.
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert!(!io.voice.set_whisper_targets(Some(WhisperTargets {
+            channels: vec![],
+            client_uids: vec![],
+        })));
+        assert!(packet(&mut io).is_none());
+        io.voice.submit_capture(vec![0.1; FRAME]);
+        assert!(packet(&mut io).is_none());
+        assert!(io.voice.set_whisper_targets(Some(targets())));
+
         // The room can change before the platform gets the new selection.
         io.set_channel(Some((2, CodecType::OpusVoice))).unwrap();
         io.voice.submit_capture(vec![0.1; FRAME]);

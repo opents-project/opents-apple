@@ -296,7 +296,10 @@ final class ServerModel: ObservableObject {
                 loadChat(ChatAccount(server: key, identity: update.identityUid))
             }
             currentChannel = update.currentChannel
-            if update.rooms != previous?.rooms { channels = ChannelNode.tree(update.rooms) }
+            if update.rooms != previous?.rooms {
+                channels = ChannelNode.tree(update.rooms)
+                audio.checkWhisperRecipients(in: channels)
+            }
         }
         refreshTransmission()
     }

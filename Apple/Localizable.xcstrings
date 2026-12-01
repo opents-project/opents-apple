@@ -804,6 +804,17 @@
         }
       }
     },
+    "Stop whispering": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止密语"
+          }
+        }
+      }
+    },
     "Hold to Whisper": {
       "extractionState": "manual",
       "localizations": {

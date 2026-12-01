@@ -53,7 +53,7 @@ struct VoiceMenu: View {
         Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
             .disabled(audio.captureMode != .pushToTalk)
         Toggle("Global whisper (\(whisperHotKey.shortcut.label))", isOn: $audio.globalWhisperShortcut)
-            .disabled(audio.captureMode != .pushToTalk)
+            .disabled(!audio.captureMode.allowsWhisper)
         if audio.whisperShortcutUnavailable { Text("Whisper shortcut unavailable") }
         if includesMuteControls {
             Button(audio.microphone ? "Mute Microphone" : "Enable Microphone", systemImage: audio.microphone ? "mic" : "mic.slash") {
@@ -365,7 +365,7 @@ struct VoiceControls: View {
             .disabled(unavailable)
         } else if audio.voiceActivated {
             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                let transmitting = reason == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
+                let transmitting = reason == nil && audio.whisperControl == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
                 talkLabel(transmitting ? "Talking…" : "Voice activation")
             }
         } else {

@@ -5,6 +5,8 @@ enum VoiceCaptureMode: String, CaseIterable {
     case voiceActivation
     case continuous
 
+    var allowsWhisper: Bool { self != .continuous }
+
     static func saved(for serverKey: String) -> Self {
         UserDefaults.standard.string(forKey: preferenceKey(for: serverKey))
             .flatMap(Self.init(rawValue:)) ?? .pushToTalk
