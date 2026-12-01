@@ -596,7 +596,8 @@ private struct MemberConnectionQuality: View {
             .accessibilityLabel(Text("Connection quality for \(member.name)"))
             .accessibilityValue(Text(verbatim: [ping(quality), lossSummary(quality), accessibilityRates(quality)].filter { !$0.isEmpty }.joined(separator: ", ")))
         }
-        .popover(isPresented: $showingDetails) {
+        // Packet loss can widen the label to the left while the popover is open.
+        .popover(isPresented: $showingDetails, attachmentAnchor: .point(.trailing)) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Connection quality for \(member.name)").font(.headline)
                 MemberQualityFields(member: member, voice: voice)
