@@ -103,6 +103,7 @@ struct IdentityImportView: View {
                     message = imported.added ? String(localized: "Imported UID: \(imported.uid)") :
                                                String(localized: "This UID is already saved: \(imported.uid)")
                     refresh()
+                    if knownUIDs.contains(imported.uid) { selectedUID = imported.uid }
                 } catch let failure as CocoaError where failure.code == .userCancelled {
                     return
                 } catch { self.error = error.localizedDescription }
