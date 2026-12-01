@@ -10,7 +10,6 @@ struct MacConnectionsHome: View {
     @AppStorage(ChannelTreeDensity.storageKey) private var density = ChannelTreeDensity.standard
     @State private var selectedID: ServerBookmark.ID?
     @State private var utility: Utility?
-    @State private var pendingBookmark: ServerBookmark?
 
     private enum Utility: String, Identifiable {
         case microphone, identities, contacts, bookmarks, diagnostics
@@ -44,12 +43,7 @@ struct MacConnectionsHome: View {
         }
         .navigationSplitViewStyle(.balanced)
         .onAppear { selectedID = bookmarks.first?.id }
-        .sheet(item: $utility, onDismiss: {
-            if let bookmark = pendingBookmark {
-                pendingBookmark = nil
-                tabs.connect(to: bookmark)
-            }
-        }, content: utilitySheet)
+        .sheet(item: $utility, content: utilitySheet)
     }
 
     private var sidebar: some View {
@@ -70,7 +64,7 @@ struct MacConnectionsHome: View {
                 Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
             }
             if !bookmarks.isEmpty || !BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
-                bookmarkSection(management: false)
+                bookmarkSection
             }
         }
         .listStyle(.sidebar)
@@ -105,19 +99,10 @@ struct MacConnectionsHome: View {
         }
     }
 
-    private func bookmarkSection(management: Bool) -> some View {
+    private var bookmarkSection: some View {
         BookmarkSection(address: $model.address, nickname: $model.nickname, identityUID: $model.selectedIdentityUID,
-                        login: $model.login, connect: { bookmark in
-            selectedID = bookmark.id
-            if management { utility = nil }
-        }, showsManagementActions: management, selectedBookmarkID: selectedID, activate: { bookmark in
-            if management {
-                pendingBookmark = bookmark
-                utility = nil
-            } else {
-                tabs.connect(to: bookmark)
-            }
-        })
+                        login: $model.login, connect: { selectedID = $0.id }, showsManagementActions: false,
+                        selectedBookmarkID: selectedID, activate: tabs.connect(to:))
     }
 
     private var more: some View {
@@ -144,15 +129,7 @@ struct MacConnectionsHome: View {
         case .identities: IdentityImportView(selectedUID: $model.selectedIdentityUID)
         case .contacts: LocalContactsView()
         case .diagnostics: ClientDiagnosticsView()
-        case .bookmarks:
-            VStack(alignment: .trailing, spacing: 0) {
-                Form { bookmarkSection(management: true) }.formStyle(.grouped)
-                Divider()
-                Button("Done") { self.utility = nil }
-                    .keyboardShortcut(.defaultAction)
-                    .padding(12)
-            }
-            .frame(minWidth: 380, minHeight: 300)
+        case .bookmarks: BookmarkManager(model: model)
         #if DEBUG
         case .offlineFiles: OfflineFilesView()
         case .offlineLog: OfflineServerLogView()
