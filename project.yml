@@ -62,6 +62,7 @@ targets:
     info:
       path: Config/iOS-Info.plist
       properties:
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
