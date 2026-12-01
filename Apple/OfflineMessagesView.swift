@@ -8,8 +8,37 @@ struct OfflineMessagesTarget: Identifiable {
 
     let session: Session
     let generation: UInt64
+    let account: ChatAccount?
     let id = UUID()
     var recipient: Recipient? = nil
+}
+
+private struct OfflineMessageDraft: Equatable {
+    var recipient: String
+    var subject = ""
+    var text = ""
+
+    var canSend: Bool {
+        [recipient, subject, text].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
+@MainActor @Observable
+private final class OfflineMessageDrafts {
+    struct Key: Hashable {
+        let account: ChatAccount
+        let recipient: String?
+    }
+
+    static let shared = OfflineMessageDrafts()
+    private var drafts: [Key: OfflineMessageDraft] = [:]
+
+    subscript(key: Key) -> OfflineMessageDraft {
+        get { drafts[key] ?? OfflineMessageDraft(recipient: key.recipient ?? "") }
+        set {
+            drafts[key] = newValue == OfflineMessageDraft(recipient: key.recipient ?? "") ? nil : newValue
+        }
+    }
 }
 
 struct OfflineMessagesView: View {
@@ -85,7 +114,8 @@ struct OfflineMessagesView: View {
                                              deleted: { path = []; messages.removeAll { $0.id == id } })
                     }
                 case .compose(let uid):
-                    OfflineMessageComposer(recipient: uid ?? "", recipients: recipients, request: request) {
+                    OfflineMessageComposer(recipient: uid, account: target.account,
+                                           recipients: recipients, request: request) {
                         path = []
                         sentConfirmation = true
                     }
@@ -166,6 +196,8 @@ struct OfflineMessagesView: View {
     private func request(_ action: OfflineMessageAction) async -> OfflineMessageResponse {
         guard isCurrent(), !Task.isCancelled else { return .failed(message: "Connection interrupted") }
         let response = await target.session.offlineMessage(action: action, generation: target.generation)
+        // Keep a successful receipt even if reconnecting already closed the composer.
+        if case .send = action, case .confirmed = response { return response }
         guard isCurrent(), !Task.isCancelled else { return .failed(message: "Connection interrupted") }
         return response
     }
@@ -292,38 +324,51 @@ private struct OfflineMessageDetail: View {
 }
 
 private struct OfflineMessageComposer: View {
-    @State var recipient: String
+    let recipient: String?
+    let account: ChatAccount?
     let recipients: [String: String]
     let request: (OfflineMessageAction) async -> OfflineMessageResponse
     let sent: () -> Void
 
-    @State private var subject = ""
-    @State private var text = ""
+    @State private var localDraft: OfflineMessageDraft?
     @State private var sending = false
     @State private var error: String?
 
+    private var emptyDraft: OfflineMessageDraft { OfflineMessageDraft(recipient: recipient ?? "") }
+
+    private var draft: Binding<OfflineMessageDraft> {
+        guard let account else {
+            return Binding(get: { localDraft ?? emptyDraft }, set: { localDraft = $0 })
+        }
+        let key = OfflineMessageDrafts.Key(account: account, recipient: recipient)
+        let drafts = OfflineMessageDrafts.shared
+        return Binding(get: { drafts[key] }, set: { drafts[key] = $0 })
+    }
+
     var body: some View {
+        let draft = draft
+        let value = draft.wrappedValue
         Form {
             Section("Recipient") {
-                TextField("TeamSpeak Identity UID", text: $recipient)
+                TextField("TeamSpeak Identity UID", text: draft.recipient)
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
-                if let name = recipients[recipient.trimmingCharacters(in: .whitespacesAndNewlines)] {
+                if let name = recipients[value.recipient.trimmingCharacters(in: .whitespacesAndNewlines)] {
                     Text(name).foregroundStyle(.secondary)
                 }
                 if !recipients.isEmpty {
                     Menu("Known Recipients") {
                         ForEach(sortedRecipients, id: \.key) { uid, name in
-                            Button(name) { recipient = uid }
+                            Button(name) { draft.wrappedValue.recipient = uid }
                         }
                     }
                 }
             }
             Section("Message") {
-                TextField("Subject", text: $subject)
-                TextEditor(text: $text)
+                TextField("Subject", text: draft.subject)
+                TextEditor(text: draft.text)
                     .accessibilityLabel(Text("Message"))
                     .frame(minHeight: 95)
             }
@@ -337,9 +382,7 @@ private struct OfflineMessageComposer: View {
                 Spacer()
                 Button("Send") { Task { await send() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(sending || [recipient, subject, text].contains {
-                        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    })
+                    .disabled(sending || !value.canSend)
             }
             .padding()
             .background(.bar)
@@ -353,11 +396,14 @@ private struct OfflineMessageComposer: View {
     }
 
     private func send() async {
-        guard !sending else { return }
+        let draft = draft
+        let outgoing = draft.wrappedValue
+        guard !sending, outgoing.canSend else { return }
         sending = true
         defer { sending = false }
-        let response = await request(.send(recipientUid: recipient, subject: subject, text: text))
+        let response = await request(.send(recipientUid: outgoing.recipient, subject: outgoing.subject, text: outgoing.text))
         if case .confirmed = response {
+            if draft.wrappedValue == outgoing { draft.wrappedValue = emptyDraft }
             sent()
         } else {
             error = response.offlineMessageError

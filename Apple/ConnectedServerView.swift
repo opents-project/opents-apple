@@ -930,7 +930,7 @@ struct ConnectedServerView: View {
                     guard isSelectedConnection, model.connectedSession === session,
                           let current = findMember(target)?.member, !current.isSelf,
                           current.uid == uid else { return }
-                    offlineMessagesTarget = .init(session: session, generation: target.generation,
+                    offlineMessagesTarget = .init(session: session, generation: target.generation, account: model.chatAccount,
                                                   recipient: .init(uid: uid, name: current.name))
                 }
             }
@@ -1322,7 +1322,7 @@ struct ConnectedServerView: View {
         #endif
         Button("Offline Messages", systemImage: "envelope") {
             guard isSelectedConnection, let session = model.connectedSession else { return }
-            offlineMessagesTarget = .init(session: session, generation: model.generation)
+            offlineMessagesTarget = .init(session: session, generation: model.generation, account: model.chatAccount)
         }
         .disabled(model.connectedSession == nil)
         Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
