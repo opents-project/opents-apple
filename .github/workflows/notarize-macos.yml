@@ -31,7 +31,9 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && github.ref_type == 'tag')
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +41,7 @@ jobs:
           fetch-depth: 0
       - name: Prepare build tools
         run: |
+          xcodebuild -version
           rustup toolchain install stable --profile minimal
           rustup target add --toolchain stable aarch64-apple-darwin
           command -v xcodegen || brew install xcodegen

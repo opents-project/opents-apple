@@ -340,7 +340,7 @@ struct ConnectedServerView: View {
     }
     #endif
 
-    private var observedConnection: some View {
+    private var connectionLifecycle: some View {
         connectionLayout
         .onChange(of: location, initial: true) { old, new in
             updateLocation(new, followingReconnect: old.retrying)
@@ -386,6 +386,10 @@ struct ConnectedServerView: View {
             if let talkPowerRequestTarget, ObjectIdentifier(talkPowerRequestTarget.session) != session { self.talkPowerRequestTarget = nil }
             if let pokeTarget, ObjectIdentifier(pokeTarget.session) != session { self.pokeTarget = nil }
         }
+    }
+
+    private var connectionSelfActions: some View {
+        connectionLifecycle
         .sheet(item: $awayTarget) { target in
             AwayStatusView(target: target) {
                 awayTarget?.id == target.id && canEditSelf
@@ -423,6 +427,10 @@ struct ConnectedServerView: View {
         } message: { error in
             Text(verbatim: error.userMessage)
         }
+    }
+
+    private var observedConnection: some View {
+        connectionSelfActions
         .sheet(isPresented: $showingWhisperTargets) {
             if let account = whisperAccount, loadedWhisperAccount == account {
                 WhisperTargetsView(selection: Binding(
