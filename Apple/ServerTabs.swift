@@ -602,7 +602,9 @@ struct ServerConnectionSheet: View {
                                    title: "Address or invite link", label: "Server address")
                 .accessibilityIdentifier("phone-connection-address")
             LabeledContent("Nickname") {
-                TextField("Your nickname", text: $draft.nickname).multilineTextAlignment(.trailing)
+                TextField("Nickname", text: $draft.nickname, prompt: Text("Your nickname"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
             }
         }
         Section {

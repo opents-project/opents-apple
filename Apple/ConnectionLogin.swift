@@ -82,7 +82,7 @@ struct ConnectionAddressField: View {
     var body: some View {
         if let label {
             LabeledContent(label) {
-                addressInput.multilineTextAlignment(.trailing)
+                addressInput.labelsHidden().multilineTextAlignment(.trailing)
             }
         } else {
             addressInput
@@ -101,7 +101,8 @@ struct ConnectionAddressField: View {
     }
 
     private var addressInput: some View {
-        TextField(title, text: Binding(get: { address }, set: editAddress))
+        TextField(label ?? title, text: Binding(get: { address }, set: editAddress),
+                  prompt: label.map { _ in Text(title) })
             .autocorrectionDisabled()
             .focused($editingAddress)
             .onSubmit {
