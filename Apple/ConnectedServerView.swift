@@ -42,6 +42,8 @@ struct ConnectedServerView: View {
     @State private var serverComplaintsTarget: ServerComplaintsTarget?
     @State private var privilegeKeyManagementTarget: PrivilegeKeyTarget?
     @State private var serverPropertiesTarget: ServerPropertiesTarget?
+    @State private var serverMembersTarget: ServerMembersTarget?
+    @State private var directPermissionTarget: DirectPermissionEditorTarget?
     #endif
     @State private var awayTarget: AwayStatusTarget?
     @State private var nicknameTarget: NicknameEditTarget?
@@ -213,7 +215,7 @@ struct ConnectedServerView: View {
 
     private var connectionContent: some View {
         #if os(macOS)
-        memberMoveFeedback(channelActionDialogs(connectionDialogs(memberGroupDialogs)))
+        memberMoveFeedback(channelActionDialogs(connectionDialogs(serverPermissionDialogs(memberGroupDialogs))))
         #else
         channelActionDialogs(connectionDialogs(observedConnection))
         #endif
@@ -646,6 +648,8 @@ struct ConnectedServerView: View {
                 serverComplaintsTarget = nil
                 privilegeKeyManagementTarget = nil
                 serverPropertiesTarget = nil
+                serverMembersTarget = nil
+                directPermissionTarget = nil
                 #endif
             }
         }
@@ -658,6 +662,8 @@ struct ConnectedServerView: View {
             serverComplaintsTarget = nil
             privilegeKeyManagementTarget = nil
             serverPropertiesTarget = nil
+            serverMembersTarget = nil
+            directPermissionTarget = nil
             #endif
         }
         .onChange(of: model.generation) { _, generation in
@@ -668,6 +674,8 @@ struct ConnectedServerView: View {
             serverComplaintsTarget = nil
             privilegeKeyManagementTarget = nil
             serverPropertiesTarget = nil
+            serverMembersTarget = nil
+            directPermissionTarget = nil
             #endif
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
@@ -689,6 +697,24 @@ struct ConnectedServerView: View {
             Button("OK") { model.joinError = nil }
         } message: { Text(model.joinError ?? "") }
     }
+
+    #if os(macOS)
+    private func serverPermissionDialogs(_ content: some View) -> some View {
+        content
+            .sheet(item: $serverMembersTarget) { target in
+                ServerMembersView(model: model, target: target) {
+                    isSelectedConnection && model.connectedSession === target.session
+                        && model.generation == target.generation
+                }
+            }
+            .sheet(item: $directPermissionTarget) { target in
+                DirectPermissionsView(target: target) {
+                    isSelectedConnection && model.connectedSession === target.session
+                        && model.generation == target.generation
+                }
+            }
+    }
+    #endif
 
     @ViewBuilder private func detailContent(chatAlongside: Bool) -> some View {
         #if os(macOS)
@@ -908,6 +934,21 @@ struct ConnectedServerView: View {
                             guard tabSelected, assignment.liveMember(in: model) != nil else { return }
                             memberPermissionTarget = assignment
                         }
+                        Menu("Edit Permissions", systemImage: "pencil") {
+                            Button("Member Permissions") {
+                                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                                directPermissionTarget = .init(session: session, generation: target.generation,
+                                                               subject: .client(databaseId: member.databaseId), name: member.name)
+                            }
+                            Button("Channel Member Permissions") {
+                                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                                directPermissionTarget = .init(
+                                    session: session, generation: target.generation,
+                                    subject: .channelClient(channelId: match.room.id, databaseId: member.databaseId),
+                                    name: "\(member.name) · \(match.room.name)"
+                                )
+                            }
+                        }
                     }
                     #endif
                 }
@@ -1095,6 +1136,14 @@ struct ConnectedServerView: View {
                 if let room = liveRoom() { openChannelFiles(room) }
             }
             .disabled(model.reconnecting || model.fileSession == nil)
+            #if os(macOS)
+            Button("Channel Permissions", systemImage: "checklist") {
+                guard isSelectedConnection, let room = liveRoom(), let session = model.connectedSession else { return }
+                directPermissionTarget = .init(session: session, generation: generation,
+                                               subject: .channel(channelId: room.id), name: room.name)
+            }
+            .disabled(model.reconnecting || model.connectedSession == nil)
+            #endif
             Button("Delete channel", systemImage: "trash", role: .destructive) {
                 guard let room = liveRoom() else { return }
                 channelDeletion = ChannelActionTarget(room: room, generation: generation)
@@ -1200,6 +1249,10 @@ struct ConnectedServerView: View {
             Button("Server Properties", systemImage: "gearshape") {
                 guard isSelectedConnection, let session = model.connectedSession else { return }
                 serverPropertiesTarget = .init(session: session, generation: model.generation)
+            }
+            Button("Server Members", systemImage: "person.2") {
+                guard isSelectedConnection, let session = model.connectedSession else { return }
+                serverMembersTarget = .init(session: session, generation: model.generation)
             }
             Button("Manage Privilege Keys", systemImage: "key.horizontal") {
                 guard isSelectedConnection, let session = model.connectedSession else { return }

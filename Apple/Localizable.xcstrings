@@ -562,6 +562,17 @@
         }
       }
     },
+    "Offline or Not Visible": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线或不可见"
+          }
+        }
+      }
+    },
     "Whisper Targets": {
       "extractionState": "manual",
       "localizations": {
@@ -602,6 +613,149 @@
           "stringUnit": {
             "state": "translated",
             "value": "清空选择"
+          }
+        }
+      }
+    },
+    "Grant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权等级"
+          }
+        }
+      }
+    },
+    "Grant: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权等级：%@"
+          }
+        }
+      }
+    },
+    "Set Grant…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置授权等级…"
+          }
+        }
+      }
+    },
+    "Member Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成员权限"
+          }
+        }
+      }
+    },
+    "Channel Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "频道权限"
+          }
+        }
+      }
+    },
+    "Channel Member Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "频道内成员权限"
+          }
+        }
+      }
+    },
+    "Couldn’t Load Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载权限"
+          }
+        }
+      }
+    },
+    "Edit Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑权限"
+          }
+        }
+      }
+    },
+    "Server Members": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器成员"
+          }
+        }
+      }
+    },
+    "Load more members": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载更多成员"
+          }
+        }
+      }
+    },
+    "Search loaded members": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索已加载的成员"
+          }
+        }
+      }
+    },
+    "Edit Member Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑成员权限"
+          }
+        }
+      }
+    },
+    "Last connected %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次连接 %@"
           }
         }
       }

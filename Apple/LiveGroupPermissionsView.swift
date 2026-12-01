@@ -297,7 +297,8 @@ private struct LiveGroupPermissionsView: View {
                                                description: Text(verbatim: ruleError))
                     }
                 } else {
-                    GroupPermissionEditorPane(kind: kind, permissions: editableRules, definitions: definitions,
+                    PermissionRuleEditorPane(scope: kind == .server ? .serverGroup : .channelGroup,
+                                              permissions: editableRules, definitions: definitions,
                                               setPermission: setDraft, removePermission: removeDraft)
                         .id(selectedGroup.id)
                         .disabled(busy)

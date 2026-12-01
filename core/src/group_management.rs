@@ -1,7 +1,7 @@
 //! Permission and moderation commands share one ordered request stream. The command's
 //! acknowledgement ends responses that arrive as separate list notifications.
 use super::{GroupKind, ListedGroup, PermissionOverviewResponse, Session};
-use crate::permissions::{OverviewRows, WireAssignment};
+use crate::permissions::{DirectPermissionTarget, OverviewRows, WireAssignment};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -180,6 +180,46 @@ pub struct ServerGroupMember {
 }
 
 #[derive(uniffi::Record)]
+pub struct ServerMemberRecord {
+    pub database_id: u64,
+    pub name: String,
+    pub last_connected: i64,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerMemberPage {
+    pub members: Vec<ServerMemberRecord>,
+    pub next_offset: Option<u32>,
+    pub error: Option<String>,
+}
+
+const MEMBER_PAGE_SIZE: u32 = 50;
+
+// The native permission list contains base definitions only. TS3 assigns each Grant
+// the same permission ID with bit 15 set and uses the suffix of the base permission name.
+const GRANT_PERMISSION_FLAG: u32 = 0x8000;
+
+fn append_grant_definitions(definitions: &mut Vec<PermissionDefinition>) {
+    let ids: HashSet<_> = definitions.iter().map(|entry| entry.id).collect();
+    let grants: Vec<_> = definitions
+        .iter()
+        .filter_map(|entry| {
+            let grant_id = entry.id | GRANT_PERMISSION_FLAG;
+            let (kind, name) = entry.name.split_once('_')?;
+            (entry.id < GRANT_PERMISSION_FLAG
+                && !ids.contains(&grant_id)
+                && matches!(kind, "b" | "i"))
+            .then(|| PermissionDefinition {
+                id: grant_id,
+                name: format!("i_needed_modify_power_{name}"),
+                description: None,
+            })
+        })
+        .collect();
+    definitions.extend(grants);
+}
+
+#[derive(uniffi::Record)]
 pub struct PermissionDefinition {
     pub id: u32,
     pub name: String,
@@ -226,6 +266,7 @@ enum Action {
     AssignableGroups,
     DirectoryGroups,
     ListServerGroupMembers,
+    ListServerMembers(u32),
     RemoveServerGroupMember(ClientDbId),
     Create(String),
     Rename(String),
@@ -239,6 +280,7 @@ enum Action {
     Read,
     Set(GroupPermission),
     Remove(u32),
+    DirectPermission(DirectPermissionTarget, DirectPermissionChange),
     ServerMembership {
         target: MemberTarget,
         member: bool,
@@ -247,6 +289,12 @@ enum Action {
         target: MemberTarget,
         channel: ChannelId,
     },
+}
+
+enum DirectPermissionChange {
+    Read,
+    Set(GroupPermission),
+    Remove(u32),
 }
 
 enum TemporaryPasswordAction {
@@ -345,6 +393,8 @@ struct PendingResponse {
     server_properties: Option<ServerProperties>,
     group: GroupPermissionResponse,
     overview: Option<PermissionOverviewResponse>,
+    server_members: Vec<ServerMemberRecord>,
+    next_member_offset: Option<u32>,
 }
 
 impl From<GroupPermissionResponse> for PendingResponse {
@@ -760,8 +810,11 @@ impl Session {
     }
 
     pub async fn permission_catalog(&self, generation: u64) -> GroupPermissionResponse {
-        self.group_request(GroupKind::Server, 0, generation, Action::Catalog)
-            .await
+        let mut response = self
+            .group_request(GroupKind::Server, 0, generation, Action::Catalog)
+            .await;
+        append_grant_definitions(&mut response.definitions);
+        response
     }
 
     pub async fn list_groups(&self, kind: GroupKind, generation: u64) -> GroupPermissionResponse {
@@ -826,6 +879,66 @@ impl Session {
     ) -> GroupPermissionResponse {
         self.group_request(kind, group, generation, Action::Read)
             .await
+    }
+
+    pub async fn list_server_members(&self, offset: u32, generation: u64) -> ServerMemberPage {
+        let response = self
+            .permission_request(
+                GroupKind::Server,
+                0,
+                generation,
+                Action::ListServerMembers(offset),
+            )
+            .await;
+        ServerMemberPage {
+            members: response.server_members,
+            next_offset: response.next_member_offset,
+            error: response.group.error,
+        }
+    }
+
+    pub async fn list_direct_permissions(
+        &self,
+        target: DirectPermissionTarget,
+        generation: u64,
+    ) -> GroupPermissionResponse {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::DirectPermission(target, DirectPermissionChange::Read),
+        )
+        .await
+    }
+
+    pub async fn set_direct_permission(
+        &self,
+        target: DirectPermissionTarget,
+        permission: GroupPermission,
+        generation: u64,
+    ) -> GroupPermissionResponse {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::DirectPermission(target, DirectPermissionChange::Set(permission)),
+        )
+        .await
+    }
+
+    pub async fn remove_direct_permission(
+        &self,
+        target: DirectPermissionTarget,
+        permission_id: u32,
+        generation: u64,
+    ) -> GroupPermissionResponse {
+        self.group_request(
+            GroupKind::Server,
+            0,
+            generation,
+            Action::DirectPermission(target, DirectPermissionChange::Remove(permission_id)),
+        )
+        .await
     }
 
     pub async fn set_group_permission(
@@ -913,12 +1026,39 @@ impl Request {
                 | Action::DirectoryGroups
                 | Action::Catalog
                 | Action::Overview { .. }
+                | Action::ListServerMembers(_)
+                | Action::DirectPermission(..)
                 | Action::Create(_)
         ) && self.group == 0
         {
             return Err("Invalid group ID");
         }
         match &self.action {
+            Action::DirectPermission(target, change) => {
+                use DirectPermissionTarget::*;
+                match (target, change) {
+                    (Client { database_id: 0 } | ChannelClient { database_id: 0, .. }, _) => {
+                        Err("Invalid member ID")
+                    }
+                    (Channel { channel_id: 0 } | ChannelClient { channel_id: 0, .. }, _) => {
+                        Err("Invalid channel ID")
+                    }
+                    (
+                        _,
+                        DirectPermissionChange::Set(GroupPermission { id: 0, .. })
+                        | DirectPermissionChange::Remove(0),
+                    ) => Err("Invalid permission ID"),
+                    (_, DirectPermissionChange::Set(p)) if p.negated => {
+                        Err("Only server group permissions support Negated")
+                    }
+                    (Channel { .. } | ChannelClient { .. }, DirectPermissionChange::Set(p))
+                        if p.skip =>
+                    {
+                        Err("Channel permissions do not support Skip")
+                    }
+                    _ => Ok(()),
+                }
+            }
             Action::EditServerProperties(patch)
                 if patch.name.as_ref().is_some_and(|name| {
                     name.trim().is_empty() || name.chars().any(char::is_control)
@@ -1175,6 +1315,14 @@ impl Request {
                 .to_packet(),
             },
             (_, Action::Catalog) => OutPermListRequestMessage::new(),
+            (_, Action::ListServerMembers(offset)) => OutClientDbListRequestPart {
+                offset: Some(*offset),
+                limit: Some(MEMBER_PAGE_SIZE),
+            }
+            .to_packet(),
+            (_, Action::DirectPermission(target, change)) => {
+                direct_permission_command(target, change)
+            }
             (_, Action::Overview { target, channel }) => OutPermOverviewRequestPart {
                 channel_id: *channel,
                 client_db_id: target.database_id,
@@ -1311,6 +1459,89 @@ impl Request {
     }
 }
 
+fn direct_permission_command(
+    target: &DirectPermissionTarget,
+    change: &DirectPermissionChange,
+) -> OutCommand {
+    use DirectPermissionChange::*;
+    use DirectPermissionTarget::*;
+    match (target, change) {
+        (Client { database_id }, Read) => OutClientPermListRequestPart {
+            client_db_id: ClientDbId(*database_id),
+        }
+        .to_packet(),
+        (Channel { channel_id }, Read) => OutChannelPermListRequestPart {
+            channel_id: ChannelId(*channel_id),
+        }
+        .to_packet(),
+        (
+            ChannelClient {
+                channel_id,
+                database_id,
+            },
+            Read,
+        ) => OutChannelClientPermListRequestPart {
+            channel_id: ChannelId(*channel_id),
+            client_db_id: ClientDbId(*database_id),
+        }
+        .to_packet(),
+        (Client { database_id }, Set(permission)) => OutClientAddPermPart {
+            client_db_id: ClientDbId(*database_id),
+            permission_id: Some(Permission(permission.id)),
+            permission_name_id: None,
+            permission_value: permission.value,
+            permission_skip: permission.skip,
+        }
+        .to_packet(),
+        (Channel { channel_id }, Set(permission)) => OutChannelAddPermPart {
+            channel_id: ChannelId(*channel_id),
+            permission_id: Some(Permission(permission.id)),
+            permission_name_id: None,
+            permission_value: permission.value,
+        }
+        .to_packet(),
+        (
+            ChannelClient {
+                channel_id,
+                database_id,
+            },
+            Set(permission),
+        ) => OutChannelClientAddPermPart {
+            channel_id: ChannelId(*channel_id),
+            client_db_id: ClientDbId(*database_id),
+            permission_id: Some(Permission(permission.id)),
+            permission_name_id: None,
+            permission_value: permission.value,
+        }
+        .to_packet(),
+        (Client { database_id }, Remove(id)) => OutClientDelPermPart {
+            client_db_id: ClientDbId(*database_id),
+            permission_id: Some(Permission(*id)),
+            permission_name_id: None,
+        }
+        .to_packet(),
+        (Channel { channel_id }, Remove(id)) => OutChannelDelPermPart {
+            channel_id: ChannelId(*channel_id),
+            permission_id: Some(Permission(*id)),
+            permission_name_id: None,
+        }
+        .to_packet(),
+        (
+            ChannelClient {
+                channel_id,
+                database_id,
+            },
+            Remove(id),
+        ) => OutChannelClientDelPermPart {
+            channel_id: ChannelId(*channel_id),
+            client_db_id: ClientDbId(*database_id),
+            permission_id: Some(Permission(*id)),
+            permission_name_id: None,
+        }
+        .to_packet(),
+    }
+}
+
 pub(crate) struct Pending {
     pub handle: MessageHandle,
     kind: GroupKind,
@@ -1328,6 +1559,7 @@ pub(crate) struct Pending {
     next_permission_id: u32,
     directory_ids: HashSet<u64>,
     members: BTreeMap<u64, Option<String>>,
+    server_members: BTreeMap<u64, Option<ServerMemberRecord>>,
     reply: Option<oneshot::Sender<PendingResponse>>,
 }
 
@@ -1384,6 +1616,7 @@ impl Pending {
                     next_permission_id: 1,
                     directory_ids: HashSet::new(),
                     members: BTreeMap::new(),
+                    server_members: BTreeMap::new(),
                     reply: Some(request.reply),
                 })
             }
@@ -1450,6 +1683,86 @@ impl Pending {
             return;
         }
         match (&self.action, message) {
+            (Action::ListServerMembers(_), InMessage::ClientDbList(list))
+                if self.matches_return_code(list.return_code.as_deref()) =>
+            {
+                for row in list.iter().filter(|row| row.client_db_id.0 != 0) {
+                    let database_id = row.client_db_id.0;
+                    // Reserved database rows still occupy a place in the server's pagination.
+                    let member = (row.uid.0.len() == 20).then(|| ServerMemberRecord {
+                        database_id,
+                        name: row.name.clone(),
+                        last_connected: row.last_connected.unix_timestamp(),
+                    });
+                    self.server_members.insert(database_id, member);
+                }
+            }
+            (
+                Action::DirectPermission(
+                    DirectPermissionTarget::Client { database_id },
+                    DirectPermissionChange::Read,
+                ),
+                InMessage::ClientPermList(list),
+            ) if self.matches_return_code(list.return_code.as_deref()) => {
+                self.rows.extend(
+                    list.iter()
+                        .filter(|row| row.client_db_id.0 == *database_id)
+                        .filter_map(|row| {
+                            Some(GroupPermission {
+                                id: row.permission_id?.0,
+                                name: row.permission_name_id.clone(),
+                                value: row.permission_value,
+                                negated: row.permission_negated,
+                                skip: row.permission_skip,
+                            })
+                        }),
+                );
+            }
+            (
+                Action::DirectPermission(
+                    DirectPermissionTarget::Channel { channel_id },
+                    DirectPermissionChange::Read,
+                ),
+                InMessage::ChannelPermList(list),
+            ) if self.matches_return_code(list.return_code.as_deref()) => {
+                self.rows.extend(
+                    list.iter()
+                        .filter(|row| row.channel_id.0 == *channel_id)
+                        .map(|row| GroupPermission {
+                            id: row.permission_id.0,
+                            name: None,
+                            value: row.permission_value,
+                            negated: row.permission_negated,
+                            skip: row.permission_skip,
+                        }),
+                );
+            }
+            (
+                Action::DirectPermission(
+                    DirectPermissionTarget::ChannelClient {
+                        channel_id,
+                        database_id,
+                    },
+                    DirectPermissionChange::Read,
+                ),
+                InMessage::ChannelClientPermList(list),
+            ) if self.matches_return_code(list.return_code.as_deref()) => {
+                self.rows.extend(
+                    list.iter()
+                        .filter(|row| {
+                            row.channel_id.0 == *channel_id && row.client_db_id.0 == *database_id
+                        })
+                        .filter_map(|row| {
+                            Some(GroupPermission {
+                                id: row.permission_id?.0,
+                                name: row.permission_name_id.clone(),
+                                value: row.permission_value,
+                                negated: row.permission_negated,
+                                skip: row.permission_skip,
+                            })
+                        }),
+                );
+            }
             (Action::ListPrivilegeKeys, InMessage::TokenList(list))
                 if self.matches_return_code(list.return_code.as_deref()) =>
             {
@@ -1856,6 +2169,27 @@ impl Pending {
             });
             return;
         }
+        if let Action::ListServerMembers(offset) = self.action {
+            let mut members = Vec::new();
+            let mut next_offset = None;
+            match result {
+                Ok(()) => {
+                    if self.server_members.len() >= MEMBER_PAGE_SIZE as usize {
+                        next_offset = offset.checked_add(MEMBER_PAGE_SIZE);
+                    }
+                    members = self.server_members.into_values().flatten().collect();
+                }
+                Err(error) if error.error == tsclientlib::TsError::DatabaseEmptyResult => {}
+                Err(error) => response.error = Some(moderation_error(error)),
+            }
+            let _ = reply.send(PendingResponse {
+                server_members: members,
+                next_member_offset: next_offset,
+                group: response,
+                ..Default::default()
+            });
+            return;
+        }
         if matches!(
             self.action,
             Action::Moderate { .. }
@@ -1873,6 +2207,7 @@ impl Pending {
                 if matches!(
                     self.action,
                     Action::Read
+                        | Action::DirectPermission(_, DirectPermissionChange::Read)
                         | Action::Groups
                         | Action::AssignableGroups
                         | Action::DirectoryGroups
@@ -2117,6 +2452,7 @@ mod tests {
             next_permission_id: 1,
             directory_ids: HashSet::new(),
             members: BTreeMap::new(),
+            server_members: BTreeMap::new(),
             reply: Some(reply),
         };
         for wire in [
@@ -2164,6 +2500,7 @@ mod tests {
             next_permission_id: 1,
             directory_ids: HashSet::new(),
             members: BTreeMap::new(),
+            server_members: BTreeMap::new(),
             reply: None,
         };
         assert_eq!(pending.confirmed_channel_deletion(&Ok(())), Some(17));
@@ -2211,6 +2548,7 @@ mod tests {
             next_permission_id: 1,
             directory_ids: HashSet::new(),
             members: BTreeMap::new(),
+            server_members: BTreeMap::new(),
             reply: Some(oneshot::channel().0),
         };
         let wire = concat!(
@@ -2371,6 +2709,7 @@ mod tests {
             next_permission_id: 1,
             directory_ids: HashSet::new(),
             members: BTreeMap::new(),
+            server_members: BTreeMap::new(),
             reply: Some(oneshot::channel().0),
         };
         let message = InMessage::new(&header, br"notifypermissionlist group_id_end=0|group_id_end=2|permname=b_first permdesc=First\spermission|permname=i_second|permid=40 permname=b_explicit return_code=55").unwrap();
@@ -2447,6 +2786,7 @@ mod tests {
             next_permission_id: 1,
             directory_ids: HashSet::new(),
             members: BTreeMap::new(),
+            server_members: BTreeMap::new(),
             reply: Some(reply),
         };
         for wire in [

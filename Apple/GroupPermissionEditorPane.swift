@@ -1,8 +1,16 @@
 import SwiftUI
 
 #if os(macOS)
-struct GroupPermissionEditorPane: View {
-    let kind: GroupKind
+enum PermissionEditorScope {
+    case serverGroup, channelGroup, member, channel, channelMember
+
+    var hasCommonView: Bool { self == .serverGroup || self == .channelGroup }
+    var allowsNegated: Bool { self == .serverGroup }
+    var allowsSkip: Bool { self == .serverGroup || self == .member }
+}
+
+struct PermissionRuleEditorPane: View {
+    let scope: PermissionEditorScope
     let permissions: [GroupPermission]
     let definitions: [UInt32: PermissionDefinition]
     let setPermission: (GroupPermission) -> Void
@@ -27,8 +35,7 @@ struct GroupPermissionEditorPane: View {
     }
 
     private var isServer: Bool {
-        if case .server = kind { return true }
-        return false
+        scope == .serverGroup
     }
 
     private var assignedByID: [UInt32: GroupPermission] {
@@ -52,23 +59,26 @@ struct GroupPermissionEditorPane: View {
                 || definition?.name.localizedCaseInsensitiveContains(term) == true
                 || definition?.description?.localizedCaseInsensitiveContains(term) == true
                 || permission.name?.localizedCaseInsensitiveContains(term) == true
+                || (definition.map(isGrantDefinition) == true && grantSearchMatches(term))
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Permission view", selection: $mode) {
-                ForEach(EditorMode.allCases) { option in Text(option.title).tag(option) }
+            if scope.hasCommonView {
+                Picker("Permission view", selection: $mode) {
+                    ForEach(EditorMode.allCases) { option in Text(option.title).tag(option) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Permission view")
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                Divider()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("Permission view")
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
 
-            Divider()
-
-            if mode == .common {
+            if scope.hasCommonView && mode == .common {
                 commonPermissions
             } else {
                 advancedPermissions
@@ -77,7 +87,7 @@ struct GroupPermissionEditorPane: View {
         .background(.background)
         .sheet(item: $editing) { target in
             PermissionDraftEditor(
-                kind: kind,
+                scope: scope,
                 initial: target.permission,
                 preselectedID: target.definitionID,
                 definitions: definitions,
@@ -306,13 +316,19 @@ struct GroupPermissionEditorPane: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
                 Text("Value: \(permission.value)").monospacedDigit()
-                if isServer && permission.negated { Text("Negated").foregroundStyle(.secondary) }
-                if isServer && permission.skip { Text("Skip").foregroundStyle(.secondary) }
+                if scope.allowsNegated && permission.negated { Text("Negated").foregroundStyle(.secondary) }
+                if scope.allowsSkip && permission.skip { Text("Skip").foregroundStyle(.secondary) }
             }
             .font(.caption)
             Menu {
                 Button("Edit…", systemImage: "pencil") {
                     editing = PermissionDraftTarget(permission: permission, definitionID: permission.id)
+                }
+                if let grant = definitions[permission.id | 0x8000], grant.id != permission.id,
+                   isGrantDefinition(grant) {
+                    Button("Set Grant…", systemImage: "key") {
+                        editing = PermissionDraftTarget(permission: assignedByID[grant.id], definitionID: grant.id)
+                    }
                 }
                 Button("Remove…", systemImage: "trash", role: .destructive) { removing = permission }
             } label: {
@@ -478,6 +494,7 @@ private struct PermissionTitle: View {
         VStack(alignment: .leading, spacing: 2) {
             Group {
                 if let label { Text(LocalizedStringKey(label)) }
+                else if let grantName { Text("Grant: \(grantName)") }
                 else { Text(readableName) }
             }
             .font(.body)
@@ -499,6 +516,22 @@ private struct PermissionTitle: View {
     private var readableName: String {
         definition?.name ?? fallbackName ?? "Permission #\(id ?? 0)"
     }
+
+    private var grantName: String? {
+        guard readableName.hasPrefix(grantPermissionPrefix) else { return nil }
+        return String(readableName.dropFirst(grantPermissionPrefix.count)).replacingOccurrences(of: "_", with: " ")
+    }
+}
+
+private let grantPermissionPrefix = "i_needed_modify_power_"
+
+private func isGrantDefinition(_ definition: PermissionDefinition) -> Bool {
+    definition.name.hasPrefix(grantPermissionPrefix)
+}
+
+private func grantSearchMatches(_ search: String) -> Bool {
+    "Grant".localizedCaseInsensitiveContains(search)
+        || String(localized: "Grant").localizedCaseInsensitiveContains(search)
 }
 
 private struct PermissionDraftTarget: Identifiable {
@@ -508,7 +541,7 @@ private struct PermissionDraftTarget: Identifiable {
 }
 
 private struct PermissionDraftEditor: View {
-    let kind: GroupKind
+    let scope: PermissionEditorScope
     let initial: GroupPermission?
     let preselectedID: UInt32?
     let definitions: [UInt32: PermissionDefinition]
@@ -523,11 +556,6 @@ private struct PermissionDraftEditor: View {
     @State private var negated = false
     @State private var skip = false
 
-    private var isServer: Bool {
-        if case .server = kind { return true }
-        return false
-    }
-
     private var choices: [PermissionDefinition] {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return definitions.values
@@ -535,6 +563,7 @@ private struct PermissionDraftEditor: View {
                 (definition.id == initial?.id || !assignedIDs.contains(definition.id))
                     && (term.isEmpty || definition.name.localizedCaseInsensitiveContains(term)
                         || definition.description?.localizedCaseInsensitiveContains(term) == true
+                        || (isGrantDefinition(definition) && grantSearchMatches(term))
                         || String(definition.id) == term.trimmingCharacters(in: CharacterSet(charactersIn: "#")))
             }
             .sorted { $0.id < $1.id }
@@ -614,8 +643,10 @@ private struct PermissionDraftEditor: View {
             Form {
                 TextField("Permission value", text: $value)
                     .textFieldStyle(.roundedBorder)
-                if isServer {
+                if scope.allowsNegated {
                     Toggle("Negated", isOn: $negated)
+                }
+                if scope.allowsSkip {
                     Toggle("Skip", isOn: $skip)
                 }
             }
@@ -650,13 +681,12 @@ private struct PermissionDraftEditor: View {
     private func save() {
         guard let id = selectedID, let parsed = Int32(value) else { return }
         let definition = definitions[id]
-        let useFlags = isServer
         onSave(GroupPermission(
             id: id,
             name: definition?.name ?? initial?.name,
             value: parsed,
-            negated: useFlags ? negated : false,
-            skip: useFlags ? skip : false
+            negated: scope.allowsNegated ? negated : false,
+            skip: scope.allowsSkip ? skip : false
         ))
         dismiss()
     }

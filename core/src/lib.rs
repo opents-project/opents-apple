@@ -12,10 +12,12 @@ mod group_management;
 pub use group_management::{
     GroupPermission, GroupPermissionResponse, MemberModeration, PermissionDefinition, ServerBan, ServerBanResponse, ServerGroupMember,
     ServerPropertyPatch,
+    ServerMemberPage, ServerMemberRecord,
 };
 mod member_quality;
 mod permissions;
 pub use permissions::{
+    DirectPermissionTarget,
     EffectivePermission, GroupKind, ListedGroup, PermissionAssignment, PermissionOverview, PermissionOverviewResponse,
     PermissionSource,
 };
@@ -987,6 +989,10 @@ async fn run(
             StreamItem::MessageEvent(
                 message @ (InMessage::ServerGroupPermList(_)
                 | InMessage::ChannelGroupPermList(_)
+                | InMessage::ClientPermList(_)
+                | InMessage::ChannelPermList(_)
+                | InMessage::ChannelClientPermList(_)
+                | InMessage::ClientDbList(_)
                 | InMessage::ServerGroupClientList(_)
                 | InMessage::PermList(_)
                 | InMessage::PermOverview(_)

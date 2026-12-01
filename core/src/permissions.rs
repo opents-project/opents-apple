@@ -1,4 +1,4 @@
-//! Read-only records shared by the native permission inspectors.
+//! Permission targets and records shared by the native permission editors and inspectors.
 #[derive(Clone, uniffi::Enum)]
 pub enum GroupKind {
     Server,
@@ -53,6 +53,13 @@ pub struct PermissionOverviewResponse {
     pub error: Option<String>,
     pub denied: bool,
     pub missing_permission: Option<u32>,
+}
+
+#[derive(Clone, uniffi::Enum)]
+pub enum DirectPermissionTarget {
+    Client { database_id: u64 },
+    Channel { channel_id: u64 },
+    ChannelClient { channel_id: u64, database_id: u64 },
 }
 
 use crate::PermissionDefinition;
