@@ -9998,6 +9998,28 @@
           }
         }
       }
+    },
+    "Activate to start transmitting": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "激活以开始发言"
+          }
+        }
+      }
+    },
+    "Whisper control active": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "耳语操作中"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

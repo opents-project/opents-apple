@@ -156,6 +156,7 @@ struct VoiceControls: View {
     }
     #endif
     @GestureState private var holding = false
+    @State private var accessibleHolding = false
     private var reason: LocalizedStringKey? { unavailableReason() }
     private var compactTalkStatus: LocalizedStringKey? { compact ? unavailableReason(short: true) : nil }
 
@@ -189,16 +190,24 @@ struct VoiceControls: View {
         .padding(.horizontal, horizontalInset).padding(.vertical, 4)
         .background(.bar)
         .onDisappear {
+            accessibleHolding = false
             audio.releaseViewCapture()
             audio.stopRecording()
         }
         .onChange(of: phase) { _, phase in
-            if phase != .active { audio.press(false) }
+            if phase != .active {
+                accessibleHolding = false
+                audio.press(false)
+            }
             if phase == .background {
                 audio.setContinuousTransmission(false)
                 audio.stopRecording()
             }
         }
+        .onChange(of: audio.channelTalking) { _, talking in if !talking { releaseAccessibleTalk() } }
+        .onChange(of: audio.captureMode) { _, _ in accessibleHolding = false }
+        .onChange(of: reason != nil) { _, unavailable in if unavailable { releaseAccessibleTalk() } }
+        .onChange(of: model.currentChannel) { _, _ in releaseAccessibleTalk() }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
         .sheet(isPresented: $showingRecording) {
             VoiceRecordingView(audio: audio) {
@@ -229,6 +238,12 @@ struct VoiceControls: View {
             }.padding().frame(width: 260).presentationCompactAdaptation(.popover)
         }
         .onChange(of: showingThreshold) { _, showing in if !showing { audio.cancelCalibration() } }
+    }
+
+    private func releaseAccessibleTalk() {
+        guard accessibleHolding else { return }
+        accessibleHolding = false
+        audio.press(false)
     }
 
     private var horizontalInset: CGFloat {
@@ -369,27 +384,34 @@ struct VoiceControls: View {
                 talkLabel(transmitting ? "Talking…" : compactTalkStatus ?? "Voice activation")
             }
         } else {
-            TimelineView(.animation(minimumInterval: 0.15, paused: !audio.talking)) { _ in
-                let transmitting = audio.talking && audio.voice?.isLocallySpeaking() == true
-                talkLabel(transmitting ? "Talking…" : audio.talking ? "Ready to speak" : compactTalkStatus ?? "Hold to Talk")
-                    .foregroundStyle(reason == nil ? Color.white : Color.secondary)
-                    .background(transmitting ? AnyShapeStyle(.green) : reason == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+            let available = reason == nil && audio.whisperControl == nil
+            TimelineView(.animation(minimumInterval: 0.15, paused: !audio.channelTalking)) { _ in
+                let transmitting = audio.channelTalking && audio.voice?.isLocallySpeaking() == true
+                talkLabel(accessibleHolding ? "Stop transmitting" : transmitting ? "Talking…" :
+                          audio.channelTalking ? "Ready to speak" : compactTalkStatus ?? "Hold to Talk")
+                    .foregroundStyle(available ? Color.white : Color.secondary)
+                    .background(transmitting ? AnyShapeStyle(.green) : available ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             }
                 .contentShape(Capsule())
                 .overlay {
-                    if audio.talking { Capsule().strokeBorder(.primary.opacity(0.4), lineWidth: 2) }
+                    if audio.channelTalking { Capsule().strokeBorder(.primary.opacity(0.4), lineWidth: 2) }
                 }
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($holding) { _, pressed, _ in pressed = true })
-                .onChange(of: holding) { _, pressed in audio.press(pressed && reason == nil) }
-                .accessibilityAddTraits(.isButton)
-                #if os(iOS)
-                .accessibilityDirectTouch(true, options: .silentOnTouch)
-                #else
+                .onChange(of: holding) { _, pressed in audio.press((pressed || accessibleHolding) && available) }
+                .accessibilityRepresentation {
+                    Button(accessibleHolding ? "Stop transmitting" : "Hold to Talk") {
+                        guard available else { return }
+                        accessibleHolding.toggle()
+                        audio.press(accessibleHolding || holding)
+                    }
+                    .accessibilityHint(reason ?? (accessibleHolding ? "Stop transmitting" : "Activate to start transmitting"))
+                    .disabled(!available)
+                }
+                #if os(macOS)
                 .help(Text(shortcutStatus))
                 #endif
-                .accessibilityHint(reason ?? "Hold to transmit")
-                .disabled(reason != nil)
+                .disabled(!available)
         }
     }
 

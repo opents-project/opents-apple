@@ -165,6 +165,7 @@ final class VoiceAudio: ObservableObject {
 
     @Published private(set) var whisperControl: WhisperControl?
     private var whisperRecipients: WhisperTargets?
+    var channelTalking: Bool { talking && whisperControl == nil }
     private var whisperHeld: Bool { whisperControl != nil }
     private var transmissionChannel: UInt64?
 

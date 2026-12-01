@@ -73,7 +73,7 @@ struct PushToTalkPanel: View {
             return
         }
         audio.press(true)
-        if audio.talking {
+        if audio.channelTalking {
             held = HeldConnection(id: connection.id, token: token)
         } else {
             tabs.releaseAudio(token)
@@ -114,6 +114,7 @@ private struct PushToTalkTarget: View {
     let end: () -> Void
     let toggleMicrophone: () -> Void
     @GestureState private var pressed = false
+    @FocusState private var padFocused: Bool
 
     private var reason: LocalizedStringKey? { unavailableReason(for: model, audio: audio) }
 
@@ -137,9 +138,10 @@ private struct PushToTalkTarget: View {
         .onChange(of: pressed) { _, pressed in
             if pressed { begin() } else { end() }
         }
-        .onChange(of: audio.talking) { _, talking in if holding && !talking { end() } }
+        .onChange(of: audio.channelTalking) { _, talking in if holding && !talking { end() } }
         .onChange(of: reason != nil) { _, unavailable in if unavailable { end() } }
         .onChange(of: model.currentChannel) { _, _ in end() }
+        .onChange(of: padFocused) { _, focused in if !focused { end() } }
         .onDisappear(perform: end)
     }
 
@@ -158,7 +160,7 @@ private struct PushToTalkTarget: View {
 
     private var pad: some View {
         TimelineView(.animation(minimumInterval: 0.15, paused: !holding)) { _ in
-            let transmitting = holding && audio.talking && audio.voice?.isLocallySpeaking() == true
+            let transmitting = holding && audio.channelTalking && audio.voice?.isLocallySpeaking() == true
             let status = reason ?? (transmitting ? "Talking…" : holding ? "Ready to speak" : "Hold to Talk")
             Label(status, systemImage: transmitting ? "waveform" : "mic")
                 .font(.title3.weight(.semibold))
@@ -170,13 +172,25 @@ private struct PushToTalkTarget: View {
                     transmitting ? AnyShapeStyle(.green) : reason == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
                     in: RoundedRectangle(cornerRadius: 14)
                 )
-                .accessibilityLabel(Text(verbatim: "\(title) · \(detail)"))
-                .accessibilityValue(Text(status))
         }
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, pressed, _ in pressed = true })
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint(reason ?? "Hold to transmit")
+        .focusable()
+        .focused($padFocused)
+        .onKeyPress(.space, phases: [.down, .up]) { keyPress in
+            if keyPress.phase == .down { begin() } else { end() }
+            return .handled
+        }
+        .accessibilityRepresentation {
+            Button {
+                if holding { end() } else { begin() }
+            } label: {
+                Text(verbatim: "\(title) · \(detail)")
+            }
+            .accessibilityValue(Text(reason ?? (holding ? "Stop transmitting" : "Hold to Talk")))
+            .accessibilityHint(reason ?? (holding ? "Stop transmitting" : "Activate to start transmitting"))
+            .disabled(reason != nil)
+        }
         .disabled(reason != nil)
     }
 }
@@ -188,8 +202,10 @@ private func unavailableReason(for model: ServerModel, audio: VoiceAudio) -> Loc
     if model.joining { return "Switching channel…" }
     guard let room = model.currentRoom else { return "No current channel" }
     if !room.audioSupported { return "Audio unavailable for this codec" }
+    if !room.localMemberHasTalkPower { return "Talk power required" }
     if audio.voice == nil { return "Audio unavailable" }
     if audio.captureMode != .pushToTalk { return audio.captureMode.label }
+    if audio.whisperControl != nil { return "Whisper control active" }
     if !audio.microphoneEnabledForTab { return "Microphone off" }
     if !audio.outputEnabledForTab { return "Output off" }
     return nil
