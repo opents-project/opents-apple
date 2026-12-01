@@ -6,12 +6,17 @@ final class LocalInputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Double?
     private var recent: [[Float]] = []
+    // Each metered frame contains 20 ms. Quiet, nonzero input can also display −90 dBFS.
+    private var consecutiveZeroFrames = 0
+    var receivingOnlyZeros: Bool { lock.withLock { consecutiveZeroFrames >= 100 } }
     var level: Double? { lock.withLock { value } }
 
     func measure(_ frame: [Float]) {
         let db = MicrophoneCapture.levelDBFS(frame[...])
         lock.withLock {
             value = db
+            consecutiveZeroFrames = db == -90 && frame.allSatisfy { $0 == 0 }
+                ? min(100, consecutiveZeroFrames + 1) : 0
             if recent.count == 250 { recent.removeFirst() }
             recent.append(frame)
         }
@@ -38,7 +43,7 @@ protocol MicrophoneTestSource: AnyObject {
 
 @MainActor
 final class MicrophoneTest: ObservableObject {
-    enum State: Equatable { case idle, requesting, running, playing, failed(String) }
+    enum State: Equatable { case idle, requesting, starting, running, playing, failed(String) }
     @Published private(set) var state = State.idle
     private(set) var inputName: String?
     private var meter: LocalInputMeter?
@@ -50,6 +55,7 @@ final class MicrophoneTest: ObservableObject {
     private var playbackSessionActive = false
     #endif
     var level: Double? { meter?.level }
+    var receivingOnlyZeros: Bool { meter?.receivingOnlyZeros == true }
 
     private let permission: () async -> Bool
     private let makeSource: () -> MicrophoneTestSource
@@ -64,13 +70,16 @@ final class MicrophoneTest: ObservableObject {
         guard meter == nil, player == nil else { return }
         let run = LocalInputMeter()
         meter = run
-        state = .requesting
+        state = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined ? .requesting : .starting
         request = Task { [weak self, permission] in
             guard !Task.isCancelled else { return }
             let allowed = await permission()
             guard let self, !Task.isCancelled, self.meter === run else { return }
-            self.request = nil
             if allowed {
+                self.state = .starting
+                await Task.yield()
+                guard !Task.isCancelled, self.meter === run else { return }
+                self.request = nil
                 self.open(run)
             } else {
                 self.fail(String(localized: "Allow microphone access in Settings to test your input."))

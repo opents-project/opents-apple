@@ -20,7 +20,12 @@ struct MicrophoneTestView: View {
                             }
                             ProgressView(value: (db ?? -90) + 90, total: 90)
                                 .accessibilityLabel("Microphone level")
-                                .accessibilityValue(Text(verbatim: "\(Int((db ?? -90).rounded())) dBFS"))
+                                .accessibilityValue(db.map { Text(verbatim: "\(Int($0.rounded())) dBFS") } ?? Text("Waiting for input…"))
+                            if test.receivingOnlyZeros {
+                                Text("The microphone is delivering silence. Speak near it or try another input.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
                             Button("Play last five seconds", action: test.playRecentAudio)
                                 .disabled(db == nil)
                         }
@@ -28,9 +33,13 @@ struct MicrophoneTestView: View {
                     case .playing:
                         Label("Playing microphone sample", systemImage: "speaker.wave.2")
                         Button("Stop playback", action: test.stop)
-                    case .requesting:
-                        ProgressView("Requesting microphone access…")
-                        Button("Cancel", action: test.stop)
+                    case .requesting, .starting:
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
+                            Text(test.state == .requesting ? LocalizedStringKey("Requesting microphone access…") : "Starting microphone…")
+                            Spacer(minLength: 4)
+                            Button("Cancel", action: test.stop).buttonStyle(.borderless)
+                        }
                     case .idle, .failed:
                         if case let .failed(error) = test.state { Text(verbatim: error).foregroundStyle(.red) }
                         Button("Start test", action: test.start)
@@ -41,6 +50,9 @@ struct MicrophoneTestView: View {
             }
             .formStyle(.grouped)
             .navigationTitle("Microphone test")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { test.stop(); dismiss() } } }
         }
         #if os(macOS)

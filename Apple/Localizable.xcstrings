@@ -4783,7 +4783,10 @@
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "服务器地址" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器地址"
+          }
         }
       }
     },
@@ -4791,7 +4794,10 @@
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "地址或邀请链接" }
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址或邀请链接"
+          }
         }
       }
     },
@@ -9928,6 +9934,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "此快捷键不可用，已保留原来的快捷键。"
+          }
+        }
+      }
+    },
+    "Starting microphone…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting microphone…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动麦克风…"
+          }
+        }
+      }
+    },
+    "The microphone is delivering silence. Speak near it or try another input.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风持续返回静音。请靠近麦克风说话，或换一个输入设备重试。"
           }
         }
       }

@@ -42,6 +42,15 @@ enum MicrophoneTestCheck {
 
     @MainActor
     static func main() async {
+        let silentMeter = LocalInputMeter()
+        let silence = [Float](repeating: 0, count: 960)
+        for _ in 0..<99 { silentMeter.measure(silence) }
+        precondition(!silentMeter.receivingOnlyZeros)
+        silentMeter.measure(silence)
+        precondition(silentMeter.receivingOnlyZeros)
+        silentMeter.measure([Float](repeating: 1e-6, count: 960))
+        precondition(silentMeter.level == -90 && !silentMeter.receivingOnlyZeros)
+
         let source = FakeInput()
         var permits = 0
         let test = MicrophoneTest(permission: { permits += 1; return true }, makeSource: { source })
@@ -67,6 +76,7 @@ enum MicrophoneTestCheck {
         precondition(test.level == nil)
         feed(0, 0, count: 480)
         precondition(test.level == -90)
+        precondition(!test.receivingOnlyZeros)
         feed(0.1, -0.1)
         precondition(abs(test.level! + 20) < 0.01)
         feed(1, 0)
