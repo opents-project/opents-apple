@@ -817,6 +817,7 @@ struct ConnectionFailureSummary {
     let message: LocalizedStringKey?
 
     init(_ failure: String) {
+        let code = failure.lowercased().filter(\.isLetter)
         if failure.hasPrefix("Failed to resolve address: Invalid IP") ||
             failure.hasPrefix("Failed to resolve address: Failed to parse port:") {
             title = "Invalid server address"
@@ -824,6 +825,26 @@ struct ConnectionFailureSummary {
         } else if failure == String(localized: "Server connection timed out") || failure.contains("Connect(TsProto(Timeout(") {
             title = "Connection timed out"
             message = "The server didn’t respond. Check the server address, port, and network, then try again."
+        } else if code.contains("serverinvalidpassword") || code.contains("clientinvalidpassword") {
+            title = "Incorrect server password"
+            message = "Edit the connection and check the password under Connection options."
+        } else if code.contains("channelinvalidpassword") {
+            title = "Incorrect channel password"
+            message = "Edit the connection and check the default channel password."
+        } else if code.contains("clientnicknameinuse") {
+            title = "Nickname already in use"
+            message = "Edit the connection and choose a different nickname."
+        } else if code.contains("servermaxclientsreached") {
+            title = "Server is full"
+            message = "Try again when a slot becomes available."
+        } else if code.contains("clienttoomanyclonesconnected") {
+            title = "This identity is already connected"
+            message = "Use a different identity or disconnect an existing session with this identity before retrying."
+        } else if code.contains("clientcouldnotvalidateidentity") || code.contains("identitylevelcorrupted") ||
+                    failure.hasPrefix("The server needs an identity of level ") ||
+                    failure.hasPrefix("The server requested an identity of level ") {
+            title = "Server rejected this identity"
+            message = "Check the server’s identity requirements or try a different identity."
         } else {
             title = "Connection failed"
             message = nil

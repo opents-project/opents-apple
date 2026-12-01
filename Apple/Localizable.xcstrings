@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Incorrect server password": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器密码错误"
+          }
+        }
+      }
+    },
+    "Edit the connection and check the password under Connection options.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑连接，在「连接选项」中核对密码。"
+          }
+        }
+      }
+    },
+    "Incorrect channel password": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "频道密码错误"
+          }
+        }
+      }
+    },
+    "Edit the connection and check the default channel password.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑连接并核对默认频道密码。"
+          }
+        }
+      }
+    },
+    "Nickname already in use": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昵称已被占用"
+          }
+        }
+      }
+    },
+    "Edit the connection and choose a different nickname.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑连接并换一个昵称。"
+          }
+        }
+      }
+    },
+    "Server is full": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器人数已满"
+          }
+        }
+      }
+    },
+    "Try again when a slot becomes available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有空位后再试。"
+          }
+        }
+      }
+    },
+    "This identity is already connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该身份已连接"
+          }
+        }
+      }
+    },
+    "Use a different identity or disconnect an existing session with this identity before retrying.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换一个身份，或断开使用此身份的现有连接后重试。"
+          }
+        }
+      }
+    },
+    "Server rejected this identity": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝了此身份"
+          }
+        }
+      }
+    },
+    "Check the server’s identity requirements or try a different identity.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核对服务器的身份要求，或换一个身份重试。"
+          }
+        }
+      }
+    },
     "Whisper History": {
       "extractionState": "manual",
       "localizations": {
