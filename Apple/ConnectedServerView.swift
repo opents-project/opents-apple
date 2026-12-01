@@ -25,6 +25,7 @@ struct ConnectedServerView: View {
     #endif
     @State private var showingChat = false
     @State private var chatSelection: ChatConversation?
+    @State private var chatFitsAlongside = false
     @State private var editorTarget: ChannelEditorTarget?
     @State private var channelPlacement: ChannelActionTarget?
     @State private var channelDeletion: ChannelActionTarget?
@@ -158,8 +159,10 @@ struct ConnectedServerView: View {
     }
 
     private func splitDetail(alongside: Bool) -> some View {
+        let content = detailContent(chatAlongside: alongside)
+            .onGeometryChange(for: Bool.self, of: { $0.size.width >= 740 }) { chatFitsAlongside = $0 }
         #if os(iOS)
-        detailContent(chatAlongside: alongside)
+        return content
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(usesCompactNavigation && showingChat && !alongside)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar
@@ -171,7 +174,7 @@ struct ConnectedServerView: View {
                 if tabSelected { actions(closeChatReplacesDetail: !alongside) }
             }
         #else
-        detailContent(chatAlongside: alongside)
+        return content
             .toolbar {
                 if tabSelected { actions(closeChatReplacesDetail: !alongside) }
             }
@@ -291,7 +294,7 @@ struct ConnectedServerView: View {
     private var connectionLayout: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 600
-            let alongside = geometry.size.width >= 980
+            let alongside = chatFitsAlongside
             #if os(iOS)
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             #endif
