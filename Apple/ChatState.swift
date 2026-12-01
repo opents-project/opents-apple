@@ -36,12 +36,14 @@ struct ChatState: Codable {
         let sender: String
         let text: String
         let outgoing: Bool
+        let receivedAt: Date?
 
-        init(_ line: ChatLine) {
+        init(_ line: ChatLine, receivedAt: Date) {
             id = UUID()
             sender = line.sender
             text = line.text
             outgoing = line.outgoing
+            self.receivedAt = receivedAt
         }
     }
 
@@ -70,7 +72,8 @@ struct ChatState: Codable {
         threads[conversation] ?? Thread()
     }
 
-    mutating func receive(_ batch: [ChatLine], reading: ChatConversation?, names: [ChatConversation: String]) {
+    mutating func receive(_ batch: [ChatLine], reading: ChatConversation?, names: [ChatConversation: String],
+                          receivedAt: Date = .now) {
         for line in batch {
             let conversation = ChatConversation(line.scope)
             var thread = self[conversation]
@@ -79,7 +82,7 @@ struct ChatState: Codable {
             } else if case .direct = conversation, !line.outgoing {
                 thread.name = line.sender
             }
-            thread.lines.append(Entry(line))
+            thread.lines.append(Entry(line, receivedAt: receivedAt))
             if thread.lines.count > 500 { thread.lines.removeFirst() }
             if line.outgoing {
                 if thread.draft == line.text { thread.draft = nil }

@@ -6,6 +6,7 @@ import Foundation
     private static let room = ChatConversation.channel(id: 17)
     private static let other = ChatConversation.channel(id: 18)
     private static let peer = ChatConversation.direct(uid: "stable-peer")
+    private static let firstReceivedAt = Date(timeIntervalSince1970: 1_700_000_000)
 
     @MainActor static func main() throws {
         let arguments = CommandLine.arguments
@@ -14,7 +15,7 @@ import Foundation
         let store = ChatHistoryStore(directory: directory)
         switch arguments[1] {
         case "write": write(store)
-        case "read": read(store)
+        case "read": try read(store)
         default: preconditionFailure("Expected write or read")
         }
     }
@@ -34,7 +35,7 @@ import Foundation
                 line(3, .channel(id: 18), "other room"),
                 line(4, .direct(clientId: 10, uid: "stable-peer"), "peer only", sender: "Élise"),
                 line(5, .direct(clientId: 10, uid: "different-peer"), "reused client ID"),
-            ], reading: room, names: [room: "Room A"])
+            ], reading: room, names: [room: "Room A"], receivedAt: firstReceivedAt)
             state.setDraft("retry me", for: room)
             state.setDraft("next message", for: .server)
             state.setDraft("send this", for: peer)
@@ -53,7 +54,7 @@ import Foundation
         print("Wrote scoped history, unread counts, and drafts across two connection epochs.")
     }
 
-    @MainActor private static func read(_ store: ChatHistoryStore) {
+    @MainActor private static func read(_ store: ChatHistoryStore) throws {
         let state = store.load(account)
         precondition(state[room].lines.map(\.text) == ["room only"] && state[room].name == "Room A")
         precondition(state[other].lines.map(\.text) == ["other room"])
@@ -61,6 +62,10 @@ import Foundation
         precondition(state[peer].lines.map(\.text) == ["peer only", "peer after reconnect", "send this"])
         precondition(state[.direct(uid: "different-peer")].lines.map(\.text) == ["reused client ID"])
         let thread = state[room]
+        precondition(thread.lines.first?.receivedAt == firstReceivedAt)
+        let legacy = Data(#"{"id":"5012512D-6C12-435D-BDEC-5B2058E947E2","sender":"Member","text":"old message","outgoing":false}"#.utf8)
+        let oldEntry = try JSONDecoder().decode(ChatState.Entry.self, from: legacy)
+        precondition(oldEntry.text == "old message" && oldEntry.receivedAt == nil)
         let roomIDs = thread.lines.map(\.id)
         precondition(thread.messages(matching: "  ROOM ONLY\n").map(\.id) == roomIDs)
         precondition(thread.messages(matching: "elISE").map(\.id) == roomIDs)
@@ -83,7 +88,7 @@ import Foundation
         store.update(account) { $0.markRead(peer) }
         let reloaded = store.load(account)
         precondition(reloaded[peer].unread == 0 && reloaded[.server].unread == 1 && reloaded.unreadCount == 3)
-        print("Cross-process restoration, scoped history search, drafts and selective unread clearing passed.")
+        print("Cross-process restoration, timestamps, legacy history, scoped search, drafts and unread clearing passed.")
     }
 
     private static func line(_ id: UInt64, _ scope: ChatScope, _ text: String,
