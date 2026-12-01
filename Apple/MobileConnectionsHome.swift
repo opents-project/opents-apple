@@ -4,6 +4,8 @@ import SwiftUI
 struct MobileConnectionsHome: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var tabs: ServerTabs
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
@@ -24,6 +26,42 @@ struct MobileConnectionsHome: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
+            if layout.isTiled {
+                MobileConnectionSplit(layout: layout) {
+                    List {
+                        Section {
+                            if !hasBookmarks {
+                                Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
+                                    .listRowSeparator(.hidden)
+                            }
+                        } header: {
+                            MobileConnectionsHeader(newConnection: tabs.requestConnection)
+                        }
+                        .listSectionSeparator(.hidden)
+                        if hasBookmarks { bookmarks(inSidebar: true) }
+                    }
+                } detail: {
+                    homeList(showsBookmarks: false)
+                }
+            } else {
+                NavigationStack { homeList(showsBookmarks: true) }
+            }
+        }
+        .sheet(item: $utility, onDismiss: {
+            bookmarkEdit = nil
+            bookmarkOrderMode = .inactive
+        }, content: utilitySheet)
+    }
+
+    private func bookmarks(inSidebar: Bool = false) -> some View {
+        BookmarkSection(address: $model.address, nickname: $model.nickname,
+                        identityUID: $model.selectedIdentityUID, login: $model.login,
+                        connect: tabs.connect(to:), showsManagementActions: false, inSidebar: inSidebar)
+    }
+
+    private func homeList(showsBookmarks: Bool) -> some View {
         List {
             if let error = model.error {
                 Section {
@@ -35,18 +73,23 @@ struct MobileConnectionsHome: View {
                     ConnectionFailureDetails(failure: error)
                 }
             }
-            if hasBookmarks {
-                BookmarkSection(address: $model.address, nickname: $model.nickname,
-                                identityUID: $model.selectedIdentityUID, login: $model.login,
-                                connect: tabs.connect(to:), showsManagementActions: false)
+            if showsBookmarks && hasBookmarks {
+                bookmarks()
             } else {
-                ContentUnavailableView {
-                    Label("No connections yet", systemImage: "server.rack")
-                } description: {
-                    Text("Enter a server address or paste an invite link to connect.")
-                } actions: {
-                    newConnectionButton.buttonStyle(.borderedProminent).controlSize(.large)
+                VStack(spacing: 12) {
+                    ContentUnavailableView {
+                        Label("No connections yet", systemImage: "server.rack")
+                    } description: {
+                        Text("Enter a server address or paste an invite link to connect.")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button("New Connection", action: tabs.requestConnection)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .fixedSize()
+                        .accessibilityIdentifier("mobile-home-new-connection")
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -56,18 +99,14 @@ struct MobileConnectionsHome: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Connections")
-        .navigationBarTitleDisplayMode(.large)
-        .mobileAxisToolbar { vertical in homeActions(vertical: vertical) }
-        .sheet(item: $utility, onDismiss: {
-            bookmarkEdit = nil
-            bookmarkOrderMode = .inactive
-        }, content: utilitySheet)
+        .navigationTitle(showsBookmarks ? Text("Connections") : Text(""))
+        .navigationBarTitleDisplayMode(showsBookmarks ? .large : .inline)
+        .mobileAxisToolbar { vertical in homeActions(vertical: vertical, showsNewConnection: showsBookmarks && hasBookmarks) }
     }
 
-    @ToolbarContentBuilder private func homeActions(vertical: Bool) -> some ToolbarContent {
+    @ToolbarContentBuilder private func homeActions(vertical: Bool, showsNewConnection: Bool) -> some ToolbarContent {
         if #available(iOS 27.1, *), vertical {
-            if hasBookmarks {
+            if showsNewConnection {
                 ToolbarItem(placement: .primaryAction) { newConnectionButton }
                     .visibilityPriority(.high)
             }
@@ -79,7 +118,7 @@ struct MobileConnectionsHome: View {
             ToolbarOverflowMenu { diagnosticsActions }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if hasBookmarks { newConnectionButton }
+                if showsNewConnection { newConnectionButton }
                 Menu {
                     bookmarksButton
                     identitiesButton

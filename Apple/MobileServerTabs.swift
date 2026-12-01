@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 struct MobileServerTabsView: View {
     @ObservedObject var tabs: ServerTabs
@@ -21,17 +22,46 @@ struct MobileServerTabsView: View {
     }
 }
 
-extension View {
-    @ViewBuilder func mobileConnectionsSidebarWidth(in windowWidth: CGFloat, widePhoneWidth: CGFloat? = nil) -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            navigationSplitViewColumnWidth(min(440, max(245, (windowWidth * 0.45).rounded())))
+struct MobileConnectionLayout {
+    let width: CGFloat
+    let isWidePhone: Bool
+    let isTiled: Bool
+    let navigationWidthClass: UserInterfaceSizeClass?
+
+    @MainActor
+    init(width: CGFloat, horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) {
+        self.width = width
+        let device = UIDevice.current.userInterfaceIdiom
+        isWidePhone = device == .phone && horizontal == .regular && vertical == .regular && width >= 600
+        isTiled = horizontal == .regular && (device == .pad || isWidePhone)
+        navigationWidthClass = device == .phone && !isWidePhone ? .compact : horizontal
+    }
+}
+
+struct MobileConnectionSplit<Sidebar: View, Detail: View>: View {
+    let layout: MobileConnectionLayout
+    var compactColumn: Binding<NavigationSplitViewColumn> = .constant(.detail)
+    @ViewBuilder let sidebar: () -> Sidebar
+    @ViewBuilder let detail: () -> Detail
+    @State private var compactVisibility = NavigationSplitViewVisibility.all
+
+    @ViewBuilder
+    var body: some View {
+        if layout.isTiled {
+            TiledConnectionSplit(layout: layout, sidebar: sidebar, detail: detail)
         } else {
-            navigationSplitViewColumnWidth(min: widePhoneWidth.map { $0 * 0.55 } ?? 170,
-                                           ideal: widePhoneWidth.map { $0 * 0.565 } ?? 245,
-                                           max: widePhoneWidth.map { $0 * 0.58 } ?? 440)
+            NavigationSplitView(columnVisibility: $compactVisibility, preferredCompactColumn: compactColumn) {
+                sidebar().navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
+            } detail: {
+                detail()
+            }
+            .navigationSplitViewStyle(.balanced)
+            .environment(\.horizontalSizeClass, layout.navigationWidthClass)
         }
     }
+}
 
+extension View {
     @ViewBuilder func mobileAxisToolbar<Items: ToolbarContent>(
         @ToolbarContentBuilder items: @escaping (Bool) -> Items
     ) -> some View {
@@ -58,6 +88,81 @@ extension View {
         } else {
             self.navigationTitle(navigationTitle)
         }
+    }
+}
+
+private struct TiledConnectionSplit<Sidebar: View, Detail: View>: View {
+    let layout: MobileConnectionLayout
+    @ViewBuilder let sidebar: () -> Sidebar
+    @ViewBuilder let detail: () -> Detail
+    @AppStorage("mobileConnectionsSidebarFraction") private var savedFraction = 0.0
+    @Environment(\.layoutDirection) private var layoutDirection
+    @GestureState private var dragOffset: CGFloat = 0
+
+    private var naturalWidth: CGFloat {
+        layout.isWidePhone ? layout.width * 0.565 : min(440, max(245, layout.width * 0.45))
+    }
+
+    private var preferred: CGFloat {
+        clamped(savedFraction > 0 ? layout.width * savedFraction : naturalWidth)
+    }
+
+    var body: some View {
+        let width = clamped(preferred + dragOffset)
+        HStack(spacing: 0) {
+            NavigationStack {
+                sidebar()
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+            .frame(width: width)
+            .background(.background)
+            Divider()
+            NavigationStack { detail() }
+                .frame(maxWidth: .infinity)
+        }
+        .overlay(alignment: .leading) {
+            resizeHandle(width: width)
+                .padding(.leading, max(0, width - 14))
+        }
+    }
+
+    private func resizeHandle(width: CGFloat) -> some View {
+        let proportion = Double(width / max(1, layout.width))
+        return Capsule()
+            .fill(.secondary.opacity(0.45))
+            .frame(width: 3, height: 32)
+            .frame(width: 28, height: 64)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Sidebar width")
+            .accessibilityValue(Text(proportion.formatted(.percent.precision(.fractionLength(0)))))
+            .accessibilityIdentifier("mobile-connections-divider")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: save(width + 32)
+                case .decrement: save(width - 32)
+                @unknown default: break
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .updating($dragOffset) { value, offset, _ in offset = horizontalOffset(value) }
+                .onEnded { value in save(preferred + horizontalOffset(value)) })
+    }
+
+    private func clamped(_ width: CGFloat) -> CGFloat {
+        let minimum = min(224, layout.width * 0.4)
+        let detailMinimum: CGFloat = layout.isWidePhone ? 290 : 320
+        let maximum = max(minimum, min(560, layout.width - detailMinimum))
+        return min(maximum, max(minimum, width))
+    }
+
+    private func save(_ width: CGFloat) {
+        savedFraction = clamped(width) / max(1, layout.width)
+    }
+
+    private func horizontalOffset(_ value: DragGesture.Value) -> CGFloat {
+        layoutDirection == .rightToLeft ? -value.translation.width : value.translation.width
     }
 }
 
@@ -140,12 +245,12 @@ struct MobileServerConnectionMenu: View {
             }
             Section {
                 Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
-                Button("Disconnect from Current", systemImage: "bolt.horizontal.circle") {
+                Button("Disconnect from Current", systemImage: "bolt.horizontal.circle", role: .destructive) {
                     tabs.disconnect(selected.model)
                 }
                 .disabled(!selected.model.active)
                 if tabs.entries.count > 1 {
-                    Button("Disconnect from All", systemImage: "bolt.slash") { tabs.disconnectAll() }
+                    Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
                         .disabled(!tabs.hasActiveConnection)
                 }
             } header: {
@@ -183,16 +288,9 @@ struct MobileServerConnectionsSection: View {
                 connectionRow(tab)
             }
         } header: {
-            HStack {
-                Text("Connections")
-                Spacer()
-                Button("New Connection", systemImage: "plus") {
-                    tabs.requestConnection()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-            }
+            MobileConnectionsHeader(newConnection: tabs.requestConnection)
         }
+        .listSectionSeparator(.hidden)
     }
 
     private func connectionRow(_ tab: ServerTabs.Tab) -> some View {
@@ -236,6 +334,19 @@ struct MobileServerConnectionsSection: View {
             MobileConnectionAudioActions(audio: model.audio,
                                          connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
                                          reconnecting: model.reconnecting)
+            Menu {
+                let title: LocalizedStringKey = model.reconnecting ? "Cancel Connection" : "Disconnect"
+                Button(title, systemImage: "rectangle.portrait.and.arrow.right",
+                       role: model.reconnecting ? nil : .destructive) { tabs.disconnect(model) }
+            } label: {
+                Label("Connection options", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 32, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .disabled(!model.active)
         }
         .frame(minHeight: 48)
         .padding(.horizontal, 8)
@@ -243,9 +354,21 @@ struct MobileServerConnectionsSection: View {
             .padding(.vertical, 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .selectionDisabled()
-        .contextMenu {
-            Button("Disconnect", systemImage: "bolt.horizontal.circle") { tabs.disconnect(model) }
-                .disabled(!model.active)
+        .listRowSeparator(.hidden)
+    }
+}
+
+struct MobileConnectionsHeader: View {
+    let newConnection: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("Connections").foregroundStyle(.secondary)
+            Spacer()
+            Button("New Connection", systemImage: "plus", action: newConnection)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("mobile-sidebar-new-connection")
         }
     }
 }

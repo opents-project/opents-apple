@@ -408,6 +408,17 @@
         }
       }
     },
+    "Sidebar width": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧栏宽度"
+          }
+        }
+      }
+    },
     "Choose group icon…": {
       "extractionState": "manual",
       "localizations": {

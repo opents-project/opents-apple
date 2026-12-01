@@ -18,9 +18,10 @@ struct ConnectedServerView: View {
     @State private var scrollRequest: ChannelScrollRequest?
     @State private var compactColumn = Self.startsInChannelList
         ? NavigationSplitViewColumn.sidebar : .detail
-    @State private var columns = NavigationSplitViewVisibility.all
     #if os(iOS)
     @State private var widePhoneSplit = false
+    #else
+    @State private var columns = NavigationSplitViewVisibility.all
     #endif
     @State private var showingChat = false
     @State private var chatSelection: ChatConversation?
@@ -96,7 +97,7 @@ struct ConnectedServerView: View {
 
     private var showsBottomDeviceButtons: Bool {
         #if os(iOS)
-        mobileTabs == nil || !usesMobileConnectionsSidebar || columns == .detailOnly
+        mobileTabs == nil || !usesMobileConnectionsSidebar
         #else
         false
         #endif
@@ -145,20 +146,7 @@ struct ConnectedServerView: View {
             : selectedMember?.member.name ?? selectedRoom?.name ?? model.server
     }
 
-    #if os(iOS)
-    @ViewBuilder private func mobileDetail(chatAlongside: Bool, splitWidth: CGFloat?) -> some View {
-        if let splitWidth {
-            detailContent(chatAlongside: chatAlongside)
-                .navigationSplitViewColumnWidth(min: splitWidth * 0.35,
-                                                ideal: splitWidth * 0.435,
-                                                max: splitWidth * 0.46)
-        } else {
-            detailContent(chatAlongside: chatAlongside)
-        }
-    }
-    #endif
-
-    private func splitSidebar(alongside: Bool, windowWidth: CGFloat, splitWidth: CGFloat?) -> some View {
+    private func splitSidebar(alongside: Bool) -> some View {
         sidebar
             #if os(macOS)
             .toolbar(removing: .sidebarToggle)
@@ -167,7 +155,6 @@ struct ConnectedServerView: View {
             .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
                                            navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
-            .mobileConnectionsSidebarWidth(in: windowWidth, widePhoneWidth: splitWidth)
             .mobileAxisToolbar { vertical in
                 if tabSelected && usesCompactNavigation {
                     actions(closeChatReplacesDetail: !alongside, inSidebar: true, vertical: vertical)
@@ -176,12 +163,12 @@ struct ConnectedServerView: View {
             #endif
     }
 
-    private func splitDetail(alongside: Bool, splitWidth: CGFloat?) -> some View {
+    private func splitDetail(alongside: Bool) -> some View {
         #if os(iOS)
-        mobileDetail(chatAlongside: alongside, splitWidth: splitWidth)
+        detailContent(chatAlongside: alongside)
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(usesCompactNavigation && showingChat && !alongside)
-            .mobileServerConnectionToolbar(tabs: tabSelected && (!usesMobileConnectionsSidebar || columns == .detailOnly)
+            .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar
                                            ? mobileTabs : nil,
                                            navigationTitle: detailTitle(chatAlongside: alongside),
                                            subtitle: detailTitle(chatAlongside: alongside),
@@ -305,53 +292,61 @@ struct ConnectedServerView: View {
             let narrow = geometry.size.width < 600
             let alongside = geometry.size.width >= 980
             #if os(iOS)
-            let widePhonePosture = UIDevice.current.userInterfaceIdiom == .phone
-                && widthClass == .regular && heightClass == .regular && geometry.size.width >= 600
-            let splitWidth: CGFloat? = widePhonePosture ? geometry.size.width : nil
-            #else
-            let splitWidth: CGFloat? = nil
+            let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             #endif
             VStack(spacing: 0) {
                 if tabSelected, let poke = model.pendingPokes.first {
                     ClientPokeBanner(poke: poke, dismiss: model.dismissPoke)
                     Divider()
                 }
-                NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-                    splitSidebar(alongside: alongside, windowWidth: geometry.size.width, splitWidth: splitWidth)
-                } detail: {
-                    splitDetail(alongside: alongside, splitWidth: splitWidth)
-                }
-                .navigationSplitViewStyle(.balanced)
-                #if os(macOS)
-                .toolbar {
-                    if tabSelected { ToolbarItem(placement: .navigation) { sidebarVisibilityButton } }
-                }
-                .onChange(of: detailTitle(chatAlongside: alongside), initial: true) { _, title in
-                    model.updateWindowTitle(title)
-                }
+                #if os(iOS)
+                serverSplit(layout: layout, alongside: alongside)
                 #else
-                .environment(\.horizontalSizeClass,
-                             UIDevice.current.userInterfaceIdiom == .phone && !widePhonePosture ? .compact : widthClass)
-                .onChange(of: compactColumn) { _, column in
-                    if usesCompactNavigation && column == NavigationSplitViewColumn.sidebar { showingChat = false }
-                }
-                .onChange(of: widePhonePosture, initial: true) { _, split in
-                    widePhoneSplit = split
-                    if split {
-                        compactColumn = .detail
-                        if selection == nil, !showingChat, let current = model.currentChannel {
-                            locate(current)
-                        }
-                    }
-                }
+                serverSplit(alongside: alongside)
                 #endif
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent,
                               showsDeviceButtons: showsBottomDeviceButtons, whisperControl: whisperControl)
             }
         }
     }
+
+    #if os(iOS)
+    private func serverSplit(layout: MobileConnectionLayout, alongside: Bool) -> some View {
+        MobileConnectionSplit(layout: layout, compactColumn: $compactColumn) {
+            splitSidebar(alongside: alongside)
+        } detail: {
+            splitDetail(alongside: alongside)
+        }
+        .onChange(of: compactColumn) { _, column in
+            if usesCompactNavigation && column == .sidebar { showingChat = false }
+        }
+        .onChange(of: layout.isWidePhone, initial: true) { _, split in
+            widePhoneSplit = split
+            if split {
+                compactColumn = .detail
+                if selection == nil, !showingChat, let current = model.currentChannel { locate(current) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #else
+    private func serverSplit(alongside: Bool) -> some View {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            splitSidebar(alongside: alongside)
+        } detail: {
+            splitDetail(alongside: alongside)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .toolbar {
+            if tabSelected { ToolbarItem(placement: .navigation) { sidebarVisibilityButton } }
+        }
+        .onChange(of: detailTitle(chatAlongside: alongside), initial: true) { _, title in
+            model.updateWindowTitle(title)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #endif
 
     private var observedConnection: some View {
         connectionLayout
@@ -1294,7 +1289,7 @@ struct ConnectedServerView: View {
             offlineMessagesTarget = .init(session: session, generation: model.generation)
         }
         .disabled(model.connectedSession == nil)
-        Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right") {
+        Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
             #if os(macOS)
             if let tabs { tabs.disconnect(model) } else { model.disconnect() }
             #else

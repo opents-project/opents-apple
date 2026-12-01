@@ -27,7 +27,7 @@ struct ServerView: View {
                 connectionForm
             }
             #else
-            NavigationStack { MobileConnectionsHome(model: model, tabs: mobileTabs) }
+            MobileConnectionsHome(model: model, tabs: mobileTabs)
             #endif
         } else {
             Group {
