@@ -50,7 +50,7 @@
 
 文件离线检查：运行 `swiftc -D DEBUG Apple/OfflineFiles.swift tests/OfflineFilesCheck.swift -o /tmp/opents-files-check && /tmp/opents-files-check`。模拟路径以频道根目录为起点，目录项、进度与错误均来自内存。
 
-Apple 采集切换离线检查可运行 `swiftc Apple/MicrophoneCapture.swift tests/ChannelCaptureCheck.swift -o /tmp/opents-channel-capture-check && /tmp/opents-channel-capture-check`。本机麦克风测试的离线检查可运行 `swiftc Apple/MicrophoneCapture.swift Apple/MacAudioDevices.swift Apple/MicrophoneTest.swift tests/MicrophoneTestCheck.swift -o /tmp/opents-mic-check && /tmp/opents-mic-check`。两项检查只使用进程内的合成输入。
+Apple 采集切换离线检查可运行 `swiftc Apple/MicrophoneCapture.swift tests/ChannelCaptureCheck.swift -o /tmp/opents-channel-capture-check && /tmp/opents-channel-capture-check`。麦克风试听、自动校准和录音的离线检查可运行 `swiftc Apple/MicrophoneCapture.swift Apple/MacAudioDevices.swift Apple/MicrophoneTest.swift Apple/VoiceRecording.swift tests/MicrophoneTestCheck.swift -o /tmp/opents-mic-check && /tmp/opents-mic-check`。两项检查只使用合成输入。
 
 macOS 设备选择离线检查可运行 `swiftc Apple/MacAudioDevices.swift tests/MacAudioDevicesCheck.swift -o /tmp/opents-device-selection && /tmp/opents-device-selection`。该检查使用合成设备和独立的临时偏好域。
 
@@ -154,6 +154,12 @@ Apple TN3179 按流量路径界定本地网络。同一 Wi-Fi 或以太网链路
 - 用与 Mac 拖放共用的核心接口测试移动成员。访客移动管理员时收到权限 `204`，ServerQuery 确认管理员留在原频道。管理员随后移动访客，两个 OpenTS 会话及 ServerQuery 都确认访客进入目标频道。
 - Mac 临时测试包连接同版本隔离实例。点击测试成员可查看详情，用鼠标把成员拖到相邻频道后，界面显示成员已换频道。成员自己的会话和 ServerQuery 都确认该成员从频道 1 移至频道 2，管理员留在频道 1。
 
+### 2026-11-30 成员权限、语音与频道文件
+
+- Mac 与 iPhone 17 模拟器使用不同的独立验收包和临时身份，先后连接同一隔离 TeamSpeak 3.13.9。Mac 成员目录先验证访客权限拒绝，再由临时管理员身份打开成员权限并设置 `i_client_talk_power=37`。Mac 组权限窗口新建测试组，添加测试成员并设置同一权限及授权等级 `75`。ServerQuery 独立确认两个值和组成员。直接权限删除入口未点验。
+- Mac 音频菜单显示按键说话、语音激活和持续发送。采集配置完成保存、选择、删除。录音只打开了界面，未启动录制，未使用麦克风，也未实听。
+- iPhone 模拟器下载 32 MiB 测试文件，进度 37% 时终止并重开验收包。首次重连遇到服务器克隆限制，重启隔离虚拟服务器后用同一身份连入。文件显示「可继续下载」，续完并导出后，源文件和导出文件均为 33,554,432 字节，SHA-256 同为 `e09320c5b00b34bb704802136c599a95b3996332ba84d7c7f21112b6231b6bd0`。文件窗口刷新配额后，两项使用量与 ServerQuery 读回一致，额度显示为无上限。
+
 ### 2026-11-30 头像、图标与客户端日志
 
 - 头像和图标核心通过隔离 TeamSpeak 3.13.9 回归，覆盖上传头像、广播头像版本、下载比对、移除头像、上传并下载组图标，以及服务器组图标赋值读回。组图标用例覆盖图标 ID 最高位为 1 的情况，兼容 ServerQuery 返回有符号值。客户端诊断通过本地持久化、500 条上限、报告生成和清空检查。
@@ -161,6 +167,15 @@ Apple TN3179 按流量路径界定本地网络。同一 Wi-Fi 或以太网链路
 - iPhone 17 模拟器的诊断窗口显示连接中和已连接两条事件，确认清空后显示空状态。Mac 和 iPhone 模拟器均未执行报告分享。
 - iPhone 17 模拟器从系统文件选择器选中测试 PNG，成员详情显示红绿测试图。确认移除后，详情中的「移除头像」按钮消失。隔离服观察到该测试身份的头像文件从无到有再消失。写入的 PNG SHA-256 为 `74018f2e6db86f7da071f529fe922b7437b77b315abf7e0d92776d1b2566401b`。
 - 首轮 Mac 验收包使用了常规 OpenTS 钥匙串服务名，无法确认该轮是否沿用了已有 OpenTS 身份。所有连接都在本机隔离服。组徽章复测使用独立的验收身份。
+
+### 2026-11-30 补验诊断分享、权限删除与合成语音
+
+- 头像、组图标和诊断日志的独立提交快照通过 60 项 Rust 测试。隔离 TS3 3.13.9 再验了头像上传、版本广播、下载和删除，以及高位组图标上传、下载和赋值。
+- 另外给临时成员和频道分别设置同一个高位自定义图标。ServerQuery 读回两个赋值，OpenTS 客户端快照也收到了同一无符号图标编号。成员和频道各自的界面绘制仍待点验。
+- Mac 和 iPhone 17 模拟器先后使用同一版诊断视图和三条合成事件。系统分享面板显示版本、系统以及连接中、已连接、已断开事件。本轮检查打开了面板，未选择发送目标。
+- Mac 权限编辑器显示测试成员的 `i_client_talk_power`（编号 `221`）为 `37`。从行菜单选择移除、确认并应用，刷新后为空。ServerQuery 从离线成员记录定位同一测试成员，并读回空权限列表。隔离服协议回归另外覆盖成员、频道、频道内成员三个作用域的写入、删除和授权等级。
+- 隔离服使用合成音频确认成员和频道密语只送达目标，过期目标不会回退成普通说话。访客设置优先发言者被拒，管理员可设置及清除，ServerQuery 独立读回。录音开始和停止的服务器状态通过。测试实例未公布独立的录音权限项，录音权限拒绝场景待验。
+- 合成输入通过麦克风试听、语音激活校准及本地录音 WAV 检查。另确认下载暂存可跨进程重开、区分服务器与身份、检测远端变化和导出清理。独立的全新隔离服通过有上限的传输配额及用量读回。未使用真机或麦克风。
 
 ### 2026-11-30 密语历史、空间声音定位与系统通知
 
