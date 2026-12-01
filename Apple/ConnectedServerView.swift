@@ -147,9 +147,9 @@ struct ConnectedServerView: View {
             .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
                                            navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
-            .mobileAxisToolbar { vertical in
+            .toolbar {
                 if tabSelected && usesCompactNavigation {
-                    actions(closeChatReplacesDetail: !alongside, inSidebar: true, vertical: vertical)
+                    actions(closeChatReplacesDetail: !alongside, inSidebar: true)
                 }
             }
             #endif
@@ -165,8 +165,8 @@ struct ConnectedServerView: View {
                                            navigationTitle: detailTitle(chatAlongside: alongside),
                                            subtitle: detailTitle(chatAlongside: alongside),
                                            alignsLeading: usesPhoneColumnNavigation)
-            .mobileAxisToolbar { vertical in
-                if tabSelected { actions(closeChatReplacesDetail: !alongside, vertical: vertical) }
+            .toolbar {
+                if tabSelected { actions(closeChatReplacesDetail: !alongside) }
             }
         #else
         detailContent(chatAlongside: alongside)
@@ -767,10 +767,21 @@ struct ConnectedServerView: View {
                 Section {
                     channelRows
                 } header: {
-                    if model.reconnecting {
+                    if usesMobileConnectionsSidebar {
+                        HStack {
+                            if model.reconnecting {
+                                Label("Reconnecting…", systemImage: "arrow.clockwise")
+                            } else {
+                                Text("Channels")
+                            }
+                            Spacer()
+                            mobileChannelActionsMenu
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("mobile-sidebar-channel-actions")
+                        }
+                    } else if model.reconnecting {
                         Label("Reconnecting…", systemImage: "arrow.clockwise")
-                    } else if mobileTabs != nil && usesMobileConnectionsSidebar {
-                        Text("Channels")
                     }
                 }
                 #endif
@@ -1154,18 +1165,19 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
-    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false,
-                                                vertical: Bool = false) -> some ToolbarContent {
+    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false) -> some ToolbarContent {
         #if os(iOS)
-        if #available(iOS 27.0, *), vertical || widePhoneSplit || UIDevice.current.userInterfaceIdiom == .pad {
+        if #available(iOS 27.0, *) {
             if !inSidebar || !showingChat {
                 ToolbarItem(placement: .primaryAction) {
                     chatButton(closeChatReplacesDetail: closeChatReplacesDetail)
                 }
                 .visibilityPriority(.high)
             }
-            ToolbarItem(placement: .primaryAction) {
-                mobileChannelActionsMenu.labelStyle(.iconOnly)
+            if !usesMobileConnectionsSidebar {
+                ToolbarItem(placement: .primaryAction) {
+                    mobileChannelActionsMenu.labelStyle(.iconOnly)
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
@@ -1201,7 +1213,7 @@ struct ConnectedServerView: View {
             #endif
             Menu {
                 #if os(iOS)
-                mobileChannelActionsMenu
+                if !usesMobileConnectionsSidebar { mobileChannelActionsMenu }
                 #endif
                 moreActions()
             } label: { Label("More", systemImage: "ellipsis.circle") }
