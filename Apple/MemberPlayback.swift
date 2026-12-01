@@ -506,11 +506,12 @@ struct MemberPlaybackSettings: View {
     }
 }
 
-struct ServerMemberDetails: View {
+struct ServerMemberDetails<Actions: View>: View {
     let member: RoomMember
     let channel: String
     let inheritedGroupSource: String?
     var avatarControls: AvatarControls? = nil
+    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         Form {
@@ -522,6 +523,7 @@ struct ServerMemberDetails: View {
                                        fallback: member.isSelf ? "person.crop.circle.fill" : "person.crop.circle")
                 }
                 avatarControls
+                actions()
                 LabeledContent("Channel", value: channel)
                 if member.isRecording {
                     Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)

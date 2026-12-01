@@ -892,84 +892,92 @@ struct ConnectedServerView: View {
                 if let room = model.room(id) { channelRowActions(room) }
             case .member(let target):
                 if let match = findMember(target) {
-                    let member = match.member
-                    if !member.isSelf, member.uid != nil {
-                        Button("Private message", systemImage: "bubble.left") {
-                            if let current = findMember(target)?.member { startPrivateChat(current) }
-                        }
-                        if let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
-                            let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
-                            Button("Poke", systemImage: "hand.tap") {
-                                guard isSelectedConnection, model.connectedSession === session,
-                                      findMember(target)?.member.uid == uid else { return }
-                                pokeTarget = recipient
-                            }
-                        }
-                        if let uid = LocalContact.validUID(member.uid), let session = model.connectedSession {
-                            Button("Write Offline Message", systemImage: "envelope.badge") {
-                                guard isSelectedConnection, model.connectedSession === session,
-                                      let current = findMember(target)?.member, !current.isSelf,
-                                      current.uid == uid else { return }
-                                offlineMessagesTarget = .init(session: session, generation: target.generation,
-                                                              recipient: .init(uid: uid, name: current.name))
-                            }
-                        }
-                    }
-                    if !member.isSelf, member.databaseId != 0, model.audio.voice != nil {
-                        Button("Playback settings", systemImage: "slider.horizontal.3") {
-                            if findMember(target) != nil { playbackTarget = target }
-                        }
-                    }
-                    contactActions(for: member, target: target)
-                    memberTalkPowerAction(member, in: match.room)
-                    prioritySpeakerAction(member, in: match.room)
-                    if !member.isSelf, member.databaseId != 0, let session = model.connectedSession {
-                        Button("Report Member", systemImage: "flag") {
-                            guard isSelectedConnection, model.connectedSession === session,
-                                  let current = findMember(target)?.member, !current.isSelf else { return }
-                            memberComplaintTarget = .init(member: target, session: session, name: current.name)
-                        }
-                    }
-                    #if os(macOS)
-                    if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
-                        let target = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)
-                        Divider()
-                        moderationButton(.kickChannel, target: target, name: member.name)
-                        moderationButton(.kickServer, target: target, name: member.name)
-                        moderationButton(.banOneHour, target: target, name: member.name)
-                        banListButton
-                    }
-                    if member.databaseId != 0, let session = model.groupPermissionSession {
-                        let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: match.room.id)
-                        Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
-                            guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                            memberGroupAssignment = assignment
-                        }
-                        channelGroupMenu(for: member, target: assignment)
-                        Button("Effective permissions", systemImage: "checklist") {
-                            guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                            memberPermissionTarget = assignment
-                        }
-                        Menu("Edit Permissions", systemImage: "pencil") {
-                            Button("Member Permissions") {
-                                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                                directPermissionTarget = .init(session: session, generation: target.generation,
-                                                               subject: .client(databaseId: member.databaseId), name: member.name)
-                            }
-                            Button("Channel Member Permissions") {
-                                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                                directPermissionTarget = .init(
-                                    session: session, generation: target.generation,
-                                    subject: .channelClient(channelId: match.room.id, databaseId: member.databaseId),
-                                    name: "\(member.name) · \(match.room.name)"
-                                )
-                            }
-                        }
-                    }
-                    #endif
+                    memberActions(for: match.member, in: match.room, target: target)
                 }
             }
         }
+    }
+
+    private func privateMessageButton(_ target: MemberSelection) -> some View {
+        Button("Private message", systemImage: "bubble.left") {
+            if let current = findMember(target)?.member { startPrivateChat(current) }
+        }
+    }
+
+    @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
+                                            includesMessage: Bool = true) -> some View {
+        if !member.isSelf, member.uid != nil {
+            if includesMessage { privateMessageButton(target) }
+            if let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
+                let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
+                Button("Poke", systemImage: "hand.tap") {
+                    guard isSelectedConnection, model.connectedSession === session,
+                          findMember(target)?.member.uid == uid else { return }
+                    pokeTarget = recipient
+                }
+            }
+            if let uid = LocalContact.validUID(member.uid), let session = model.connectedSession {
+                Button("Write Offline Message", systemImage: "envelope.badge") {
+                    guard isSelectedConnection, model.connectedSession === session,
+                          let current = findMember(target)?.member, !current.isSelf,
+                          current.uid == uid else { return }
+                    offlineMessagesTarget = .init(session: session, generation: target.generation,
+                                                  recipient: .init(uid: uid, name: current.name))
+                }
+            }
+        }
+        if !member.isSelf, member.databaseId != 0, model.audio.voice != nil {
+            Button("Playback settings", systemImage: "slider.horizontal.3") {
+                if findMember(target) != nil { playbackTarget = target }
+            }
+        }
+        contactActions(for: member, target: target)
+        memberTalkPowerAction(member, in: room)
+        prioritySpeakerAction(member, in: room)
+        if !member.isSelf, member.databaseId != 0, let session = model.connectedSession {
+            Button("Report Member", systemImage: "flag") {
+                guard isSelectedConnection, model.connectedSession === session,
+                      let current = findMember(target)?.member, !current.isSelf else { return }
+                memberComplaintTarget = .init(member: target, session: session, name: current.name)
+            }
+        }
+        #if os(macOS)
+        if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
+            let target = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
+            Divider()
+            moderationButton(.kickChannel, target: target, name: member.name)
+            moderationButton(.kickServer, target: target, name: member.name)
+            moderationButton(.banOneHour, target: target, name: member.name)
+            banListButton
+        }
+        if member.databaseId != 0, let session = model.groupPermissionSession {
+            let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
+            Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
+                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                memberGroupAssignment = assignment
+            }
+            channelGroupMenu(for: member, target: assignment)
+            Button("Effective permissions", systemImage: "checklist") {
+                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                memberPermissionTarget = assignment
+            }
+            Menu("Edit Permissions", systemImage: "pencil") {
+                Button("Member Permissions") {
+                    guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                    directPermissionTarget = .init(session: session, generation: target.generation,
+                                                   subject: .client(databaseId: member.databaseId), name: member.name)
+                }
+                Button("Channel Member Permissions") {
+                    guard tabSelected, assignment.liveMember(in: model) != nil else { return }
+                    directPermissionTarget = .init(
+                        session: session, generation: target.generation,
+                        subject: .channelClient(channelId: room.id, databaseId: member.databaseId),
+                        name: "\(member.name) · \(room.name)"
+                    )
+                }
+            }
+        }
+        #endif
     }
 
     #if os(macOS)
@@ -1360,7 +1368,18 @@ struct ConnectedServerView: View {
                 AvatarControls(session: $0, generation: model.generation, hasAvatar: result.member.avatarRevision != nil)
             } : nil
             ServerMemberDetails(member: result.member, channel: result.room.name, inheritedGroupSource: inheritedSource,
-                                avatarControls: avatarControls)
+                                avatarControls: avatarControls) {
+                if isSelectedConnection && !result.member.isSelf {
+                    if result.member.uid != nil { privateMessageButton(target) }
+                    Menu {
+                        memberActions(for: result.member, in: result.room, target: target, includesMessage: false)
+                    } label: {
+                        Label("Member actions", systemImage: "ellipsis.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
                 .id(target)
                 .task(id: canRequestDetails ? target : nil) {
                     guard canRequestDetails, !Task.isCancelled, selection == .member(target),

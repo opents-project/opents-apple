@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Member actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成员操作"
+          }
+        }
+      }
+    },
     "Identity alias": {
       "extractionState": "manual",
       "localizations": {
