@@ -3,6 +3,59 @@ import SwiftUI
 import AppKit
 #endif
 
+private enum IdentityAliases {
+    static let storageKey = "identityAliases.v1"
+
+    static func saved(from data: Data) -> [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+}
+
+struct ConnectionIdentityName: View {
+    let uid: String?
+    @AppStorage(IdentityAliases.storageKey) private var aliasData = Data()
+
+    var body: some View {
+        if let uid {
+            let alias = IdentityAliases.saved(from: aliasData)[uid]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            Text(verbatim: alias.flatMap { $0.isEmpty ? nil : $0 } ?? uid)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(Text(verbatim: uid))
+        } else {
+            Text("OpenTS default identity")
+        }
+    }
+}
+
+private struct IdentityAliasField: View {
+    let uid: String
+    @AppStorage(IdentityAliases.storageKey) private var aliasData = Data()
+    @State private var original = ""
+    @State private var draft = ""
+
+    var body: some View {
+        TextField("Identity alias", text: $draft)
+            .onAppear {
+                original = IdentityAliases.saved(from: aliasData)[uid] ?? ""
+                draft = original
+            }
+            .onSubmit(save)
+            .onDisappear(perform: save)
+    }
+
+    private func save() {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != original else { return }
+        var aliases = IdentityAliases.saved(from: aliasData)
+        aliases[uid] = name.isEmpty ? nil : name
+        if let encoded = try? JSONEncoder().encode(aliases) {
+            aliasData = encoded
+            original = name
+        }
+    }
+}
+
 struct IdentityImportView: View {
     @Binding var selectedUID: String?
     @State private var knownUIDs: [String] = []
@@ -21,7 +74,11 @@ struct IdentityImportView: View {
             Form {
                 Picker("Connection identity", selection: $selectedUID) {
                     Text("OpenTS default identity").tag(nil as String?)
-                    ForEach(knownUIDs, id: \.self) { uid in Text(verbatim: uid).tag(Optional(uid)) }
+                    ForEach(knownUIDs, id: \.self) { uid in ConnectionIdentityName(uid: uid).tag(Optional(uid)) }
+                }
+                if let uid = selectedUID, knownUIDs.contains(uid) {
+                    IdentityAliasField(uid: uid).id(uid)
+                    LabeledContent("UID") { Text(verbatim: uid).textSelection(.enabled) }
                 }
                 Button("Import TS3 identity…", systemImage: "square.and.arrow.down") { choosingFile = true }
                 Section {

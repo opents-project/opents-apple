@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Identity alias": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份别名"
+          }
+        }
+      }
+    },
     "Date unknown": {
       "extractionState": "manual",
       "localizations": {

@@ -736,7 +736,9 @@ struct BookmarkEditor: View {
                                    usesPrivilegeKey: false)
             TextField("Your nickname", text: $draft.nickname)
             ConnectionLoginFields(login: $login)
-            Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
+            LabeledContent("Connection identity") {
+                Button { managingIdentities = true } label: { ConnectionIdentityName(uid: draft.identity?.uid) }
+            }
             if let failure { Text(verbatim: failure).foregroundStyle(.red) }
         }
         .formStyle(.grouped)

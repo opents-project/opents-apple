@@ -619,7 +619,9 @@ struct ServerConnectionSheet: View {
         Section {
             DisclosureGroup("Connection options") {
                 ConnectionLoginFields(login: $draft.login)
-                Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
+                LabeledContent("Connection identity") {
+                    Button { managingIdentities = true } label: { ConnectionIdentityName(uid: draft.identityUID) }
+                }
             }
         }
         Section {
