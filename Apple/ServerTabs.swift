@@ -662,27 +662,63 @@ private struct ConnectionAttemptView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            if let error = model.error {
-                Text("Connection failed").font(.headline)
-                Text(verbatim: error).foregroundStyle(.secondary)
+            if let failure = model.error {
+                failureSummary(failure)
             } else {
                 ProgressView("Connecting…")
             }
             Text(verbatim: model.address).foregroundStyle(.secondary)
-            HStack {
-                Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
-                if model.error != nil {
-                    Button("Edit connection", action: edit)
-                    Button("Retry", action: retry).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+
+            ViewThatFits(in: .horizontal) {
+                HStack { actions }.fixedSize(horizontal: true, vertical: false)
+                VStack { actions }
+            }
+
+            if let failure = model.error {
+                DisclosureGroup("Error details") {
+                    ScrollView {
+                        Text(verbatim: failure)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                    }
+                    .frame(maxHeight: 124)
                 }
+                .frame(maxWidth: 380)
             }
         }
         .multilineTextAlignment(.center)
         .padding(24)
         #if os(macOS)
-        .frame(minWidth: 380, minHeight: 170)
+        .frame(minWidth: 428, maxWidth: 428, minHeight: 170)
         #else
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #endif
+    }
+
+    private func failureSummary(_ failure: String) -> some View {
+        let timedOut = failure == String(localized: "Server connection timed out") ||
+            failure.contains("Connect(TsProto(Timeout(")
+        let title: LocalizedStringKey = timedOut ? "Connection timed out" : "Connection failed"
+        return VStack(spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if timedOut {
+                Text("The server didn’t respond. Check the server address, port, and network, then try again.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+        if model.error != nil {
+            Button("Edit connection", action: edit)
+            Button("Retry", action: retry).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
     }
 }

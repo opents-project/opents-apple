@@ -353,6 +353,39 @@
         }
       }
     },
+    "Connection timed out": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接超时"
+          }
+        }
+      }
+    },
+    "The server didn’t respond. Check the server address, port, and network, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未收到服务器响应，请检查服务器地址、端口和网络后重试。"
+          }
+        }
+      }
+    },
+    "Error details": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "错误详情"
+          }
+        }
+      }
+    },
     "Choose group icon…": {
       "extractionState": "manual",
       "localizations": {
