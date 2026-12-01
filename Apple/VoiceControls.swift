@@ -56,10 +56,7 @@ struct VoiceMenu: View {
             .disabled(!audio.captureMode.allowsWhisper)
         if audio.whisperShortcutUnavailable { Text("Whisper shortcut unavailable") }
         if includesMuteControls {
-            Button(audio.microphone ? "Mute Microphone" : "Enable Microphone", systemImage: audio.microphone ? "mic" : "mic.slash") {
-                Task { await audio.setMicrophone(!audio.microphone) }
-            }
-            Button(audio.output ? "Mute Output" : "Enable Output", systemImage: audio.output ? "speaker.wave.2" : "speaker.slash", action: audio.toggleOutput)
+            ConnectionAudioActions(audio: audio, inMenu: true)
         }
         #endif
     }
@@ -107,7 +104,7 @@ struct ConnectionAudioActions: View {
                unavailableTitle: "Microphone unavailable", unavailableIcon: "mic.badge.xmark") {
             Task { await audio.setMicrophone(!microphone) }
         }
-        action(output ? "Mute Output" : "Enable Output", icon: outputIcon, enabled: output,
+        action(output ? "Mute output and pause voice" : "Enable Output", icon: outputIcon, enabled: output,
                unavailableTitle: "Output unavailable", unavailableIcon: "speaker.slash", perform: audio.toggleOutput)
     }
 
@@ -159,26 +156,26 @@ struct VoiceControls: View {
     }
     #endif
     @GestureState private var holding = false
-    private var reason: LocalizedStringKey? {
+    private var reason: LocalizedStringKey? { unavailableReason() }
+    private var compactTalkStatus: LocalizedStringKey? { compact ? unavailableReason(short: true) : nil }
+
+    private func unavailableReason(short: Bool = false) -> LocalizedStringKey? {
         #if os(iOS)
         if audio.audioInterrupted { return "Audio interrupted." }
         #endif
-        if model.reconnecting { return "Reconnecting · talk unavailable" }
+        if model.reconnecting { return short ? "Reconnecting…" : "Reconnecting · talk unavailable" }
         if model.joining { return "Switching channel…" }
         guard let room = model.currentRoom else { return "No current channel" }
-        if !room.audioSupported { return "Audio unavailable for this codec" }
+        if !room.audioSupported { return short ? "Unsupported codec" : "Audio unavailable for this codec" }
         if !room.localMemberHasTalkPower { return "Talk power required" }
         if audio.voice == nil { return "Audio unavailable" }
-        if !audio.microphone { return "Microphone off" }
-        if !audio.output { return "Output off" }
+        if !audio.microphone { return short ? nil : "Microphone off" }
+        if !audio.output { return short ? "Output off" : "Output off · voice paused" }
         return nil
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let message = audio.message {
-                Text(message).font(.caption).foregroundStyle(audio.standardInput ? Color.secondary : Color.red)
-            }
+        Group {
             #if os(iOS)
             if compact {
                 compactControls
@@ -243,7 +240,10 @@ struct VoiceControls: View {
     }
 
     @ViewBuilder private var availabilityStatus: some View {
-        if let reason {
+        if let message = audio.message {
+            Text(verbatim: message).font(.caption).lineLimit(1)
+                .foregroundStyle(audio.standardInput ? Color.secondary : Color.red)
+        } else if let reason {
             Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
@@ -355,7 +355,7 @@ struct VoiceControls: View {
             Button {
                 audio.setContinuousTransmission(!armed)
             } label: {
-                talkLabel(armed ? "Stop transmitting" : "Start transmitting")
+                talkLabel(armed ? "Stop transmitting" : compactTalkStatus ?? "Start transmitting")
                     .foregroundStyle(unavailable ? Color.secondary : Color.white)
                     .background(armed ? AnyShapeStyle(.red) :
                         unavailable ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: Capsule())
@@ -366,12 +366,12 @@ struct VoiceControls: View {
         } else if audio.voiceActivated {
             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                 let transmitting = reason == nil && audio.whisperControl == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
-                talkLabel(transmitting ? "Talking…" : "Voice activation")
+                talkLabel(transmitting ? "Talking…" : compactTalkStatus ?? "Voice activation")
             }
         } else {
             TimelineView(.animation(minimumInterval: 0.15, paused: !audio.talking)) { _ in
                 let transmitting = audio.talking && audio.voice?.isLocallySpeaking() == true
-                talkLabel(transmitting ? "Talking…" : audio.talking ? "Ready to speak" : "Hold to Talk")
+                talkLabel(transmitting ? "Talking…" : audio.talking ? "Ready to speak" : compactTalkStatus ?? "Hold to Talk")
                     .foregroundStyle(reason == nil ? Color.white : Color.secondary)
                     .background(transmitting ? AnyShapeStyle(.green) : reason == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             }

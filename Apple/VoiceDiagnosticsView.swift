@@ -13,6 +13,7 @@ struct VoiceDiagnosticsView: View {
                 let queue = audio.playbackMeter.snapshot()
                 Form {
                     Section("Local playback · current audio engine") {
+                        if let message = audio.message { Text(verbatim: message) }
                         #if os(iOS)
                         let session = AVAudioSession.sharedInstance()
                         LabeledContent("Output route", value: session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ", "))

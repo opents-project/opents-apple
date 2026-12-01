@@ -9965,6 +9965,39 @@
           }
         }
       }
+    },
+    "Mute output and pause voice": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭声音输出并暂停发言"
+          }
+        }
+      }
+    },
+    "Output off · voice paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声音输出已关闭，发言已暂停"
+          }
+        }
+      }
+    },
+    "Unsupported codec": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持该编码"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
