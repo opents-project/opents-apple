@@ -33,6 +33,8 @@ struct ConnectedServerView: View {
     @State private var playbackTarget: MemberSelection?
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
+    @State private var showingBookmarkManager = false
+    @State private var savingConnectionBookmark: BookmarkEdit?
     @State private var showingContacts = false
     @State private var showingSoundSettings = false
     @State private var offlineMessagesTarget: OfflineMessagesTarget?
@@ -188,6 +190,13 @@ struct ConnectedServerView: View {
 
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
+            .sheet(isPresented: $showingBookmarkManager) { BookmarkManager(model: model) }
+            .sheet(item: $savingConnectionBookmark) { edit in
+                NavigationStack { BookmarkEditor(draft: edit.bookmark, login: edit.login) }
+                    #if os(macOS)
+                    .frame(minWidth: 400, minHeight: 420)
+                    #endif
+            }
         #if os(iOS)
             .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
         #endif
@@ -1259,6 +1268,13 @@ struct ConnectedServerView: View {
             }
         }
         #endif
+        Button("Manage bookmarks", systemImage: "bookmark") { showingBookmarkManager = true }
+        Button("Save current connection as bookmark", systemImage: "bookmark.fill") {
+            guard isSelectedConnection, !model.address.isEmpty else { return }
+            let bookmark = ServerBookmark(name: model.server, address: model.address, nickname: model.nickname,
+                                          identity: .init(uid: model.selectedIdentityUID))
+            savingConnectionBookmark = BookmarkEdit(bookmark: bookmark, login: model.login.withoutInvitePrivilegeKey)
+        }
         Button("Change Nickname", systemImage: "pencil", action: editNickname)
             .disabled(!canEditSelf)
         selfTalkPowerAction

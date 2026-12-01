@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Save current connection as bookmark": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将当前连接保存为书签"
+          }
+        }
+      }
+    },
     "Member actions": {
       "extractionState": "manual",
       "localizations": {
