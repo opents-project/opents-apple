@@ -5,15 +5,18 @@ private final class FakeInput: MicrophoneTestSource {
     private(set) var starts = 0
     private(set) var stops = 0
     private(set) var open = false
+    private(set) var processingPreferences: [Bool] = []
     var denyStart = false
     var meter: LocalInputMeter?
-    var interruption: (@MainActor () -> Void)?
+    var event: (@MainActor (MicrophoneTestInputEvent) -> Void)?
 
-    func start(meter: LocalInputMeter, interrupted: @escaping @MainActor () -> Void) throws -> String? {
+    func start(meter: LocalInputMeter, preferVoiceProcessing: Bool,
+               onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String? {
         starts += 1
+        processingPreferences.append(preferVoiceProcessing)
         open = true
         self.meter = meter
-        interruption = interrupted
+        event = onEvent
         if denyStart { throw NSError(domain: "MockInput", code: 42) }
         return "Mock USB input"
     }
@@ -22,7 +25,7 @@ private final class FakeInput: MicrophoneTestSource {
         stops += 1
         open = false
         meter = nil
-        interruption = nil
+        event = nil
     }
 }
 
@@ -106,23 +109,42 @@ enum MicrophoneTestCheck {
         precondition(abs(contents.floatChannelData![0][0] - 0.5) < 0.001)
         precondition(contents.floatChannelData![1][960] == 0)
 
-        let late = source.interruption!
+        let late = source.event!
         test.stop()
         test.stop()
         precondition(test.state == .idle && test.level == nil && test.inputName == nil && !source.open && source.stops == 1)
         test.start()
         await waitFor { test.state == .running }
         feed(1, 1)
-        late()
+        late(.configurationChanged)
         precondition(test.state == .running && test.level == nil)
-        source.interruption?()
+
+        // The second test can receive a configuration change while opening its input.
+        let replaced = source.event!
+        let retiredMeter = source.meter!
+        replaced(.configurationChanged)
+        precondition(test.state == .running && source.open && source.meter !== retiredMeter)
+        precondition(source.processingPreferences == [true, true, false] && source.stops == 2)
+        replaced(.conversionFailed)
+        precondition(test.state == .running && source.starts == 3)
+        source.meter?.measure(Array(repeating: 0.1, count: 960))
+        precondition(abs(test.level! + 20) < 0.01)
+        source.event?(.interrupted)
         guard case .failed = test.state else { preconditionFailure("Expected device interruption") }
-        precondition(!source.open && source.stops == 2 && test.inputName == nil)
+        precondition(!source.open && source.stops == 3 && test.inputName == nil)
+
+        test.start()
+        await waitFor { test.state == .running }
+        source.event?(.conversionFailed)
+        precondition(test.state == .running && source.processingPreferences.suffix(2) == [true, false])
+        source.event?(.configurationChanged)
+        guard case .failed = test.state else { preconditionFailure("Expected recovery to stop after one attempt") }
+        precondition(!source.open && source.starts == 5 && source.stops == 5)
 
         source.denyStart = true
         test.start()
         await waitFor { if case .failed = test.state { return true }; return false }
-        precondition(!source.open && source.stops == 3 && test.level == nil)
+        precondition(!source.open && source.stops == 6 && test.level == nil)
         let denied = MicrophoneTest(permission: { false }, makeSource: { preconditionFailure("Opened input after denial") })
         denied.start()
         await waitFor { if case .failed = denied.state { return true }; return false }
@@ -144,6 +166,6 @@ enum MicrophoneTestCheck {
         neverOpened.stop()
         await Task.yield()
         precondition(neverOpened.state == .idle)
-        print("PASS: local meter and playback WAV, calibrated gate suppressing input, call recording WAV, device errors and cleanup")
+        print("PASS: local meter, playback and recording WAV, calibration, bounded input recovery and cleanup")
     }
 }

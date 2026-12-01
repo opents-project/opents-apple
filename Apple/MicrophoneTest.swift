@@ -27,9 +27,12 @@ final class LocalInputMeter: @unchecked Sendable {
     }
 }
 
+enum MicrophoneTestInputEvent: Sendable { case configurationChanged, conversionFailed, interrupted }
+
 @MainActor
 protocol MicrophoneTestSource: AnyObject {
-    func start(meter: LocalInputMeter, interrupted: @escaping @MainActor () -> Void) throws -> String?
+    func start(meter: LocalInputMeter, preferVoiceProcessing: Bool,
+               onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String?
     func stop()
 }
 
@@ -67,21 +70,28 @@ final class MicrophoneTest: ObservableObject {
             let allowed = await permission()
             guard let self, !Task.isCancelled, self.meter === run else { return }
             self.request = nil
-            self.open(run, allowed: allowed)
+            if allowed {
+                self.open(run)
+            } else {
+                self.fail(String(localized: "Allow microphone access in Settings to test your input."))
+            }
         }
     }
 
-    private func open(_ run: LocalInputMeter, allowed: Bool) {
-        guard allowed else {
-            fail(String(localized: "Allow microphone access in Settings to test your input."))
-            return
-        }
+    private func open(_ run: LocalInputMeter, preferVoiceProcessing: Bool = true) {
         let input = makeSource()
         source = input
         do {
-            let name = try input.start(meter: run) { [weak self, weak run] in
+            let name = try input.start(meter: run, preferVoiceProcessing: preferVoiceProcessing) { [weak self, weak run] event in
                 guard let self, let run, self.meter === run else { return }
-                self.fail(String(localized: "Audio input was interrupted. Start the test again."))
+                if event != .interrupted && preferVoiceProcessing {
+                    let next = LocalInputMeter()
+                    self.meter = next
+                    self.source?.stop()
+                    self.open(next, preferVoiceProcessing: false)
+                } else {
+                    self.fail(String(localized: "Audio input was interrupted. Start the test again."))
+                }
             }
             guard meter === run else { return }
             inputName = name
@@ -149,10 +159,11 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
     private var sessionActive = false
     #endif
 
-    func start(meter: LocalInputMeter, interrupted: @escaping @MainActor () -> Void) throws -> String? {
+    func start(meter: LocalInputMeter, preferVoiceProcessing: Bool,
+               onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String? {
         func attempt(bind: (AVAudioEngine) throws -> Void, name: (AVAudioEngine) throws -> String?) throws -> String? {
             // Match the call's voice-processing preference and plain-input fallback.
-            for processing in [true, false] {
+            for processing in preferVoiceProcessing ? [true, false] : [false] {
                 do {
                     #if os(iOS)
                     try MicrophoneCapture.activateSession(microphone: true, processing: processing)
@@ -163,14 +174,17 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                     if processing { try engine.inputNode.setVoiceProcessingEnabled(true) }
                     try bind(engine)
                     let gate = CaptureGate()
-                    let notify: @Sendable () -> Void = { [weak self, weak engine] in
+                    let inputFormat = engine.inputNode.outputFormat(forBus: 0)
+                    let notify: @Sendable (MicrophoneTestInputEvent) -> Void = { [weak self, weak engine] event in
                         Task { @MainActor in
                             guard let self, let engine, self.engine === engine else { return }
-                            interrupted()
+                            if event == .configurationChanged, engine.isRunning,
+                               engine.inputNode.outputFormat(forBus: 0) == inputFormat { return }
+                            onEvent(event)
                         }
                     }
                     try MicrophoneCapture.install(on: engine) { buffer, converter in
-                        if !gate.consume(buffer, converter: converter, send: meter.measure) { notify() }
+                        if !gate.consume(buffer, converter: converter, send: meter.measure) { notify(.conversionFailed) }
                     }
                     self.gate = gate
                     try engine.start()
@@ -203,14 +217,20 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
         #endif
     }
 
-    private func observe(_ engine: AVAudioEngine, notify: @escaping @Sendable () -> Void) {
+    private func observe(_ engine: AVAudioEngine, notify: @escaping @Sendable (MicrophoneTestInputEvent) -> Void) {
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in notify() })
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+            notify(.configurationChanged)
+        })
         #if os(iOS)
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
-            if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue { notify() }
+            if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                notify(.interrupted)
+            }
         })
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in notify() })
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
+            notify(.interrupted)
+        })
         #endif
     }
 
