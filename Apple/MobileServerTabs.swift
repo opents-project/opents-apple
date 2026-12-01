@@ -331,9 +331,9 @@ struct MobileServerConnectionsSection: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(Text(model.reconnecting ? "Reconnecting…" : model.active ? "Connected" : "Disconnected"))
-            MobileConnectionAudioActions(audio: model.audio,
-                                         connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
-                                         reconnecting: model.reconnecting)
+            ConnectionAudioActions(audio: model.audio,
+                                   connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
+                                   reconnecting: model.reconnecting)
             Menu {
                 let title: LocalizedStringKey = model.reconnecting ? "Cancel Connection" : "Disconnect"
                 Button(title, systemImage: "rectangle.portrait.and.arrow.right",
@@ -370,41 +370,6 @@ struct MobileConnectionsHeader: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("mobile-sidebar-new-connection")
         }
-    }
-}
-
-private struct MobileConnectionAudioActions: View {
-    @ObservedObject var audio: VoiceAudio
-    let connectionName: String
-    let reconnecting: Bool
-
-    var body: some View {
-        let available = audio.voice != nil && !reconnecting
-        let microphone = audio.microphoneEnabledForTab
-        let output = audio.outputEnabledForTab
-        Button {
-            Task { await audio.setMicrophone(!microphone) }
-        } label: {
-            Image(systemName: available ? (microphone ? "mic.fill" : "mic.slash.fill") : "mic.badge.xmark")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(available ? (microphone ? Color.accentColor : Color.secondary) : Color.secondary.opacity(0.55))
-        .accessibilityLabel(available ? Text(microphone ? "Mute Microphone" : "Enable Microphone") : Text("Microphone unavailable"))
-        .accessibilityHint(Text("Connection: \(connectionName)"))
-        .disabled(!available)
-
-        Button(action: audio.toggleOutput) {
-            Image(systemName: available ? (output ? "speaker.wave.2.fill" : "speaker.slash.fill") : "speaker.slash")
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(available ? (output ? Color.accentColor : Color.secondary) : Color.secondary.opacity(0.55))
-        .accessibilityLabel(available ? Text(output ? "Mute Output" : "Enable Output") : Text("Output unavailable"))
-        .accessibilityHint(Text("Connection: \(connectionName)"))
-        .disabled(!available)
     }
 }
 #endif

@@ -65,7 +65,6 @@ struct VoiceMenu: View {
     }
 }
 
-#if os(iOS)
 private struct VoiceControlIcon: View {
     let title: Text
     let symbol: String
@@ -73,42 +72,79 @@ private struct VoiceControlIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
+            #if os(iOS)
             .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(color)
-            .frame(width: 24, height: 24)
             .frame(width: 44, height: 44)
+            #else
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: 28, height: 30)
+            #endif
+            .foregroundStyle(color)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
     }
 }
 
-private struct DeviceButtons: View {
+struct ConnectionAudioActions: View {
     @ObservedObject var audio: VoiceAudio
+    var connectionName: String? = nil
+    var reconnecting = false
+    var inMenu = false
+
+    private var available: Bool { audio.voice != nil && !reconnecting }
 
     var body: some View {
-        Group {
-            Button {
-                Task { await audio.setMicrophone(!audio.microphone) }
-            } label: {
-                VoiceControlIcon(title: Text(audio.microphone ? "Mute Microphone" : "Enable Microphone"),
-                                 symbol: audio.microphone ? "mic.fill" : "mic.slash", color: .accentColor)
-            }
-            Button(action: audio.toggleOutput) {
-                VoiceControlIcon(title: Text(audio.output ? "Mute Output" : "Enable Output"),
-                                 symbol: audio.output ? "speaker.wave.2.fill" : "speaker.slash", color: .accentColor)
-            }
+        let microphone = audio.microphoneEnabledForTab
+        let output = audio.outputEnabledForTab
+        #if os(iOS)
+        let micIcon = microphone ? "mic.fill" : "mic.slash.fill"
+        let outputIcon = output ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        #else
+        let micIcon = microphone ? "mic" : "mic.slash"
+        let outputIcon = output ? "speaker.wave.2" : "speaker.slash"
+        #endif
+        action(microphone ? "Mute Microphone" : "Enable Microphone", icon: micIcon, enabled: microphone,
+               unavailableTitle: "Microphone unavailable", unavailableIcon: "mic.badge.xmark") {
+            Task { await audio.setMicrophone(!microphone) }
         }
-        .disabled(audio.voice == nil)
+        action(output ? "Mute Output" : "Enable Output", icon: outputIcon, enabled: output,
+               unavailableTitle: "Output unavailable", unavailableIcon: "speaker.slash", perform: audio.toggleOutput)
+    }
+
+    @ViewBuilder private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool,
+                                     unavailableTitle: LocalizedStringKey, unavailableIcon: String,
+                                     perform: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        Button(action: perform) {
+            VoiceControlIcon(title: Text(available ? title : unavailableTitle),
+                             symbol: available ? icon : unavailableIcon,
+                             color: available && enabled ? .accentColor : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(connectionName.map { Text("Connection: \($0)") } ?? Text(""))
+        .disabled(!available)
+        #else
+        if inMenu {
+            Button(title, systemImage: icon, action: perform)
+                .disabled(!available)
+        } else {
+            Button(action: perform) {
+                VoiceControlIcon(title: Text(title), symbol: icon,
+                                 color: available && enabled ? .accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(Text(title))
+            .disabled(!available)
+        }
+        #endif
     }
 }
-#endif
 
 struct VoiceControls: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var audio: VoiceAudio
     let compact: Bool
     let revealChannel: () -> Void
-    var showsDeviceButtons = true
     var whisperControl: WhisperHoldButton? = nil
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
@@ -146,9 +182,7 @@ struct VoiceControls: View {
             }
             #if os(iOS)
             if compact {
-                if let reason {
-                    Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+                availabilityStatus
                 compactControls
             } else {
                 fullControls
@@ -211,30 +245,37 @@ struct VoiceControls: View {
         #endif
     }
 
-    private var status: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Button(action: revealChannel) {
-                Label(model.currentRoom?.name ?? model.server, systemImage: "person.wave.2")
-                    .font(.headline).lineLimit(1)
-            }.buttonStyle(.plain).accessibilityHint("Show current channel")
-            HStack(spacing: 6) {
-                if let reason { Text(reason) }
-                #if os(macOS)
-                let shortcut = hotKey.shortcut.label
-                if !audio.globalShortcut { Text("\(shortcut) off") }
-                else if !audio.microphone { Text("\(shortcut) paused · microphone off") }
-                else if audio.shortcutUnavailable || reason != nil || audio.captureMode != .pushToTalk { Text("\(shortcut) unavailable") }
-                else { Text("\(shortcut) ready") }
-                #endif
-            }.font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private var availabilityStatus: some View {
+        if let reason {
+            Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
+    private var channelStatus: some View {
+        Button(action: revealChannel) {
+            Label(model.currentRoom?.name ?? model.server, systemImage: "person.wave.2")
+                .font(.headline).lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Show current channel")
+    }
+
+    #if os(macOS)
+    private var shortcutStatus: LocalizedStringKey {
+        let shortcut = hotKey.shortcut.label
+        if !audio.globalShortcut { return "\(shortcut) off" }
+        if !audio.microphone { return "\(shortcut) paused · microphone off" }
+        if audio.shortcutUnavailable || reason != nil { return "\(shortcut) unavailable" }
+        return "\(shortcut) ready"
+    }
+    #endif
+
     private var fullControls: some View {
         HStack {
-            status
+            channelStatus
+            audioControls.fixedSize(horizontal: true, vertical: false)
+            availabilityStatus.layoutPriority(-1)
             Spacer(minLength: 4)
-            audioControls
             whisperControl
             talk
         }
@@ -266,13 +307,7 @@ struct VoiceControls: View {
 
     private var audioControls: some View {
         HStack(spacing: 0) {
-            #if os(iOS)
-            if showsDeviceButtons {
-                DeviceButtons(audio: audio)
-                    .buttonStyle(.borderless)
-                    .disabled(model.reconnecting)
-            }
-            #endif
+            ConnectionAudioActions(audio: audio, reconnecting: model.reconnecting)
             settings
         }
         .labelStyle(.iconOnly)
@@ -292,20 +327,17 @@ struct VoiceControls: View {
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }
         } label: {
-            #if os(iOS)
             VoiceControlIcon(title: Text(audio.recordingActive ? "Recording" : "Audio"),
                              symbol: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3",
                              color: audio.recordingActive ? .red : .primary)
-            #else
-            Label(audio.recordingActive ? "Recording" : "Audio",
-                  systemImage: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3")
-                .foregroundStyle(audio.recordingActive ? Color.red : Color.primary)
-            #endif
         }
         .labelStyle(.iconOnly)
         .fixedSize()
         .disabled(audio.voice == nil || model.reconnecting)
         #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help(Text(audio.recordingActive ? "Recording" : "Audio"))
         .popover(item: $audioPopover) { item in
             switch item {
             case .playbackVolume: MacVoicePlaybackVolumeControl()
@@ -353,6 +385,8 @@ struct VoiceControls: View {
                 .accessibilityAddTraits(.isButton)
                 #if os(iOS)
                 .accessibilityDirectTouch(true, options: .silentOnTouch)
+                #else
+                .help(Text(shortcutStatus))
                 #endif
                 .accessibilityHint(reason ?? "Hold to transmit")
                 .disabled(reason != nil)
@@ -365,7 +399,11 @@ struct VoiceControls: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 8)
+            #if os(iOS)
             .frame(width: 112, height: 44)
+            #else
+            .frame(width: 112, height: 32)
+            #endif
     }
 }
 

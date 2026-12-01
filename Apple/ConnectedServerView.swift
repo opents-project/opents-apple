@@ -95,14 +95,6 @@ struct ConnectedServerView: View {
         #endif
     }
 
-    private var showsBottomDeviceButtons: Bool {
-        #if os(iOS)
-        mobileTabs == nil || !usesMobileConnectionsSidebar
-        #else
-        false
-        #endif
-    }
-
     private static var startsInChannelList: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .phone
@@ -306,7 +298,7 @@ struct ConnectedServerView: View {
                 #endif
                 Divider()
                 VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent,
-                              showsDeviceButtons: showsBottomDeviceButtons, whisperControl: whisperControl)
+                              whisperControl: whisperControl)
             }
         }
     }

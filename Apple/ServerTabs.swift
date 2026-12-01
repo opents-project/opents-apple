@@ -518,41 +518,6 @@ private struct ServerConnectionRow: View {
         return Text(verbatim: "")
     }
 }
-
-private struct ConnectionAudioActions: View {
-    @ObservedObject var audio: VoiceAudio
-    var inMenu = false
-
-    var body: some View {
-        let microphone = audio.microphoneEnabledForTab
-        let output = audio.outputEnabledForTab
-        action(microphone ? "Mute Microphone" : "Enable Microphone", icon: microphone ? "mic" : "mic.slash", enabled: microphone) {
-            Task { await audio.setMicrophone(!microphone) }
-        }
-        action(output ? "Mute Output" : "Enable Output", icon: output ? "speaker.wave.2" : "speaker.slash", enabled: output) {
-            audio.toggleOutput()
-        }
-    }
-
-    @ViewBuilder
-    private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool, perform: @escaping () -> Void) -> some View {
-        if inMenu {
-            Button(title, systemImage: icon, action: perform)
-        } else {
-            Button(action: perform) {
-                Label(title, systemImage: icon)
-                    .labelStyle(.iconOnly)
-                    .font(.caption)
-                    .foregroundStyle(enabled ? Color.secondary : Color.primary)
-                    .frame(width: 20, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .help(Text(title))
-        }
-    }
-}
-
 #endif
 
 struct ServerConnectionSheet: View {
