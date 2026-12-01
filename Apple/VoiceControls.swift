@@ -182,7 +182,6 @@ struct VoiceControls: View {
             }
             #if os(iOS)
             if compact {
-                availabilityStatus
                 compactControls
             } else {
                 fullControls
@@ -291,6 +290,10 @@ struct VoiceControls: View {
             HStack(spacing: 4) {
                 whisperControl
                 talk
+            }
+            ViewThatFits(in: .horizontal) {
+                availabilityStatus.fixedSize(horizontal: true, vertical: false)
+                Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
             }
         }
     }
@@ -429,6 +432,9 @@ private struct CompactVoiceControlsLayout: Layout {
                           anchor: .leading, proposal: ProposedViewSize(leading))
         subviews[1].place(at: CGPoint(x: bounds.maxX, y: fitsOneRow ? bounds.midY : bounds.maxY - trailing.height / 2),
                           anchor: .trailing, proposal: ProposedViewSize(trailing))
+        let statusWidth = max(0, bounds.width - leading.width - trailing.width - 2 * spacing)
+        subviews[2].place(at: CGPoint(x: bounds.minX + leading.width + spacing, y: bounds.midY),
+                          anchor: .leading, proposal: ProposedViewSize(width: statusWidth, height: leading.height))
     }
 }
 #endif
