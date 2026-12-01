@@ -21,8 +21,13 @@ struct MicrophoneTestView: View {
                             ProgressView(value: (db ?? -90) + 90, total: 90)
                                 .accessibilityLabel("Microphone level")
                                 .accessibilityValue(Text(verbatim: "\(Int((db ?? -90).rounded())) dBFS"))
+                            Button("Play last five seconds", action: test.playRecentAudio)
+                                .disabled(db == nil)
                         }
                         Button("Stop test", action: test.stop)
+                    case .playing:
+                        Label("Playing microphone sample", systemImage: "speaker.wave.2")
+                        Button("Stop playback", action: test.stop)
                     case .requesting:
                         ProgressView("Requesting microphone access…")
                         Button("Cancel", action: test.stop)
@@ -31,7 +36,7 @@ struct MicrophoneTestView: View {
                         Button("Start test", action: test.start)
                     }
                 } footer: {
-                    Text("Audio is measured on this device. It is never sent or saved.")
+                    Text("The last five seconds stay in memory for local playback.")
                 }
             }
             .formStyle(.grouped)

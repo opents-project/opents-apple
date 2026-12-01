@@ -286,8 +286,8 @@ async fn request_cancel_grant_and_revoke_talk_power() {
 }
 
 #[tokio::test]
-#[ignore = "uses a disposable TS3 server to verify whisper routing, blocking and history"]
-async fn whisper_routing_blocking_and_history_interoperate() {
+#[ignore = "uses a disposable TS3 server to verify routing, priority and recording notices"]
+async fn whisper_priority_and_recording_interoperate() {
     let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
         .unwrap()
         .parse()
@@ -317,7 +317,7 @@ async fn whisper_routing_blocking_and_history_interoperate() {
     let recipient = connect("WhisperQARecipient");
     let witness = connect("WhisperQAWitness");
     let speaker_initial = wait_for(&speaker, |s| member(s, &s.identity_uid).is_some()).await;
-    wait_for(&witness, |s| member(s, &s.identity_uid).is_some()).await;
+    let witness_initial = wait_for(&witness, |s| member(s, &s.identity_uid).is_some()).await;
     let recipient_initial = wait_for(&recipient, |s| member(s, &s.identity_uid).is_some()).await;
     let lobby = speaker_initial.current_channel.unwrap();
     assert_ne!(lobby, remote_room);
@@ -329,6 +329,90 @@ async fn whisper_routing_blocking_and_history_interoperate() {
         &format!("servergroupaddclient sgid={group} cldbid={speaker_db}"),
     )
     .await;
+
+    let target = member(&witness_initial, &witness_initial.identity_uid).unwrap();
+    let change = |enabled: bool| TalkPowerChange::PrioritySpeaker {
+        client_id: target.client_id,
+        database_id: target.database_id,
+        uid: witness_initial.identity_uid.clone(),
+        enabled,
+    };
+    let denied = recipient
+        .change_talk_power(change(true), lobby, recipient_initial.audio_generation)
+        .await;
+    assert!(
+        matches!(denied, Some(TalkPowerFailure::PermissionDenied { .. })),
+        "{denied:?}"
+    );
+    for enabled in [true, false] {
+        let result = speaker
+            .change_talk_power(change(enabled), lobby, speaker_initial.audio_generation)
+            .await;
+        assert_eq!(result, None);
+        wait_for(&witness, |s| {
+            member(s, &witness_initial.identity_uid)
+                .unwrap()
+                .priority_speaker
+                == enabled
+        })
+        .await;
+        let info = query(
+            &mut control,
+            &format!("clientinfo clid={}", target.client_id),
+        )
+        .await;
+        assert_eq!(id(&info, "client_is_priority_speaker="), u64::from(enabled));
+    }
+    println!("Priority speaker toggle acknowledged and independently read back; guest rejected");
+
+    let permission_catalog = query(&mut control, "permissionlist").await;
+    if permission_catalog.contains("permsid=b_client_use_recording ") {
+        let witness_db = target.database_id;
+        let set_recording_permission = |value: u8| {
+            format!(
+            "clientaddperm cldbid={witness_db} permsid=b_client_use_recording permvalue={value} permskip=0"
+        )
+        };
+        query(&mut control, &set_recording_permission(0)).await;
+        let denied = witness
+            .change_talk_power(
+                TalkPowerChange::Recording { enabled: true },
+                lobby,
+                witness_initial.audio_generation,
+            )
+            .await;
+        assert!(
+            matches!(denied, Some(TalkPowerFailure::PermissionDenied { .. })),
+            "{denied:?}"
+        );
+        query(&mut control, &set_recording_permission(1)).await;
+    } else {
+        println!("The fixture does not advertise a b_client_use_recording permission");
+    }
+    for enabled in [true, false] {
+        let result = witness
+            .change_talk_power(
+                TalkPowerChange::Recording { enabled },
+                lobby,
+                witness_initial.audio_generation,
+            )
+            .await;
+        assert_eq!(result, None);
+        wait_for(&speaker, |s| {
+            member(s, &witness_initial.identity_uid)
+                .unwrap()
+                .is_recording
+                == enabled
+        })
+        .await;
+        let info = query(
+            &mut control,
+            &format!("clientinfo clid={}", target.client_id),
+        )
+        .await;
+        assert_eq!(id(&info, "client_is_recording="), u64::from(enabled));
+    }
+    println!("Recording status acknowledged and independently read back on start and stop");
 
     assert!(recipient
         .join_channel(remote_room, String::new())

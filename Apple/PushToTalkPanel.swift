@@ -95,7 +95,7 @@ struct PushToTalkPanel: View {
         let turnOn = !audio.microphoneEnabledForTab
         guard held == nil else { return }
         Task {
-            guard !audio.voiceActivated,
+            guard audio.captureMode == .pushToTalk,
                   !connection.model.reconnecting, !connection.model.joining else { return }
             await audio.setMicrophone(turnOn)
         }
@@ -153,7 +153,7 @@ private struct PushToTalkTarget: View {
         }
         .buttonStyle(.borderless)
         .help(Text(label))
-        .disabled(audio.voice == nil || audio.voiceActivated || model.reconnecting || model.joining || holding)
+        .disabled(audio.voice == nil || audio.captureMode != .pushToTalk || model.reconnecting || model.joining || holding)
     }
 
     private var pad: some View {
@@ -189,7 +189,7 @@ private func unavailableReason(for model: ServerModel, audio: VoiceAudio) -> Loc
     guard let room = model.currentRoom else { return "No current channel" }
     if !room.audioSupported { return "Audio unavailable for this codec" }
     if audio.voice == nil { return "Audio unavailable" }
-    if audio.voiceActivated { return "Voice activation" }
+    if audio.captureMode != .pushToTalk { return audio.captureMode.label }
     if !audio.microphoneEnabledForTab { return "Microphone off" }
     if !audio.outputEnabledForTab { return "Output off" }
     return nil

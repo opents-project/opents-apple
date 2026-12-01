@@ -1,6 +1,6 @@
 use tokio::sync::oneshot;
 use tsclientlib::data;
-use tsclientlib::messages::c2s::OutClientEditPart;
+use tsclientlib::messages::c2s::{OutChannelClientAddPermPart, OutClientEditPart};
 use tsclientlib::prelude::*;
 use tsclientlib::{ClientId, ClientType, Connection, MessageHandle, TsError};
 use tsproto_packets::packets::OutCommand;
@@ -15,6 +15,15 @@ pub enum TalkPowerChange {
         database_id: u64,
         uid: String,
         granted: bool,
+    },
+    PrioritySpeaker {
+        client_id: u16,
+        database_id: u64,
+        uid: String,
+        enabled: bool,
+    },
+    Recording {
+        enabled: bool,
     },
     Avatar {
         revision: String,
@@ -50,18 +59,25 @@ impl Request {
             return Err(TalkPowerFailure::ChannelChanged);
         }
         match &self.change {
-            TalkPowerChange::Request { .. } | TalkPowerChange::Avatar { .. } => Ok(me),
+            TalkPowerChange::Request { .. } | TalkPowerChange::Recording { .. } | TalkPowerChange::Avatar { .. } => Ok(me),
             TalkPowerChange::Member {
+                client_id,
+                database_id,
+                uid,
+                ..
+            }
+            | TalkPowerChange::PrioritySpeaker {
                 client_id,
                 database_id,
                 uid,
                 ..
             } => {
                 let id = ClientId(*client_id);
+                let self_allowed = matches!(self.change, TalkPowerChange::PrioritySpeaker { .. });
                 book.clients
                     .get(&id)
                     .filter(|client| {
-                        id != book.own_client
+                        (id != book.own_client || self_allowed)
                             && client.channel == me.channel
                             && *database_id != 0
                             && client.database_id.0 == *database_id
@@ -87,6 +103,10 @@ impl Request {
                     == reason.as_deref()
             }
             TalkPowerChange::Member { granted, .. } => target.talk_power_granted == *granted,
+            TalkPowerChange::PrioritySpeaker { enabled, .. } => {
+                target.is_priority_speaker == *enabled
+            }
+            TalkPowerChange::Recording { enabled } => target.is_recording == *enabled,
             TalkPowerChange::Avatar { revision } => target.avatar_hash == *revision,
         }
     }
@@ -103,6 +123,17 @@ impl Request {
                 talk_power_granted: Some(*granted),
             }
             .to_packet(),
+            TalkPowerChange::PrioritySpeaker { enabled, .. } => OutChannelClientAddPermPart {
+                channel_id: target.channel,
+                client_db_id: target.database_id,
+                permission_id: None,
+                permission_name_id: Some("b_client_is_priority_speaker".into()),
+                permission_value: i32::from(*enabled),
+            }
+            .to_packet(),
+            TalkPowerChange::Recording { enabled } => {
+                book.client_update().set_is_recording(*enabled).to_packet()
+            }
             TalkPowerChange::Avatar { revision } => {
                 book.client_update().set_avatar_hash(revision).to_packet()
             }

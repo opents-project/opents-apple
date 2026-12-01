@@ -70,6 +70,41 @@ enum MicrophoneTestCheck {
         precondition(abs(test.level! + 3.0103) < 0.01)
         feed(1, 1)
         precondition(test.level == 0)
+        let replay = meter.playbackData()!
+        precondition(replay.count == 44 + 4 * 1_920 * 2)
+        precondition(String(decoding: replay[0..<4], as: UTF8.self) == "RIFF")
+        precondition(String(decoding: replay[8..<12], as: UTF8.self) == "WAVE")
+
+        precondition(CaptureGate.recommendedThreshold(Array(repeating: -55, count: 55) + Array(repeating: -5, count: 5)) == -43)
+        precondition(CaptureGate.recommendedThreshold(Array(repeating: -14, count: 100)) == nil)
+        precondition(CaptureGate.recommendedThreshold(Array(repeating: -60, count: 10)) == nil)
+        var transmittedFrames = 0
+        let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960)!
+        block.frameLength = 960
+        block.floatChannelData![0].update(repeating: 0.001, count: 960)
+        block.floatChannelData![1].update(repeating: 0.001, count: 960)
+        gate.startCalibration()
+        for _ in 0..<60 {
+            gate.consume(block, converter: converter) { _ in transmittedFrames += 1 }
+        }
+        let threshold = gate.endCalibration()!
+        precondition(transmittedFrames == 0 && (-48 ... -47).contains(threshold))
+
+        let recorder = try! VoiceRecording { _ in preconditionFailure("Unexpected recording stop") }
+        recorder.capture(Array(repeating: 0.25, count: 960))
+        recorder.playback(Array(repeating: 0.25, count: 1920))
+        recorder.playback(Array(repeating: 0, count: 1920))
+        recorder.stopAcceptingAudio()
+        recorder.playback(Array(repeating: 1, count: 1920))
+        let recording = try! await recorder.finish()!
+        let wav = try! AVAudioFile(forReading: recording.url)
+        precondition(wav.length == 1920)
+        let contents = AVAudioPCMBuffer(pcmFormat: wav.processingFormat, frameCapacity: 1920)!
+        try! wav.read(into: contents)
+        precondition(wav.processingFormat.sampleRate == 48_000 && wav.processingFormat.channelCount == 2)
+        precondition(contents.frameLength == 1920)
+        precondition(abs(contents.floatChannelData![0][0] - 0.5) < 0.001)
+        precondition(contents.floatChannelData![1][960] == 0)
 
         let late = source.interruption!
         test.stop()
@@ -109,6 +144,6 @@ enum MicrophoneTestCheck {
         neverOpened.stop()
         await Task.yield()
         precondition(neverOpened.state == .idle)
-        print("PASS: local meter levels, device errors, cancellation, cleanup, stale audio and late callbacks")
+        print("PASS: local meter and playback WAV, calibrated gate suppressing input, call recording WAV, device errors and cleanup")
     }
 }

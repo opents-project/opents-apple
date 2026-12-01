@@ -514,7 +514,6 @@ final class ServerModel: ObservableObject {
         #endif
         if !server.isEmpty && !reconnecting { play(.disconnected) }
         audio.disconnect()
-        audio.voiceActivated = false
         joining = false
         joinError = nil
         changingSubscription = false

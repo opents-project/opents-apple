@@ -67,6 +67,8 @@ pub struct RoomMember {
     pub talk_power: i32,
     pub talk_power_granted: bool,
     pub talk_power_request: Option<String>,
+    pub priority_speaker: bool,
+    pub is_recording: bool,
     pub server_groups: Vec<ListedGroup>,
     pub channel_group: Option<ListedGroup>,
     pub client_version: Option<String>,
@@ -713,7 +715,7 @@ async fn run(
                 let Some(frame) = frame else { break };
                 if confirmed_away.is_some() || !con.can_send_audio() { continue; }
                 if io.send_frame(frame, &mut con, &mut last_audio)? {
-                    io.voice.audio_sent();
+                    io.voice.audio_sent(last_audio.as_ref().is_some_and(voice::SentAudio::is_channel));
                     end_talk.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(65));
                 }
                 continue;
@@ -1266,6 +1268,7 @@ async fn run(
         }
         let book = con.get_state().map_err(|e| e.to_string())?;
         let current_channel = channel_subscriptions::current_channel(book);
+        io.voice.sync_priority_speakers(book, current_channel);
         let mut members = std::collections::HashMap::<_, Vec<RoomMember>>::new();
         for client in book.clients.values() {
             let mut server_groups: Vec<_> = client
@@ -1300,6 +1303,8 @@ async fn run(
                 talk_power: client.talk_power,
                 talk_power_granted: client.talk_power_granted,
                 talk_power_request: client.talk_power_request.as_ref().map(|request| request.message.clone()),
+                priority_speaker: client.is_priority_speaker,
+                is_recording: client.is_recording,
                 server_groups,
                 channel_group: (channel_group.0 != 0).then(|| ListedGroup {
                     kind: GroupKind::Channel,

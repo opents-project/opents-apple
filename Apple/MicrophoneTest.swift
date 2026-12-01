@@ -1,15 +1,29 @@
 import AVFoundation
 import SwiftUI
 
-/// The tap publishes only one number. Each run gets a separate meter.
+/// A separate meter owns the input level and the last five seconds of each test.
 final class LocalInputMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Double?
+    private var recent: [[Float]] = []
     var level: Double? { lock.withLock { value } }
 
     func measure(_ frame: [Float]) {
         let db = MicrophoneCapture.levelDBFS(frame[...])
-        lock.withLock { value = db }
+        lock.withLock {
+            value = db
+            if recent.count == 250 { recent.removeFirst() }
+            recent.append(frame)
+        }
+    }
+
+    func playbackData() -> Data? {
+        let frames = lock.withLock { recent }
+        guard let first = frames.first, first.count == 960 || first.count == 1920 else { return nil }
+        let samples = frames.filter { $0.count == first.count }.flatMap { $0 }
+        var data = VoiceWave.header(sampleCount: UInt32(samples.count), channels: UInt16(first.count / 960))
+        data.append(VoiceWave.pcm(samples))
+        return data
     }
 }
 
@@ -21,12 +35,17 @@ protocol MicrophoneTestSource: AnyObject {
 
 @MainActor
 final class MicrophoneTest: ObservableObject {
-    enum State: Equatable { case idle, requesting, running, failed(String) }
+    enum State: Equatable { case idle, requesting, running, playing, failed(String) }
     @Published private(set) var state = State.idle
     private(set) var inputName: String?
     private var meter: LocalInputMeter?
     private var source: MicrophoneTestSource?
     private var request: Task<Void, Never>?
+    private var player: AVAudioPlayer?
+    private var playbackCompletion: Task<Void, Never>?
+    #if os(iOS)
+    private var playbackSessionActive = false
+    #endif
     var level: Double? { meter?.level }
 
     private let permission: () async -> Bool
@@ -39,7 +58,7 @@ final class MicrophoneTest: ObservableObject {
     }
 
     func start() {
-        guard meter == nil else { return }
+        guard meter == nil, player == nil else { return }
         let run = LocalInputMeter()
         meter = run
         state = .requesting
@@ -79,7 +98,40 @@ final class MicrophoneTest: ObservableObject {
         source?.stop()
         source = nil
         inputName = nil
+        playbackCompletion?.cancel()
+        playbackCompletion = nil
+        player?.stop()
+        player = nil
+        #if os(iOS)
+        if playbackSessionActive {
+            playbackSessionActive = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
         state = .idle
+    }
+
+    func playRecentAudio() {
+        guard state == .running, let data = meter?.playbackData() else { return }
+        stop()
+        do {
+            #if os(iOS)
+            try MicrophoneCapture.activateSession(microphone: false, processing: false)
+            playbackSessionActive = true
+            #endif
+            let player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.wav.rawValue)
+            self.player = player
+            guard player.play() else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            state = .playing
+            playbackCompletion = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(player.duration)) } catch { return }
+                self?.stop()
+            }
+        } catch {
+            fail(String(localized: "Playback unavailable: \(error.localizedDescription)"))
+        }
     }
 
     private func fail(_ message: String) {

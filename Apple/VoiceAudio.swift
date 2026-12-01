@@ -11,8 +11,22 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var talking = false
     @Published private(set) var message: String?
 
-    @Published var voiceActivated = false { didSet { resetTalkControls() } }
-    @Published var threshold = -40.0 { didSet { press(false) } }
+    @Published private(set) var captureMode = VoiceCaptureMode.pushToTalk
+    var voiceActivated: Bool { captureMode == .voiceActivation }
+    @Published var threshold = -40.0 { didSet { updateTransmission() } }
+    @Published private(set) var continuousArmed = false
+    @Published private(set) var calibrating = false
+    @Published private(set) var calibrationFailed = false
+    private var calibrationTask: Task<Void, Never>?
+    @Published private(set) var recordingActive = false
+    @Published private(set) var recordingStarting = false
+    @Published private(set) var recordingFinishing = false
+    @Published private(set) var recordingFile: VoiceRecordingFile?
+    @Published private(set) var recordingError: String?
+    private var recording: VoiceRecording?
+    private var recordingSession: (session: Session, generation: UInt64)?
+    private var recordingRevision: UInt64 = 0
+    private let recordingFeed = VoiceRecordingFeed()
     var reading: (level: Double, active: Bool) { gate.reading }
     @Published private(set) var standardInput = false
 
@@ -34,7 +48,8 @@ final class VoiceAudio: ObservableObject {
     private let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
     @Published private var requestedOutput = true
     @Published private var resumeMicrophone = false
-    private var microphonePreferenceKey: String?
+    private var serverKey: String?
+    private var microphonePreferenceKey: String? { serverKey.map { "connectionMicrophoneMuted.v1." + $0 } }
     private var microphoneMuted = false
     private var microphoneRequest: UInt64 = 0
     private var tabSelected = true
@@ -42,15 +57,26 @@ final class VoiceAudio: ObservableObject {
 
     func connect(_ voice: Voice, serverKey: String) {
         disconnect(preservingPreferences: true)
-        let key = "connectionMicrophoneMuted.v1." + serverKey
-        if key != microphonePreferenceKey {
-            microphonePreferenceKey = key
-            microphoneMuted = UserDefaults.standard.bool(forKey: key)
+        if serverKey != self.serverKey {
+            self.serverKey = serverKey
+            microphoneMuted = microphonePreferenceKey.map { UserDefaults.standard.bool(forKey: $0) } ?? false
             requestedOutput = true
         }
+        applyCaptureMode(.saved(for: serverKey))
         resumeMicrophone = !microphoneMuted && !voiceActivated && MicrophoneCapture.isAuthorized
         self.voice = voice
         if tabSelected { activateTabAudio() }
+    }
+
+    func setCaptureMode(_ mode: VoiceCaptureMode) {
+        if let serverKey { mode.save(for: serverKey) }
+        applyCaptureMode(mode)
+    }
+
+    private func applyCaptureMode(_ mode: VoiceCaptureMode) {
+        guard mode != captureMode else { return }
+        captureMode = mode
+        resetTalkControls()
     }
 
     func setMicrophone(_ on: Bool) async {
@@ -104,7 +130,7 @@ final class VoiceAudio: ObservableObject {
         output.toggle()
         requestedOutput = output
         player.volume = output ? 1 : 0
-        if !output { press(false) }
+        if !output { stopRecording() }
         publishDevices()
     }
 
@@ -131,6 +157,7 @@ final class VoiceAudio: ObservableObject {
         guard transmissionChannel != channel else { return }
         transmissionChannel = channel
         resetTalkControls()
+        stopRecording()
     }
 
     func setTabSelected(_ selected: Bool) {
@@ -214,6 +241,7 @@ final class VoiceAudio: ObservableObject {
         tabSelected = false
         resumeMicrophone = microphone
         suspendManualCapture()
+        stopRecording()
         captureRoute?.replace(nil)
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
         playbackVolumeObservation = nil
@@ -234,7 +262,7 @@ final class VoiceAudio: ObservableObject {
         target.devices = devices
         target.captureRoute = captureRoute
         target.gate = CaptureGate()
-        captureRoute?.replace(.init(voice: targetVoice, gate: target.gate))
+        captureRoute?.replace(.init(voice: targetVoice, gate: target.gate, recordingFeed: target.recordingFeed))
 
         self.engine = nil
         self.player = nil
@@ -316,7 +344,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func updateWhisperShortcutRegistration() {
-        if canTransmit && !voiceActivated && globalWhisperShortcut {
+        if canTransmit && captureMode == .pushToTalk && globalWhisperShortcut {
             whisperShortcutUnavailable = !TalkHotKey.whisper.activate(for: self)
         } else {
             TalkHotKey.whisper.deactivate(for: self)
@@ -331,7 +359,7 @@ final class VoiceAudio: ObservableObject {
     private func resetTalkControls() {
         suspendManualCapture()
         #if os(macOS)
-        let canUseShortcuts = canTransmit && !voiceActivated
+        let canUseShortcuts = canTransmit && captureMode == .pushToTalk
         if canUseShortcuts && globalShortcut {
             shortcutUnavailable = !TalkHotKey.shared.activate(for: self)
         } else {
@@ -361,7 +389,7 @@ final class VoiceAudio: ObservableObject {
             updateTransmission()
             return true
         }
-        guard !whisperHeld, !voiceActivated, canTransmit, let voice else { return false }
+        guard !whisperHeld, captureMode == .pushToTalk, canTransmit, let voice else { return false }
         buttonHeld = false
         shortcutHeld = false
         gate.configure(held: false, threshold: nil)
@@ -371,10 +399,16 @@ final class VoiceAudio: ObservableObject {
         return whisperHeld
     }
 
+    func setContinuousTransmission(_ armed: Bool) {
+        continuousArmed = armed && captureMode == .continuous && canTransmit
+        updateTransmission()
+    }
+
     private func suspendManualCapture() {
         gate.configure(held: false, threshold: nil)
         buttonHeld = false
         shortcutHeld = false
+        continuousArmed = false
         #if os(macOS)
         whisperShortcutArmed = false
         #endif
@@ -382,13 +416,153 @@ final class VoiceAudio: ObservableObject {
             whisperHeld = false
             _ = voice?.setWhisperTargets(targets: nil)
         }
+        cancelCalibration(resume: false)
         talking = false
     }
 
     func releaseViewCapture() {
         if whisperHeld { _ = pressWhisper(nil) }
         buttonHeld = false
+        continuousArmed = false
+        cancelCalibration(resume: false)
         updateTransmission()
+    }
+
+    func calibrateActivation() {
+        guard voiceActivated, canTransmit, !calibrating else { return }
+        calibrationFailed = false
+        calibrating = true
+        gate.startCalibration()
+        updateTransmission()
+        let calibratedGate = gate
+        calibrationTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self, calibratedGate === gate else { return }
+            let result = gate.endCalibration()
+            calibrating = false
+            calibrationTask = nil
+            calibrationFailed = result == nil
+            if let result { threshold = result }
+            updateTransmission()
+        }
+    }
+
+    func cancelCalibration(resume: Bool = true) {
+        guard calibrating else { return }
+        calibrationTask?.cancel()
+        calibrationTask = nil
+        _ = gate.endCalibration()
+        calibrating = false
+        if resume { updateTransmission() }
+    }
+
+    var canRecord: Bool {
+        recordingRouteAvailable && !recordingStarting && !recordingActive && !recordingFinishing && recordingFile == nil
+    }
+
+    private var recordingRouteAvailable: Bool {
+        tabSelected && output && player != nil && transmissionChannel != nil
+    }
+
+    func startRecording(session: Session, generation: UInt64, channel: UInt64) {
+        guard canRecord, transmissionChannel == channel else { return }
+        let revision = recordingRevision
+        recordingStarting = true
+        recordingError = nil
+        Task { [weak self] in
+            let failure = await session.changeTalkPower(change: .recording(enabled: true), channel: channel, generation: generation)
+            defer { self?.recordingStarting = false }
+            if let failure {
+                if let self, revision == recordingRevision {
+                    recordingError = Self.recordingStatusMessage(failure)
+                }
+                if case .notConfirmed = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
+                if case .channelChanged = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
+                return
+            }
+            guard let self, revision == recordingRevision, recordingRouteAvailable, transmissionChannel == channel else {
+                _ = await Self.clearRecordingStatus(session, generation: generation)
+                return
+            }
+            do {
+                let writer = try VoiceRecording { [weak self] writer in
+                    Task { @MainActor in
+                        guard self?.recording === writer else { return }
+                        self?.stopRecording()
+                    }
+                }
+                recording = writer
+                recordingSession = (session, generation)
+                recordingFeed.set(writer)
+                recordingActive = true
+            } catch {
+                recordingError = error.localizedDescription
+                _ = await Self.clearRecordingStatus(session, generation: generation)
+            }
+        }
+    }
+
+    func stopRecording() {
+        recordingRevision &+= 1
+        guard let recording else { return }
+        recording.stopAcceptingAudio()
+        let connection = recordingSession
+        recordingSession = nil
+        recordingFeed.set(nil)
+        self.recording = nil
+        recordingActive = false
+        recordingFinishing = true
+        Task { [weak self] in
+            if let connection {
+                let failure = await Self.clearRecordingStatus(connection.session, generation: connection.generation)
+                if let failure { self?.recordingError = Self.recordingStatusMessage(failure) }
+            }
+            do {
+                self?.recordingFile = try await recording.finish()
+            } catch {
+                self?.recordingError = error.localizedDescription
+            }
+            self?.recordingFinishing = false
+        }
+    }
+
+    private static func clearRecordingStatus(_ session: Session, generation: UInt64) async -> TalkPowerFailure? {
+        for attempt in 0..<8 {
+            let snapshot = session.snapshot()
+            guard snapshot.audioGeneration == generation, !snapshot.reconnecting,
+                  let channel = snapshot.currentChannel else { return nil }
+            let failure = await session.changeTalkPower(change: .recording(enabled: false), channel: channel, generation: generation)
+            switch failure {
+            case .busy?, .channelChanged?:
+                if attempt == 7 { return failure }
+                try? await Task.sleep(for: .milliseconds(250))
+            default:
+                return failure
+            }
+        }
+        return nil
+    }
+
+    private static func recordingStatusMessage(_ failure: TalkPowerFailure) -> String {
+        switch failure {
+        case .permissionDenied(let permission):
+            if let permission {
+                return String(localized: "The server denied recording (permission ID: \(String(permission))).")
+            }
+            return String(localized: "The server denied recording.")
+        case .notConfirmed:
+            return String(localized: "The server did not confirm the recording status.")
+        case .busy:
+            return String(localized: "The server is processing another voice request. Try again.")
+        case .serverRejected(_, let reason):
+            return String(localized: "The server rejected the recording status: \(reason)")
+        default:
+            return failure.userMessage
+        }
+    }
+
+    func discardRecording() {
+        recordingFile = nil
     }
 
     private var canTransmit: Bool {
@@ -401,21 +575,22 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func updateTransmission() {
-        let manuallyHeld = !voiceActivated && (buttonHeld || shortcutHeld || whisperHeld)
-        talking = canTransmit && manuallyHeld
-        gate.configure(held: talking, threshold: canTransmit && voiceActivated ? threshold : nil)
+        let manuallyHeld = captureMode == .pushToTalk && (buttonHeld || shortcutHeld || whisperHeld)
+        talking = canTransmit && (manuallyHeld || continuousArmed)
+        gate.configure(held: talking, threshold: canTransmit && voiceActivated && !calibrating ? threshold : nil)
     }
 
     func disconnect(preservingPreferences: Bool = false) {
         microphoneRequest &+= 1
         deactivateTabAudio()
         resumeMicrophone = false
+        voice = nil
         if !preservingPreferences {
             requestedOutput = true
-            microphonePreferenceKey = nil
+            serverKey = nil
             microphoneMuted = false
+            applyCaptureMode(.pushToTalk)
         }
-        voice = nil
         message = nil
     }
 
@@ -511,6 +686,7 @@ final class VoiceAudio: ObservableObject {
 
     private func stopEngine() {
         suspendManualCapture()
+        stopRecording()
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
         gate.configure(held: false, threshold: nil)
         gate = CaptureGate()
@@ -597,15 +773,18 @@ final class VoiceAudio: ObservableObject {
         try bind(engine)
         if mic {
             #if os(macOS)
-            let route = MacVoiceCaptureRoute(voice: voice, gate: gate)
+            let route = MacVoiceCaptureRoute(voice: voice, gate: gate, recordingFeed: recordingFeed)
             try MicrophoneCapture.install(on: engine) { buffer, converter in
                 route.receive(buffer, converter: converter)
             }
             captureRoute = route
             #else
-            try MicrophoneCapture.install(on: engine) { [gate] buffer, converter in
+            try MicrophoneCapture.install(on: engine) { [gate, recordingFeed] buffer, converter in
                 let epoch = voice.captureEpoch()
-                gate.consume(buffer, converter: converter, epoch: epoch) { voice.submitPcm(epoch: epoch, samples: $0) }
+                gate.consume(buffer, converter: converter, epoch: epoch) { samples in
+                    recordingFeed.capture(samples)
+                    voice.submitPcm(epoch: epoch, samples: samples)
+                }
             }
             #endif
             installedTap = true
@@ -640,8 +819,10 @@ final class VoiceAudio: ObservableObject {
             playbackVolumeObservation = MacVoicePlaybackVolume.shared.bind(to: mixer)
         }
         #endif
-        let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) {
-            voice.playbackFrame()
+        let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) { [recordingFeed] in
+            let frame = voice.playbackFrame()
+            recordingFeed.playback(frame)
+            return frame
         }
         playbackPump = pump
         pump.start()
@@ -655,13 +836,14 @@ private final class MacVoiceCaptureRoute: @unchecked Sendable {
     struct Target {
         let voice: Voice
         let gate: CaptureGate
+        let recordingFeed: VoiceRecordingFeed
     }
 
     private let lock = NSLock()
     private var target: Target?
 
-    init(voice: Voice, gate: CaptureGate) {
-        target = Target(voice: voice, gate: gate)
+    init(voice: Voice, gate: CaptureGate, recordingFeed: VoiceRecordingFeed) {
+        target = Target(voice: voice, gate: gate, recordingFeed: recordingFeed)
     }
 
     func replace(_ target: Target?) {
@@ -671,8 +853,9 @@ private final class MacVoiceCaptureRoute: @unchecked Sendable {
     func receive(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
         guard let target = lock.withLock({ self.target }) else { return }
         let epoch = target.voice.captureEpoch()
-        target.gate.consume(buffer, converter: converter, epoch: epoch) {
-            target.voice.submitPcm(epoch: epoch, samples: $0)
+        target.gate.consume(buffer, converter: converter, epoch: epoch) { samples in
+            target.recordingFeed.capture(samples)
+            target.voice.submitPcm(epoch: epoch, samples: samples)
         }
     }
 }

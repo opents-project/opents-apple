@@ -45,6 +45,7 @@ final class CaptureGate: @unchecked Sendable {
     private var remainder: [Float] = []
 
     private var threshold: Double?
+    private var calibration: [Double]?
     private var tailFrames = 0
     private var level = -90.0
 
@@ -66,6 +67,33 @@ final class CaptureGate: @unchecked Sendable {
         threshold = newThreshold
     }
 
+    func startCalibration() {
+        lock.withLock {
+            calibration = []
+            remainder.removeAll(keepingCapacity: true)
+            tailFrames = 0
+        }
+    }
+
+    func endCalibration() -> Double? {
+        lock.withLock {
+            let samples = calibration
+            calibration = nil
+            remainder.removeAll(keepingCapacity: true)
+            tailFrames = 0
+            guard let samples else { return nil }
+            return Self.recommendedThreshold(samples)
+        }
+    }
+
+    static func recommendedThreshold(_ samples: [Double]) -> Double? {
+        guard samples.count >= 50 else { return nil }
+        let sorted = samples.sorted()
+        let noise = sorted[(sorted.count - 1) * 9 / 10]
+        guard noise < -22 else { return nil }
+        return max(-70, (noise + 12).rounded(.up))
+    }
+
     @discardableResult
     func consume(_ input: AVAudioPCMBuffer, converter: AVAudioConverter, epoch newEpoch: UInt64 = 1, send: ([Float]) -> Void) -> Bool {
         lock.lock()
@@ -77,7 +105,7 @@ final class CaptureGate: @unchecked Sendable {
             level = -90
             epoch = newEpoch
         }
-        guard epoch != 0, held || threshold != nil else { return true }
+        guard epoch != 0, held || threshold != nil || calibration != nil else { return true }
         let format = converter.outputFormat
         let capacity = ceil(Double(input.frameLength) * format.sampleRate / input.format.sampleRate) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(capacity)) else { return false }
@@ -103,7 +131,10 @@ final class CaptureGate: @unchecked Sendable {
         let samplesPerPacket = 960 * width
         while remainder.count >= samplesPerPacket {
             let frame = remainder.prefix(samplesPerPacket)
-            if let threshold {
+            if calibration != nil {
+                level = MicrophoneCapture.levelDBFS(frame)
+                if calibration.map({ $0.count < 150 }) == true { calibration?.append(level) }
+            } else if let threshold {
                 level = MicrophoneCapture.levelDBFS(frame)
                 if level >= threshold { tailFrames = 13 }
                 if tailFrames > 0 {

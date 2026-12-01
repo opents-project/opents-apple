@@ -148,7 +148,7 @@ struct WhisperHoldButton: View {
     @State private var armed = false
 
     private var enabled: Bool {
-        canTalk && targets != nil && !audio.voiceActivated && audio.microphone && audio.output
+        canTalk && targets != nil && audio.captureMode == .pushToTalk && audio.microphone && audio.output
     }
 
     var body: some View {

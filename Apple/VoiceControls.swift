@@ -41,18 +41,19 @@ struct VoiceMenu: View {
     #endif
 
     var body: some View {
-        Picker("Transmission mode", selection: $audio.voiceActivated) {
-            Text("Push to talk").tag(false)
-            Text("Voice activation").tag(true)
+        Picker("Transmission mode", selection: Binding(get: { audio.captureMode }, set: audio.setCaptureMode)) {
+            ForEach(VoiceCaptureMode.allCases, id: \.self) { mode in
+                Text(mode.label).tag(mode)
+            }
         }
         Toggle("Block incoming whispers on this device", isOn: $whisperReception.isBlocked)
         #if os(macOS)
         deviceMenu(.input)
         deviceMenu(.output)
         Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
-            .disabled(audio.voiceActivated)
+            .disabled(audio.captureMode != .pushToTalk)
         Toggle("Global whisper (\(whisperHotKey.shortcut.label))", isOn: $audio.globalWhisperShortcut)
-            .disabled(audio.voiceActivated)
+            .disabled(audio.captureMode != .pushToTalk)
         if audio.whisperShortcutUnavailable { Text("Whisper shortcut unavailable") }
         if includesMuteControls {
             Button(audio.microphone ? "Mute Microphone" : "Enable Microphone", systemImage: audio.microphone ? "mic" : "mic.slash") {
@@ -97,6 +98,8 @@ struct VoiceControls: View {
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
+    @State private var showingProfiles = false
+    @State private var showingRecording = false
     #if os(macOS)
     @State private var audioPopover: AudioPopover?
     @ObservedObject private var hotKey = TalkHotKey.shared
@@ -131,50 +134,66 @@ struct VoiceControls: View {
                 if let reason {
                     Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                HStack(spacing: 4) {
-                    channelRevealButton
-                    Spacer(minLength: 2)
-                    if showsDeviceButtons { devices }
-                    settings
-                    whisperControl
-                    talk
-                }
+                compactControls
             } else {
-                HStack {
-                    status
-                    Spacer(minLength: 4)
-                    settings
-                    if showsDeviceButtons { devices }
-                    whisperControl
-                    talk
-                }
+                fullControls
             }
             #else
-            HStack {
-                status
-                Spacer(minLength: 4)
-                settings
-                whisperControl
-                talk
-            }
+            fullControls
             #endif
         }
-        .padding(.horizontal, 12).padding(.vertical, 4)
+        .padding(.horizontal, horizontalInset).padding(.vertical, 4)
         .background(.bar)
-        .onDisappear { audio.releaseViewCapture() }
-        .onChange(of: phase) { _, phase in if phase != .active { audio.releaseViewCapture() } }
+        .onDisappear {
+            audio.releaseViewCapture()
+            audio.stopRecording()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase != .active { audio.press(false) }
+            if phase == .background {
+                audio.setContinuousTransmission(false)
+                audio.stopRecording()
+            }
+        }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
+        .sheet(isPresented: $showingProfiles) { CaptureProfilesView(audio: audio) }
+        .sheet(isPresented: $showingRecording) {
+            VoiceRecordingView(audio: audio) {
+                guard let session = model.connectedSession, let channel = model.currentChannel else { return }
+                audio.startRecording(session: session, generation: model.generation, channel: channel)
+            }
+        }
         .popover(isPresented: $showingThreshold) {
             VStack(alignment: .leading) {
                 LabeledContent("Activation threshold", value: "\(Int(audio.threshold)) dBFS")
                 Slider(value: $audio.threshold, in: -70 ... -10, step: 1)
                     .accessibilityLabel("Activation threshold")
+                    .disabled(audio.calibrating)
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     ProgressView(value: max(0, min(70, audio.reading.level + 70)), total: 70)
                         .accessibilityLabel("Microphone level")
                 }
+                if audio.calibrating {
+                    ProgressView("Stay quiet for three seconds")
+                    Button("Cancel", action: { audio.cancelCalibration() })
+                } else {
+                    Button("Calibrate automatically", action: audio.calibrateActivation).disabled(reason != nil)
+                    if audio.calibrationFailed {
+                        Text("Could not measure a quiet input level. Try again.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }.padding().frame(width: 260).presentationCompactAdaptation(.popover)
         }
+        .onChange(of: showingThreshold) { _, showing in if !showing { audio.cancelCalibration() } }
+    }
+
+    private var horizontalInset: CGFloat {
+        #if os(iOS)
+        compact ? 8 : 12
+        #else
+        12
+        #endif
     }
 
     private var status: some View {
@@ -189,10 +208,34 @@ struct VoiceControls: View {
                 let shortcut = hotKey.shortcut.label
                 if !audio.globalShortcut { Text("\(shortcut) off") }
                 else if !audio.microphone { Text("\(shortcut) paused · microphone off") }
-                else if audio.shortcutUnavailable || reason != nil || audio.voiceActivated { Text("\(shortcut) unavailable") }
+                else if audio.shortcutUnavailable || reason != nil || audio.captureMode != .pushToTalk { Text("\(shortcut) unavailable") }
                 else { Text("\(shortcut) ready") }
                 #endif
             }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var fullControls: some View {
+        HStack {
+            status
+            Spacer(minLength: 4)
+            audioControls
+            whisperControl
+            talk
+        }
+    }
+
+    #if os(iOS)
+    private var compactControls: some View {
+        CompactVoiceControlsLayout {
+            HStack(spacing: 6) {
+                channelRevealButton
+                audioControls
+            }
+            HStack(spacing: 4) {
+                whisperControl
+                talk
+            }
         }
     }
 
@@ -207,10 +250,20 @@ struct VoiceControls: View {
         .accessibilityLabel(Text(verbatim: model.currentRoom?.name ?? model.server))
         .accessibilityHint("Show current channel")
     }
+    #endif
 
-    private var devices: some View {
-        HStack(spacing: 2) { DeviceButtons(audio: audio) }
-            .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.reconnecting)
+    private var audioControls: some View {
+        HStack(spacing: 0) {
+            #if os(iOS)
+            if showsDeviceButtons {
+                DeviceButtons(audio: audio)
+                    .buttonStyle(.borderless)
+                    .disabled(model.reconnecting)
+            }
+            #endif
+            settings
+        }
+        .labelStyle(.iconOnly)
     }
 
     private var settings: some View {
@@ -222,9 +275,19 @@ struct VoiceControls: View {
             Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
             if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
+            Button("Capture profiles", systemImage: "slider.horizontal.3") { showingProfiles = true }
             Divider()
+            Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }
-        } label: { Label("Audio", systemImage: "slider.horizontal.3") }
+        } label: {
+            Label(audio.recordingActive ? "Recording" : "Audio",
+                  systemImage: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3")
+                .foregroundStyle(audio.recordingActive ? Color.red : Color.primary)
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
         .labelStyle(.iconOnly)
         .fixedSize()
         .disabled(audio.voice == nil || model.reconnecting)
@@ -240,18 +303,30 @@ struct VoiceControls: View {
     }
 
     @ViewBuilder private var talk: some View {
-        if audio.voiceActivated {
+        if audio.captureMode == .continuous {
+            let armed = audio.continuousArmed
+            let unavailable = reason != nil && !armed
+            Button {
+                audio.setContinuousTransmission(!armed)
+            } label: {
+                talkLabel(armed ? "Stop transmitting" : "Start transmitting")
+                    .foregroundStyle(unavailable ? Color.secondary : Color.white)
+                    .background(armed ? AnyShapeStyle(.red) :
+                        unavailable ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(unavailable)
+        } else if audio.voiceActivated {
             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                Label(reason == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true ? "Talking…" : "Voice activation",
-                      systemImage: "waveform").font(.callout.bold()).frame(minHeight: 44)
+                let transmitting = reason == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
+                talkLabel(transmitting ? "Talking…" : "Voice activation")
             }
         } else {
             TimelineView(.animation(minimumInterval: 0.15, paused: !audio.talking)) { _ in
                 let transmitting = audio.talking && audio.voice?.isLocallySpeaking() == true
-                Text(transmitting ? "Talking…" : audio.talking ? "Ready to speak" : "Hold to Talk")
-                    .font(.callout.bold())
+                talkLabel(transmitting ? "Talking…" : audio.talking ? "Ready to speak" : "Hold to Talk")
                     .foregroundStyle(reason == nil ? Color.white : Color.secondary)
-                    .padding(.horizontal, 16).frame(minWidth: 100, minHeight: 44)
                     .background(transmitting ? AnyShapeStyle(.green) : reason == nil ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             }
                 .contentShape(Capsule())
@@ -269,7 +344,42 @@ struct VoiceControls: View {
                 .disabled(reason != nil)
         }
     }
+
+    private func talkLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.callout.bold())
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 8)
+            .frame(width: 112, height: 44)
+    }
 }
+
+#if os(iOS)
+// Keep both groups intact if the optional whisper control makes the compact row too wide.
+private struct CompactVoiceControlsLayout: Layout {
+    private let spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let leading = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[1].sizeThatFits(.unspecified)
+        let rowWidth = leading.width + spacing + trailing.width
+        let width = max(proposal.width ?? rowWidth, leading.width, trailing.width)
+        let height = width >= rowWidth ? max(leading.height, trailing.height) : leading.height + spacing + trailing.height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let leading = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[1].sizeThatFits(.unspecified)
+        let fitsOneRow = bounds.width >= leading.width + spacing + trailing.width
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: fitsOneRow ? bounds.midY : bounds.minY + leading.height / 2),
+                          anchor: .leading, proposal: ProposedViewSize(leading))
+        subviews[1].place(at: CGPoint(x: bounds.maxX, y: fitsOneRow ? bounds.midY : bounds.maxY - trailing.height / 2),
+                          anchor: .trailing, proposal: ProposedViewSize(trailing))
+    }
+}
+#endif
 
 #if os(macOS)
 private struct MacVoicePlaybackVolumeControl: View {

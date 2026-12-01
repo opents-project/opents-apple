@@ -289,6 +289,19 @@ private struct MemberRow: View {
                     .help(Text(verbatim: group.name))
             }
             if member.iconId != 0 { ServerArtworkImage(source: .customIcon(member.iconId), size: 12) }
+            if member.isRecording {
+                Image(systemName: "record.circle.fill")
+                    .font(.caption2).foregroundStyle(.red)
+                    .accessibilityLabel("Recording")
+            }
+            if member.prioritySpeaker {
+                Label("Priority Speaker", systemImage: "speaker.wave.3.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help("Priority Speaker")
+            }
             if let request = member.talkPowerRequest {
                 Label("Talk Power Requested", systemImage: "hand.raised.fill")
                     .labelStyle(.iconOnly)
@@ -477,6 +490,12 @@ struct ServerMemberDetails: View {
                 }
                 avatarControls
                 LabeledContent("Channel", value: channel)
+                if member.isRecording {
+                    Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
+                }
+                if member.prioritySpeaker {
+                    Label("Priority Speaker", systemImage: "speaker.wave.3.fill")
+                }
                 if let away = member.awayMessage {
                     LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
                 }

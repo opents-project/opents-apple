@@ -50,6 +50,7 @@ struct ConnectedServerView: View {
     @State private var talkPowerRequestTarget: TalkPowerTarget?
     @State private var talkPowerChanging = false
     @State private var talkPowerError: TalkPowerFailure?
+    @State private var prioritySpeakerError: TalkPowerFailure?
     @State private var whisperTargets = WhisperTargetSelection()
     @State private var loadedWhisperAccount: ChatAccount?
     @State private var showingWhisperTargets = false
@@ -428,6 +429,13 @@ struct ConnectedServerView: View {
         } message: { error in
             Text(verbatim: error.userMessage)
         }
+        .alert("Couldn’t Change Priority Speaker", isPresented: Binding(get: { isSelectedConnection && prioritySpeakerError != nil }, set: { visible in
+            if !visible { prioritySpeakerError = nil }
+        }), presenting: prioritySpeakerError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { error in
+            Text(verbatim: error.userMessage)
+        }
         .sheet(isPresented: $showingWhisperTargets) {
             if let account = whisperAccount, loadedWhisperAccount == account {
                 WhisperTargetsView(selection: Binding(
@@ -457,6 +465,7 @@ struct ConnectedServerView: View {
         .onChange(of: model.chatAccount) { _, _ in showingWhisperHistory = false }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
             showingWhisperTargets = false
+            prioritySpeakerError = nil
         }
         .sheet(item: $editorTarget) { target in
             ChannelManagementView(model: model, target: target)
@@ -907,6 +916,7 @@ struct ConnectedServerView: View {
                     }
                     contactActions(for: member, target: target)
                     memberTalkPowerAction(member, in: match.room)
+                    prioritySpeakerAction(member, in: match.room)
                     if !member.isSelf, member.databaseId != 0, let session = model.connectedSession {
                         Button("Report Member", systemImage: "flag") {
                             guard isSelectedConnection, model.connectedSession === session,
@@ -1609,6 +1619,25 @@ struct ConnectedServerView: View {
     private func isCurrentTalkPowerTarget(_ target: TalkPowerTarget) -> Bool {
         isSelectedConnection && model.connectedSession === target.session
             && model.generation == target.generation && model.currentChannel == target.channel
+    }
+
+    @ViewBuilder private func prioritySpeakerAction(_ member: RoomMember, in room: Room) -> some View {
+        if room.id == model.currentChannel, member.databaseId != 0, let uid = LocalContact.validUID(member.uid),
+           let session = model.connectedSession {
+            let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
+            let enabled = !member.prioritySpeaker
+            let title: LocalizedStringKey = enabled ? "Make Priority Speaker" : "Remove Priority Speaker"
+            Button(title, systemImage: enabled ? "speaker.wave.3" : "speaker.wave.1") {
+                Task {
+                    let failure = await changeTalkPower(
+                        .prioritySpeaker(clientId: member.clientId, databaseId: member.databaseId, uid: uid, enabled: enabled),
+                        in: target
+                    )
+                    if isCurrentTalkPowerTarget(target) { prioritySpeakerError = failure }
+                }
+            }
+            .disabled(talkPowerChanging || model.joining)
+        }
     }
 
     private var whisperControl: WhisperHoldButton? {

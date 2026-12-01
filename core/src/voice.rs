@@ -20,6 +20,7 @@ mod spatial_audio;
 pub const FRAME: usize = 960;
 const SPEAKING_HOLD: Duration = Duration::from_millis(750);
 const SPEAKING_RMS_THRESHOLD: f64 = 0.002;
+const PRIORITY_HOLD: Duration = Duration::from_millis(80);
 type IdentityUid = [u8; 20];
 const MAX_WHISPER_TARGETS: usize = 32;
 const WHISPER_ACTIVITY_LIMIT: usize = 100;
@@ -366,6 +367,15 @@ impl WhisperSpurt {
 }
 
 #[derive(Default)]
+struct Priority {
+    channel: Option<tsclientlib::ChannelId>,
+    remote: HashSet<(ClientId, u64)>,
+    local: bool,
+    gain: Option<f32>,
+    active_at: Option<Instant>,
+}
+
+#[derive(Default)]
 struct Playback {
     streams: HashMap<Source, (Option<IdentityUid>, Talker)>,
     blocked_uids: HashSet<IdentityUid>,
@@ -375,6 +385,7 @@ struct Playback {
     spatial_streams: HashMap<Source, spatial_audio::Stream>,
     arrivals: HashMap<Source, Arrival>,
     audible_at: HashMap<Source, Instant>,
+    priority: Priority,
     stats: VoiceDiagnostics,
     whisper_spurts: HashMap<Source, WhisperSpurt>,
 }
@@ -397,6 +408,7 @@ impl Playback {
 
     fn render(&mut self) -> Vec<f32> {
         let mut output = vec![0.0; FRAME * 2];
+        let mut ordinary = [0.0; FRAME * 2];
         let mut samples = [0.0; FRAME * 2];
         let now = Instant::now();
         self.streams.retain(|source, (_, talker)| {
@@ -414,15 +426,24 @@ impl Playback {
                 self.audible_at.insert(*source, now);
             }
             let mix = self.controls.get(&source.1).copied().unwrap_or_default();
+            let prioritized = !source.2 && self.priority.remote.contains(&(source.0, source.1));
+            if prioritized && audible && !mix.muted && mix.gain > 0.0 {
+                self.priority.active_at = Some(now);
+            }
+            let bus: &mut [f32] = if source.2 || prioritized {
+                &mut output
+            } else {
+                &mut ordinary
+            };
             if let Some((_, parameters)) = self.spatial_positions.get(&source.1) {
                 if !mix.muted {
                     self.spatial_streams
                         .entry(*source)
                         .or_default()
-                        .add_to(pcm, &mut output, *parameters, mix.gain);
+                        .add_to(pcm, bus, *parameters, mix.gain);
                 }
             } else {
-                mix.add_to(pcm, &mut output);
+                mix.add_to(pcm, bus);
             }
             if talker.finished() {
                 self.arrivals.remove(source);
@@ -434,8 +455,14 @@ impl Playback {
         });
         self.audible_at
             .retain(|_, at| now.saturating_duration_since(*at) < SPEAKING_HOLD);
-        for sample in &mut output {
-            *sample = sample.clamp(-1.0, 1.0);
+        let dim = self
+            .priority
+            .active_at
+            .filter(|at| now.saturating_duration_since(*at) < PRIORITY_HOLD)
+            .and(self.priority.gain)
+            .unwrap_or(1.0);
+        for (sample, ordinary) in output.iter_mut().zip(ordinary) {
+            *sample = (*sample + ordinary * dim).clamp(-1.0, 1.0);
         }
         output
     }
@@ -790,10 +817,47 @@ impl Voice {
         }
     }
 
-    pub(crate) fn audio_sent(&self) {
+    pub(crate) fn audio_sent(&self, channel: bool) {
         self.tx_sent.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         *self.last_tx_at.lock().unwrap() = Some(now);
+        if channel {
+            let mut playback = self.playback.lock().unwrap();
+            if playback.priority.local {
+                playback.priority.active_at = Some(now);
+            }
+        }
+    }
+
+    pub(crate) fn sync_priority_speakers(
+        &self,
+        book: &data::Connection,
+        channel: Option<tsclientlib::ChannelId>,
+    ) {
+        let mut playback = self.playback.lock().unwrap();
+        let local = book
+            .clients
+            .get(&book.own_client)
+            .is_some_and(|me| me.is_priority_speaker);
+        let remote: HashSet<_> = book
+            .clients
+            .values()
+            .filter(|client| {
+                client.id != book.own_client
+                    && Some(client.channel) == channel
+                    && client.is_priority_speaker
+            })
+            .map(|client| (client.id, client.database_id.0))
+            .collect();
+        let priority = &mut playback.priority;
+        if priority.channel != channel || priority.local != local || priority.remote != remote {
+            priority.active_at = None;
+        }
+        priority.channel = channel;
+        priority.local = local;
+        priority.remote = remote;
+        let dim = book.server.priority_speaker_dimm_modificator;
+        priority.gain = dim.is_finite().then(|| 10.0f32.powf(dim.min(0.0) / 20.0));
     }
 }
 
@@ -828,6 +892,7 @@ impl Voice {
             playback.audible_at.clear();
             playback.spatial_streams.clear();
             playback.whisper_spurts.clear();
+            playback.priority.active_at = None;
         }
     }
 
@@ -1388,7 +1453,7 @@ mod tests {
         assert!(!voice.member_is_speaking(8, 11));
 
         assert!(!voice.is_locally_speaking());
-        voice.audio_sent();
+        voice.audio_sent(true);
         assert!(voice.is_locally_speaking());
         assert!(!voice
             .is_locally_speaking_at(Instant::now() + SPEAKING_HOLD + Duration::from_millis(1)));
@@ -1665,6 +1730,71 @@ mod tests {
             packet(&mut io),
             Some(tsproto_packets::packets::PacketType::Voice)
         );
+    }
+
+    #[test]
+    fn priority_attenuates_ordinary_audio_without_ducking_whispers() {
+        let mixed = Voice::pair().voice;
+        let ordinary = Voice::pair().voice;
+        let priority = Voice::pair().voice;
+        let whisper = Voice::pair().voice;
+        for voice in [&mixed, &ordinary, &priority, &whisper] {
+            voice.set_devices(false, true, false, false);
+        }
+        let dim = 0.125;
+        {
+            let mut playback = mixed.playback.lock().unwrap();
+            playback.priority.remote.insert((ClientId(2), 2));
+            playback.priority.gain = Some(dim);
+        }
+        let (ordinary_encoder, priority_encoder, whisper_encoder) =
+            (encoder().unwrap(), encoder().unwrap(), encoder().unwrap());
+        for id in 0..8 {
+            let tone = |encoder: &Encoder, from: u16, hz: f32| {
+                let samples: Vec<_> = (0..FRAME)
+                    .map(|i| {
+                        let t = (usize::from(id) * FRAME + i) as f32 / 48000.0;
+                        (t * std::f32::consts::TAU * hz).sin() * 0.22
+                    })
+                    .collect();
+                pcm_packet(encoder, id, from, &samples)
+            };
+            let normal = tone(&ordinary_encoder, 1, 440.0);
+            let special = tone(&priority_encoder, 2, 660.0);
+            let whispered = tone(&whisper_encoder, 3, 880.0);
+            let normal_packet = InAudioBuf::try_new(Direction::S2C, whispered).unwrap();
+            let whispered = OutAudio::new(&AudioData::S2CWhisper {
+                id,
+                from: 3,
+                codec: CodecType::OpusVoice,
+                data: normal_packet.data().data().data(),
+            })
+            .into_vec();
+            deliver(&mixed, normal.clone(), 1);
+            deliver(&mixed, special.clone(), 2);
+            deliver(&mixed, whispered.clone(), 3);
+            deliver(&ordinary, normal, 1);
+            deliver(&priority, special, 2);
+            deliver(&whisper, whispered, 3);
+        }
+        let mut compared = 0;
+        for _ in 0..8 {
+            let mixed = mixed.playback_frame();
+            let ordinary = ordinary.playback_frame();
+            let priority = priority.playback_frame();
+            let whisper = whisper.playback_frame();
+            if channel_rms(&priority, 0) <= SPEAKING_RMS_THRESHOLD {
+                continue;
+            }
+            compared += 1;
+            for (((actual, normal), priority), whisper) in
+                mixed.iter().zip(ordinary).zip(priority).zip(whisper)
+            {
+                let expected = (normal * dim + priority + whisper).clamp(-1.0, 1.0);
+                assert!((actual - expected).abs() < 0.00001);
+            }
+        }
+        assert!(compared > 2);
     }
 
     #[test]
