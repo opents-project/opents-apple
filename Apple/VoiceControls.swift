@@ -65,28 +65,43 @@ struct VoiceMenu: View {
     }
 }
 
-struct DeviceButtons: View {
+#if os(iOS)
+private struct VoiceControlIcon: View {
+    let title: Text
+    let symbol: String
+    var color: Color = .primary
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 24, height: 24)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel(title)
+    }
+}
+
+private struct DeviceButtons: View {
     @ObservedObject var audio: VoiceAudio
-    var minimumSize: CGFloat = 44
 
     var body: some View {
         Group {
             Button {
                 Task { await audio.setMicrophone(!audio.microphone) }
             } label: {
-                Label(audio.microphone ? "Mute Microphone" : "Enable Microphone",
-                      systemImage: audio.microphone ? "mic.fill" : "mic.slash")
-                    .frame(minWidth: minimumSize, minHeight: minimumSize)
+                VoiceControlIcon(title: Text(audio.microphone ? "Mute Microphone" : "Enable Microphone"),
+                                 symbol: audio.microphone ? "mic.fill" : "mic.slash", color: .accentColor)
             }
             Button(action: audio.toggleOutput) {
-                Label(audio.output ? "Mute Output" : "Enable Output",
-                      systemImage: audio.output ? "speaker.wave.2.fill" : "speaker.slash")
-                    .frame(minWidth: minimumSize, minHeight: minimumSize)
+                VoiceControlIcon(title: Text(audio.output ? "Mute Output" : "Enable Output"),
+                                 symbol: audio.output ? "speaker.wave.2.fill" : "speaker.slash", color: .accentColor)
             }
         }
         .disabled(audio.voice == nil)
     }
 }
+#endif
 
 struct VoiceControls: View {
     @ObservedObject var model: ServerModel
@@ -228,7 +243,7 @@ struct VoiceControls: View {
     #if os(iOS)
     private var compactControls: some View {
         CompactVoiceControlsLayout {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 channelRevealButton
                 audioControls
             }
@@ -241,10 +256,7 @@ struct VoiceControls: View {
 
     private var channelRevealButton: some View {
         Button(action: revealChannel) {
-            Label(model.currentRoom?.name ?? model.server, systemImage: "person.wave.2")
-                .labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            VoiceControlIcon(title: Text(verbatim: model.currentRoom?.name ?? model.server), symbol: "person.wave.2")
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: model.currentRoom?.name ?? model.server))
@@ -280,13 +292,15 @@ struct VoiceControls: View {
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }
         } label: {
+            #if os(iOS)
+            VoiceControlIcon(title: Text(audio.recordingActive ? "Recording" : "Audio"),
+                             symbol: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3",
+                             color: audio.recordingActive ? .red : .primary)
+            #else
             Label(audio.recordingActive ? "Recording" : "Audio",
                   systemImage: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3")
                 .foregroundStyle(audio.recordingActive ? Color.red : Color.primary)
-                #if os(iOS)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                #endif
+            #endif
         }
         .labelStyle(.iconOnly)
         .fixedSize()
