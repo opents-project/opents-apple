@@ -27,6 +27,7 @@ pub struct RemoteChannelFile {
     pub name: String,
     pub size: u64,
     pub directory: bool,
+    pub modified_at: i64,
 }
 #[derive(uniffi::Record)]
 pub struct ChannelFileResult {
@@ -92,6 +93,7 @@ enum Operation {
 #[derive(Clone)]
 struct DownloadTarget {
     path: PathBuf,
+    expected_size: Option<u64>,
     maximum_size: Option<u64>,
 }
 
@@ -99,6 +101,7 @@ impl DownloadTarget {
     fn fresh(path: PathBuf) -> Self {
         Self {
             path,
+            expected_size: None,
             maximum_size: None,
         }
     }
@@ -202,6 +205,22 @@ impl ChannelFileJob {
         )
         .await
     }
+    pub async fn download_resuming(
+        &self,
+        path: String,
+        destination: String,
+        expected_size: u64,
+    ) -> ChannelFileResult {
+        self.request(
+            path,
+            Operation::Download(DownloadTarget {
+                path: destination.into(),
+                expected_size: Some(expected_size),
+                maximum_size: None,
+            }),
+        )
+        .await
+    }
 
     pub async fn download_server_icon(&self, icon_id: u32, destination: String) -> ChannelFileResult {
         if self.channel != 0 || icon_id == 0 {
@@ -286,6 +305,7 @@ impl ChannelFileJob {
             path,
             Operation::Download(DownloadTarget {
                 path: destination.into(),
+                expected_size: None,
                 maximum_size: Some(maximum_size),
             }),
         )
@@ -333,7 +353,7 @@ impl Worker {
         if self
             .active
             .as_ref()
-            .is_some_and(|a| *a.request.cancel.borrow())
+            .is_some_and(|a| *a.request.cancel.borrow() && !a.copying_download())
         {
             self.abandon_list();
             self.finish(Err("Cancelled".into()));
@@ -535,12 +555,13 @@ impl Worker {
         let Some(a) = &mut self.active else {
             return pending().await;
         };
+        let copying_download = a.copying_download();
         let cancel = async {
             let _ = a.request.cancel.wait_for(|cancelled| *cancelled).await;
         };
         let result = tokio::select! {
             biased;
-            _ = cancel => Err(io::Error::other("Cancelled")),
+            _ = cancel, if !copying_download => Err(io::Error::other("Cancelled")),
             _ = tokio::time::sleep_until(a.deadline), if a.copy.is_none() =>
                 Err(io::Error::other("File request timed out")),
             res = async { a.copy.as_mut().unwrap().await }, if a.copy.is_some() =>
@@ -607,6 +628,7 @@ impl Worker {
                                 name: row.name.clone(),
                                 size: row.size,
                                 directory: !row.is_file,
+                                modified_at: row.date_time.unix_timestamp(),
                             },
                         );
                     }
@@ -673,9 +695,17 @@ impl Worker {
                     let target = target.clone();
                     let progress = a.request.progress.clone();
                     let interrupted = a.interrupted.subscribe();
+                    let cancel = a.request.cancel.clone();
                     a.copy = Some(tokio::spawn(async move {
-                        copy_download(target, result.stream, result.size, &progress, interrupted)
-                            .await
+                        copy_download(
+                            target,
+                            result.stream,
+                            result.size,
+                            &progress,
+                            interrupted,
+                            cancel,
+                        )
+                        .await
                     }));
                 }
             }
@@ -684,6 +714,13 @@ impl Worker {
         None
     }
 }
+
+impl Active {
+    fn copying_download(&self) -> bool {
+        self.copy.is_some() && matches!(self.request.op, Operation::Download(_))
+    }
+}
+
 #[derive(Debug)]
 struct DownloadInterrupted;
 
@@ -700,24 +737,47 @@ async fn copy_download(
     size: u64,
     progress: &Progress,
     mut interrupted: watch::Receiver<bool>,
+    mut cancel: watch::Receiver<bool>,
 ) -> io::Result<()> {
     if target.maximum_size.is_some_and(|maximum| size == 0 || size > maximum) {
         return Err(io::Error::other("Server image has an invalid size"));
     }
-    let offset = progress.bytes.load(Ordering::Relaxed);
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(!progress.download_created.load(Ordering::Relaxed))
-        .open(&target.path)
-        .await?;
-    progress.download_created.store(true, Ordering::Relaxed);
-    if file.metadata().await?.len() != offset {
-        return Err(io::Error::other("Local partial download changed"));
-    }
-    if offset > 0 && size != progress.total.load(Ordering::Relaxed) {
+    if target
+        .expected_size
+        .is_some_and(|expected| expected != size)
+    {
         return Err(io::Error::other("Remote file changed during download"));
     }
+    let opened_before = progress.download_created.load(Ordering::Relaxed);
+    let mut options = File::options();
+    options.read(true).write(true);
+    let mut file = match options.create_new(!opened_before).open(&target.path).await {
+        Err(error)
+            if !opened_before
+                && target.expected_size.is_some()
+                && error.kind() == io::ErrorKind::AlreadyExists =>
+        {
+            if !tokio::fs::symlink_metadata(&target.path).await?.is_file() {
+                return Err(io::Error::other("Local partial download changed"));
+            }
+            options.create_new(false).open(&target.path).await?
+        }
+        result => result?,
+    };
+    let length = file.metadata().await?.len();
+    let offset = if !opened_before && target.expected_size.is_some() {
+        length
+    } else {
+        progress.bytes.load(Ordering::Relaxed)
+    };
+    progress.download_created.store(true, Ordering::Relaxed);
+    if length != offset || offset > size {
+        return Err(io::Error::other("Local partial download changed"));
+    }
+    if opened_before && offset > 0 && size != progress.total.load(Ordering::Relaxed) {
+        return Err(io::Error::other("Remote file changed during download"));
+    }
+    progress.bytes.store(offset, Ordering::Relaxed);
     progress.total.store(size, Ordering::Relaxed);
 
     // TS3 does not give an immutable version token or digest for a seek.
@@ -730,6 +790,7 @@ async fn copy_download(
         let count = (boundary - position).min(bytes.len() as u64) as usize;
         let read = tokio::select! {
             biased;
+            _ = cancel.wait_for(|value| *value) => Err(io::Error::other("Cancelled")),
             _ = interrupted.wait_for(|value| *value) => Err(io::Error::other(DownloadInterrupted)),
             result = timeout(Duration::from_secs(30), stream.read(&mut bytes[..count])) => {
                 match result {
@@ -757,7 +818,11 @@ async fn copy_download(
         }
         position += count as u64;
     }
-    timeout(Duration::from_secs(30), file.shutdown()).await?
+    timeout(Duration::from_secs(30), file.shutdown()).await??;
+    if target.expected_size.is_some() {
+        file.sync_all().await?;
+    }
+    Ok(())
 }
 
 // TeamSpeak sends the completion on the control connection independently of
@@ -924,6 +989,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_job_resumes_only_a_matching_on_disk_prefix() {
+        let temp =
+            std::env::temp_dir().join(format!("opents-persistent-download-{}", std::process::id()));
+        std::fs::create_dir(&temp).unwrap();
+        let target = |name| DownloadTarget {
+            path: temp.join(name),
+            expected_size: Some(6),
+            maximum_size: None,
+        };
+        let (_interrupt, interrupted) = watch::channel(false);
+        let (_cancel, cancelled) = watch::channel(false);
+
+        for (name, existing, size, expected) in [
+            ("match", &b"abc"[..], 6, None),
+            (
+                "wrong-prefix",
+                &b"acc"[..],
+                6,
+                Some("Remote file changed during download"),
+            ),
+            (
+                "wrong-size",
+                &b"abc"[..],
+                7,
+                Some("Remote file changed during download"),
+            ),
+            (
+                "bad-length",
+                &b"toolong"[..],
+                6,
+                Some("Local partial download changed"),
+            ),
+        ] {
+            let target = target(name);
+            let path = target.path.clone();
+            std::fs::write(&path, existing).unwrap();
+            let progress = Progress::default();
+            let result = copy_download(
+                target,
+                &b"abcdef"[..],
+                size,
+                &progress,
+                interrupted.clone(),
+                cancelled.clone(),
+            )
+            .await;
+            assert_eq!(
+                result.as_ref().err().map(ToString::to_string).as_deref(),
+                expected
+            );
+            if expected.is_none() {
+                assert_eq!(std::fs::read(&path).unwrap(), b"abcdef");
+                assert_eq!(progress.bytes.load(Ordering::Relaxed), 6);
+            } else {
+                assert_eq!(std::fs::read(&path).unwrap(), existing);
+            }
+        }
+
+        let target = target("cancelled");
+        std::fs::write(&target.path, b"abc").unwrap();
+        let path = target.path.clone();
+        let (_cancel, cancelled) = watch::channel(true);
+        let result = copy_download(
+            target,
+            &b"abcdef"[..],
+            6,
+            &Progress::default(),
+            interrupted,
+            cancelled,
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "Cancelled");
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[tokio::test]
     async fn stale_job_cannot_submit_to_a_reconnected_session() {
         let (sender, mut requests) = mpsc::channel(1);
         let stale = job(3, String::new(), 4, sender);
@@ -981,6 +1123,7 @@ mod tests {
         let rows = rx.await.unwrap().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].name.as_str(), rows[0].size), ("one", 120));
+        assert_eq!(rows[0].modified_at, 101);
         assert!(rows[1].directory);
     }
 

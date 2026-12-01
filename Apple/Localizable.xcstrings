@@ -760,6 +760,127 @@
         }
       }
     },
+    "Server Transfer Quota": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器传输配额"
+          }
+        }
+      }
+    },
+    "This Month’s Downloads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本月下载量"
+          }
+        }
+      }
+    },
+    "This Month’s Uploads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本月上传量"
+          }
+        }
+      }
+    },
+    "%@ of %@ MiB": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ / %2$@ MiB"
+          }
+        }
+      }
+    },
+    "%@ used · Unlimited": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用 %@ · 无上限"
+          }
+        }
+      }
+    },
+    "The server did not return a transfer quota.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未返回传输配额。"
+          }
+        }
+      }
+    },
+    "Download Can Be Resumed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可继续下载"
+          }
+        }
+      }
+    },
+    "Ready to Save": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以保存"
+          }
+        }
+      }
+    },
+    "Saved Download Needs Attention": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存的下载需处理"
+          }
+        }
+      }
+    },
+    "Discard Saved Download": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "丢弃保存的下载"
+          }
+        }
+      }
+    },
+    "The saved download does not match this file. Discard it to start over.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存的下载与当前文件不符。请丢弃后重新下载。"
+          }
+        }
+      }
+    },
     "Server Properties": {
       "extractionState": "manual",
       "localizations": {

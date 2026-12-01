@@ -113,6 +113,15 @@ pub struct ServerProperties {
     pub name: String,
     pub welcome_message: String,
     pub max_clients: u16,
+    pub file_quota: Option<ServerFileQuota>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ServerFileQuota {
+    pub downloaded_this_month: u64,
+    pub uploaded_this_month: u64,
+    pub download_limit_mib: Option<u64>,
+    pub upload_limit_mib: Option<u64>,
 }
 
 #[derive(uniffi::Record)]
@@ -2049,6 +2058,16 @@ impl Pending {
                         name: book.server.name.clone(),
                         welcome_message: book.server.welcome_message.clone(),
                         max_clients: book.server.max_clients,
+                        file_quota: book.server.optional_data.as_ref().map(|data| {
+                            ServerFileQuota {
+                                downloaded_this_month: data.bytes_downloaded_month,
+                                uploaded_this_month: data.bytes_uploaded_month,
+                                download_limit_mib: (data.download_quota != u64::MAX)
+                                    .then_some(data.download_quota),
+                                upload_limit_mib: (data.upload_quota != u64::MAX)
+                                    .then_some(data.upload_quota),
+                            }
+                        }),
                     }),
                     _ => {
                         response.error = Some("The server did not return its properties.".into());

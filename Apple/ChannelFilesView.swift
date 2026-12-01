@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 private extension RemoteChannelFile {
     var wireName: Data { Data(name.utf8) }
+    var downloadVersion: ChannelDownloadStore.Version { .init(size: size, modifiedAt: modifiedAt) }
 }
 
 struct ChannelFilesView: View {
@@ -19,12 +20,17 @@ struct ChannelFilesView: View {
     @State private var listed = false
     @State private var picking = false
     @State private var exporting = false
-    @State private var staged: URL?
+    @State private var staged: ChannelDownloadStore.Lease?
     @State private var editingName = false
     @State private var confirmingDeletion = false
     @State private var selectedEntry: RemoteChannelFile?
     @State private var newName = ""
     @State private var mutating = false
+    @State private var savedDownloads: [Data: ChannelDownloadStore.State] = [:]
+    @State private var showsQuota = false
+    @State private var quota: ServerFileQuota?
+    @State private var quotaError: String?
+    @State private var quotaRequest: UUID?
 
     var body: some View {
         NavigationStack {
@@ -49,42 +55,13 @@ struct ChannelFilesView: View {
                             refresh()
                         }.disabled(job != nil || !online)
                     }
-                    ForEach(entries, id: \.wireName) { item in
-                        Button {
-                            if item.directory {
-                                parts.append(item.name)
-                                refresh()
-                            } else {
-                                download(item.name)
-                            }
-                        } label: {
-                            HStack {
-                                Label(item.name, systemImage: item.directory ? "folder" : "arrow.down.doc")
-                                Spacer()
-                                if !item.directory {
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: item.size), countStyle: .file))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .disabled(job != nil || !online)
-                        .contextMenu {
-                            Button("Rename", systemImage: "pencil") {
-                                selectedEntry = item
-                                newName = item.name
-                                editingName = true
-                            }
-                            .disabled(job != nil || !online)
-                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                selectedEntry = item
-                                confirmingDeletion = true
-                            }
-                            .disabled(job != nil || !online)
-                        }
-                    }
+                    ForEach(entries, id: \.wireName) { fileRow($0) }
                     if listed && entries.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
                 } header: { Text(verbatim: room.name + "  /" + parts.joined(separator: "/")) }
                 .disabled(!online)
+                Section {
+                    DisclosureGroup("Server Transfer Quota", isExpanded: $showsQuota) { quotaRows }
+                }
                 if !online { Text("Reconnecting…").foregroundStyle(.secondary) }
                 if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }
                 if let job {
@@ -129,7 +106,10 @@ struct ChannelFilesView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        refresh()
+                        if showsQuota { refreshQuota() }
+                    }
                         .disabled(job != nil || !online)
                 }
             }
@@ -138,32 +118,147 @@ struct ChannelFilesView: View {
         .frame(minWidth: 430, minHeight: 320)
         #endif
         .onAppear { if !room.passwordRequired { refresh() } }
+        .onChange(of: showsQuota) { _, expanded in
+            if expanded { refreshQuota() }
+        }
         .onChange(of: online) { _, online in
             if !online {
                 editingName = false
                 confirmingDeletion = false
                 picking = false
+                quota = nil
+                quotaError = nil
+                quotaRequest = nil
+            } else if showsQuota {
+                refreshQuota()
             }
         }
         .onDisappear {
             job?.cancel()
             job = nil
             mutating = false
-            clearStage()
+            staged = nil
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
             guard isCurrent() else { return }
             do { upload(try result.get()) } catch { self.error = error.localizedDescription }
         }
-        .fileMover(isPresented: $exporting, file: staged) { result in
-            if isCurrent(), case .failure(let failure) = result { error = failure.localizedDescription }
-            clearStage()
-        } onCancellation: { clearStage() }
+        .fileMover(isPresented: $exporting, file: staged?.file) { result in
+            if isCurrent() {
+                do {
+                    let destination = try result.get()
+                    if let staged, destination.standardizedFileURL != staged.file.standardizedFileURL {
+                        try staged.discard()
+                    }
+                } catch {
+                    self.error = error.localizedDescription
+                }
+            }
+            staged = nil
+            updateSavedDownloads()
+        } onCancellation: { staged = nil }
     }
 
-    private func clearStage() {
-        if let staged { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
-        staged = nil
+    private func fileRow(_ item: RemoteChannelFile) -> some View {
+        let saved = savedDownloads[item.wireName] ?? .none
+        return Button {
+            if item.directory {
+                parts.append(item.name)
+                refresh()
+            } else {
+                download(item)
+            }
+        } label: {
+            HStack {
+                Label {
+                    VStack(alignment: .leading) {
+                        Text(verbatim: item.name)
+                        switch saved {
+                        case .none: EmptyView()
+                        case .partial: Text("Download Can Be Resumed").font(.caption).foregroundStyle(.secondary)
+                        case .complete: Text("Ready to Save").font(.caption).foregroundStyle(.secondary)
+                        case .changed: Text("Saved Download Needs Attention").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: item.directory ? "folder" : "arrow.down.doc")
+                }
+                Spacer()
+                if !item.directory {
+                    Text(byteCount(item.size)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(job != nil || staged != nil || !online)
+        .contextMenu {
+            Button("Rename", systemImage: "pencil") {
+                selectedEntry = item
+                newName = item.name
+                editingName = true
+            }
+            .disabled(job != nil || !online)
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                selectedEntry = item
+                confirmingDeletion = true
+            }
+            .disabled(job != nil || !online)
+            if saved != .none {
+                Button("Discard Saved Download", systemImage: "xmark.circle", role: .destructive) {
+                    discardDownload(item)
+                }
+                .disabled(job != nil || staged != nil || !online)
+            }
+        }
+    }
+
+    @ViewBuilder private var quotaRows: some View {
+        if let quota {
+            LabeledContent("This Month’s Downloads") {
+                quotaValue(used: quota.downloadedThisMonth, limit: quota.downloadLimitMib)
+            }
+            LabeledContent("This Month’s Uploads") {
+                quotaValue(used: quota.uploadedThisMonth, limit: quota.uploadLimitMib)
+            }
+        } else if let quotaError {
+            Text(verbatim: quotaError).foregroundStyle(.secondary)
+        } else if quotaRequest != nil {
+            ProgressView().controlSize(.small)
+        } else if !online {
+            Text("Reconnecting…").foregroundStyle(.secondary)
+        }
+    }
+
+    private func quotaValue(used: UInt64, limit: UInt64?) -> some View {
+        let usage = byteCount(used)
+        return Group {
+            if let limit {
+                Text("\(usage) of \(limit, format: .number) MiB")
+            } else {
+                Text("\(usage) used · Unlimited")
+            }
+        }
+        .monospacedDigit()
+    }
+
+    private func byteCount(_ size: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: size), countStyle: .file)
+    }
+
+    private func refreshQuota() {
+        let snapshot = session.snapshot()
+        guard online, isCurrent(), !snapshot.reconnecting, !snapshot.server.isEmpty, quotaRequest == nil else { return }
+        let request = UUID()
+        quotaRequest = request
+        quota = nil
+        quotaError = nil
+        Task {
+            let result = await session.readServerProperties(generation: snapshot.audioGeneration)
+            guard quotaRequest == request else { return }
+            quotaRequest = nil
+            guard isCurrent(), session.snapshot().audioGeneration == snapshot.audioGeneration else { return }
+            quota = result.properties?.fileQuota
+            quotaError = result.error ?? (quota == nil ? String(localized: "The server did not return a transfer quota.") : nil)
+        }
     }
 
     private func path(_ leaf: String? = nil) -> String {
@@ -221,6 +316,7 @@ struct ChannelFilesView: View {
                 if $0.directory != $1.directory { return $0.directory }
                 return $0.name.localizedStandardCompare($1.name) == .orderedAscending
             }
+            updateSavedDownloads()
         }
     }
 
@@ -237,28 +333,61 @@ struct ChannelFilesView: View {
         }
     }
 
-    private func download(_ name: String) {
-        guard let next = begin() else { return }
-        let remote = path(name)
+    private func downloadStore() -> ChannelDownloadStore? {
+        let snapshot = session.snapshot()
+        guard let serverKey = snapshot.serverKey, !snapshot.identityUid.isEmpty else { return nil }
+        return ChannelDownloadStore(server: serverKey, identity: snapshot.identityUid, channel: room.id)
+    }
+
+    private func updateSavedDownloads() {
+        guard isCurrent(), let store = downloadStore() else { return }
+        let states = entries.filter { !$0.directory }.map { item in
+            (item.wireName, store.state(for: path(item.name), name: item.name, version: item.downloadVersion))
+        }
+        savedDownloads = Dictionary(states, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func discardDownload(_ item: RemoteChannelFile) {
+        guard isCurrent(), let store = downloadStore() else { return }
+        do {
+            try store.acquire(for: path(item.name), name: item.name).discard()
+            updateSavedDownloads()
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func download(_ item: RemoteChannelFile) {
+        guard let store = downloadStore(), let next = begin() else { return }
+        let remote = path(item.name)
+        let version = item.downloadVersion
         Task {
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let file = directory.appendingPathComponent(name)
             do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                let result = await next.download(path: remote, destination: file.path)
-                if job === next && isCurrent() && result.error == nil {
-                    staged = file
+                let transfer = try store.acquire(for: remote, name: item.name)
+                switch transfer.state(for: version) {
+                case .changed:
+                    error = String(localized: "The saved download does not match this file. Discard it to start over.")
+                case .complete:
+                    staged = transfer
                     exporting = true
-                } else {
-                    try? FileManager.default.removeItem(at: directory)
+                case .partial, .none:
+                    try transfer.writeReceipt(for: version, complete: false)
+                    let result = await next.downloadResuming(path: remote, destination: transfer.file.path, expectedSize: item.size)
+                    if result.error == nil { try transfer.writeReceipt(for: version, complete: true) }
+                    guard job === next, isCurrent() else { return }
+                    error = result.error
+                    if result.error == nil {
+                        staged = transfer
+                        exporting = true
+                    }
                 }
-                guard job === next, isCurrent() else { return }
-                error = result.error
             } catch {
                 guard job === next, isCurrent() else { return }
                 self.error = error.localizedDescription
             }
             job = nil
+            updateSavedDownloads()
         }
     }
 }

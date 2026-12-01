@@ -106,7 +106,7 @@ struct ServerPropertiesView: View {
         busy = false
         guard isCurrent() else { return }
         if failure == nil {
-            self.baseline = ServerProperties(name: patch.name ?? baseline.name, welcomeMessage: welcome, maxClients: maxClients)
+            self.baseline = ServerProperties(name: patch.name ?? baseline.name, welcomeMessage: welcome, maxClients: maxClients, fileQuota: baseline.fileQuota)
         }
         await refresh()
         guard isCurrent() else { return }

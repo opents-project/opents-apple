@@ -132,7 +132,7 @@ async fn reads_and_edits_only_the_requested_properties() {
     query(&mut stream, "use sid=1");
     query(
         &mut stream,
-        r"serveredit virtualserver_name=Property-QA virtualserver_welcomemessage=Before\sQA virtualserver_maxclients=32",
+        r"serveredit virtualserver_name=Property-QA virtualserver_welcomemessage=Before\sQA virtualserver_maxclients=32 virtualserver_download_quota=256 virtualserver_upload_quota=128",
     );
 
     let actor = Session::new(
@@ -184,6 +184,11 @@ async fn reads_and_edits_only_the_requested_properties() {
     assert_eq!(initial.name, "Property-QA");
     assert_eq!(initial.welcome_message, "Before QA");
     assert_eq!(initial.max_clients, 32);
+    let quota = initial.file_quota.expect("transfer quota");
+    assert_eq!(quota.download_limit_mib, Some(256));
+    assert_eq!(quota.upload_limit_mib, Some(128));
+    assert_eq!(quota.downloaded_this_month, 0);
+    assert_eq!(quota.uploaded_this_month, 0);
     assert_eq!(
         actor
             .edit_server_properties(rename(), generation + 1)
