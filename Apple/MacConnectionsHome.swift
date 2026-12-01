@@ -92,14 +92,16 @@ struct MacConnectionsHome: View {
             }
             .padding(22)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 12) {
                 Text("No connections yet").font(.title2.weight(.semibold))
                 Button("New Connection") { tabs.requestConnection() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 if let error = model.error { Text(verbatim: error).foregroundStyle(.red) }
             }
+            .multilineTextAlignment(.center)
             .padding(22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
