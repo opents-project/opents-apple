@@ -220,7 +220,7 @@ private struct MemberRow: View {
     let dragScope: MemberDragScope?
     let select: () -> Void
 
-    private let iconWidth: CGFloat = 16
+    private let iconWidth: CGFloat = 18
     private let summarySpacing: CGFloat = 5
 
     private var voice: Voice? { audio.voice }
@@ -232,9 +232,13 @@ private struct MemberRow: View {
 
     private var nameAndStatus: some View {
         let muted = !member.isSelf && voice?.speakerMix(databaseId: member.databaseId).muted == true
+        let speaking = !muted && member.awayMessage == nil && isSpeaking
         let icon: String
         let label: LocalizedStringKey?
-        if member.isSelf {
+        if speaking {
+            icon = "waveform.circle.fill"
+            label = "Speaking"
+        } else if member.isSelf {
             icon = "person.crop.circle.fill"
             label = "You"
         } else if contact == .blocked {
@@ -247,12 +251,15 @@ private struct MemberRow: View {
             icon = "speaker.slash"
             label = "Muted locally"
         } else {
-            icon = "person"
+            icon = "person.crop.circle"
             label = nil
         }
         return HStack(spacing: summarySpacing) {
             Image(systemName: icon)
-                .frame(width: iconWidth)
+                .font(.system(size: 14, weight: .medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(speaking ? Color.green : Color.secondary)
+                .frame(width: iconWidth, height: iconWidth)
                 .accessibilityLabel(Text(label ?? ""))
                 .accessibilityHidden(label == nil)
             Text(verbatim: member.name)
@@ -273,20 +280,6 @@ private struct MemberRow: View {
                     .fixedSize()
                     .help(awayMessage.isEmpty ? Text("Away") : Text(verbatim: awayMessage))
                     .accessibilityValue(Text(verbatim: awayMessage))
-            } else if isSpeaking {
-                Label("Speaking", systemImage: "waveform")
-                    .labelStyle(.iconOnly)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.green)
-                    .fixedSize()
-            }
-            ForEach(member.serverGroups.filter { $0.iconId != 0 }.prefix(3), id: \.id) { group in
-                ServerArtworkImage(source: group.badgeSource, size: 12, fallback: group.builtInBadge)
-                    .help(Text(verbatim: group.name))
-            }
-            if let group = member.channelGroup, group.iconId != 0 {
-                ServerArtworkImage(source: group.badgeSource, size: 12, fallback: group.builtInBadge)
-                    .help(Text(verbatim: group.name))
             }
             if member.iconId != 0 { ServerArtworkImage(source: .customIcon(member.iconId), size: 12) }
             if member.isRecording {
@@ -326,8 +319,23 @@ private struct MemberRow: View {
                     .help(Text("Microphone off"))
                     .accessibilityLabel(Text("Microphone off"))
             }
+            Spacer(minLength: 0)
+            groupBadges
         }
         .lineLimit(1)
+    }
+
+    private var groupBadges: some View {
+        let serverGroups = member.serverGroups.filter { $0.iconId != 0 }
+        return HStack(spacing: 3) {
+            if !serverGroups.isEmpty {
+                MemberGroupBadge(groups: serverGroups, scope: "Server groups", letter: "S", color: .blue)
+            }
+            if let channelGroup = member.channelGroup, channelGroup.iconId != 0 {
+                MemberGroupBadge(groups: [channelGroup], scope: "Channel group", letter: "C", color: .purple)
+            }
+        }
+        .fixedSize()
     }
 
     var body: some View {
@@ -351,6 +359,31 @@ private struct MemberRow: View {
         }
         .frame(minHeight: 24)
         .contentShape(Rectangle())
+    }
+}
+
+private struct MemberGroupBadge: View {
+    let groups: [ListedGroup]
+    let scope: LocalizedStringKey
+    let letter: String
+    let color: Color
+
+    var body: some View {
+        let names = Text(verbatim: groups.map(\.name).joined(separator: ", "))
+        HStack(spacing: 2) {
+            Text(verbatim: letter)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(color)
+                .frame(width: 15, height: 15)
+                .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
+            ForEach(groups.filter { $0.badgeSource != nil }.prefix(3), id: \.id) { group in
+                ServerArtworkImage(source: group.badgeSource, size: 12)
+            }
+        }
+        .help(Text(scope) + Text(verbatim: " · ") + names)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(scope))
+        .accessibilityValue(names)
     }
 }
 
