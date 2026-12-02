@@ -251,8 +251,6 @@ private struct MemberRow: View {
         let awayMessage = member.awayMessage
         let awayReason = awayMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = awayMessage != nil || outputOff || microphoneOff
-        let contactIcon = contact == .blocked ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark"
-        let contactLabel: LocalizedStringKey = contact == .blocked ? "Blocked locally" : "Friend"
         let speaking = !hasStatus && !muted && isSpeaking
         let icon: String
         let label: LocalizedStringKey?
@@ -268,12 +266,6 @@ private struct MemberRow: View {
         } else if speaking {
             icon = "waveform.circle.fill"
             label = "Speaking"
-        } else if contact != nil {
-            icon = contactIcon
-            label = contactLabel
-        } else if muted {
-            icon = "speaker.slash"
-            label = "Muted locally"
         } else {
             icon = "person.crop.circle"
             label = nil
@@ -297,41 +289,41 @@ private struct MemberRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(1)
-            if let awayReason, !awayReason.isEmpty {
-                Text(verbatim: "[\(awayReason)]")
-                    .foregroundStyle(.secondary)
-                    .truncationMode(.tail)
-                    .accessibilityHidden(true)
-            }
-            if hasStatus && contact != nil {
-                Label(contactLabel, systemImage: contactIcon)
-                    .labelStyle(.iconOnly)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-            if muted && (awayMessage != nil || (!outputOff && (contact == .friend || microphoneOff))) {
-                Label("Muted locally", systemImage: "speaker.slash")
-                    .labelStyle(.iconOnly)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
             if member.iconId != 0 { ServerArtworkImage(source: .customIcon(member.iconId), size: 12) }
             if member.isRecording {
                 Image(systemName: "record.circle.fill")
                     .font(.caption2).foregroundStyle(.red)
                     .accessibilityLabel("Recording")
             }
+            if let awayReason, !awayReason.isEmpty {
+                Text(verbatim: "[\(awayReason)]")
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.tail)
+                    .accessibilityHidden(true)
+            }
             Spacer(minLength: 0)
-            trailingStatus
+            trailingStatus(mutedLocally: muted)
         }
         .lineLimit(1)
     }
 
-    private var trailingStatus: some View {
+    private func trailingStatus(mutedLocally: Bool) -> some View {
         let serverGroups = member.serverGroups.filter { $0.iconId != 0 }
         return HStack(spacing: 3) {
+            if let contact {
+                let label: LocalizedStringKey = contact == .blocked ? "Blocked locally" : "Friend"
+                let symbol = contact == .blocked ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark"
+                Label(label, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            if mutedLocally {
+                Label("Muted locally", systemImage: "speaker.slash")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             if member.isSelf {
                 Text("You").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
             }
