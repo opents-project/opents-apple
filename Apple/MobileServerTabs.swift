@@ -211,22 +211,25 @@ struct MobileServerConnectionMenu: View {
         let selected = tabs.selected
         let phone = UIDevice.current.userInterfaceIdiom == .phone || iconOnly
         Group {
-            if phone && tabs.showsConnectionSwitcher {
+            if iconOnly && tabs.showsConnectionSwitcher {
+                VerticalConnectionPopoverButton(
+                    isPresented: $showingConnections,
+                    connectionName: tabs.label(for: selected).title,
+                    content: connectionPopover,
+                )
+                .frame(width: 44, height: 44)
+            } else if phone && tabs.showsConnectionSwitcher {
                 Button { showingConnections = true } label: {
-                    if iconOnly {
-                        triggerLabel
-                    } else {
-                        triggerLabel
-                            .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .accessibilityLabel(Text(verbatim: tabs.label(for: selected).title))
-                    }
+                    triggerLabel
+                        .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel(Text(verbatim: tabs.label(for: selected).title))
                 }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showingConnections) {
-                        connectionPopover
-                            .presentationCompactAdaptation(.popover)
-                    }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showingConnections) {
+                    connectionPopover
+                        .presentationCompactAdaptation(.popover)
+                }
             } else {
                 nativeMenu(selected: selected, phone: phone)
             }
@@ -402,6 +405,77 @@ struct MobileServerConnectionMenu: View {
     private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
         let label = tabs.label(for: tab)
         return label.subtitle.map { "\(label.title) · \($0)" } ?? label.title
+    }
+}
+
+// The vertical toolbar hosts its items outside the content layout. Anchor
+// the popover to the actual UIKit control instead of a SwiftUI layout rect.
+private struct VerticalConnectionPopoverButton<Content: View>: UIViewRepresentable {
+    @Binding var isPresented: Bool
+    let connectionName: String
+    let content: Content
+
+    func makeCoordinator() -> Coordinator { Coordinator(isPresented: $isPresented) }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "server.rack"), for: .normal)
+        button.accessibilityLabel = String(localized: "Connections")
+        button.accessibilityIdentifier = "mobile-connection-switcher"
+        button.addAction(UIAction { [weak coordinator = context.coordinator] _ in
+            coordinator?.isPresented.wrappedValue = true
+        }, for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.accessibilityValue = connectionName
+        let coordinator = context.coordinator
+        coordinator.isPresented = $isPresented
+        if !isPresented {
+            coordinator.dismiss()
+            return
+        }
+        if let hosting = coordinator.hosting {
+            hosting.rootView = content
+            return
+        }
+        guard let window = button.window, let presenter = window.rootViewController else { return }
+        var top = presenter
+        while let next = top.presentedViewController { top = next }
+        let hosting = UIHostingController(rootView: content)
+        hosting.modalPresentationStyle = .popover
+        hosting.preferredContentSize = hosting.sizeThatFits(in: CGSize(width: 300, height: 380))
+        guard let popover = hosting.popoverPresentationController else { return }
+        popover.delegate = coordinator
+        popover.sourceView = button
+        popover.sourceRect = button.bounds
+        popover.permittedArrowDirections = .right
+        coordinator.hosting = hosting
+        top.present(hosting, animated: true)
+    }
+
+    static func dismantleUIView(_ uiView: UIButton, coordinator: Coordinator) {
+        coordinator.dismiss()
+    }
+
+    final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
+        var isPresented: Binding<Bool>
+        weak var hosting: UIHostingController<Content>?
+
+        init(isPresented: Binding<Bool>) { self.isPresented = isPresented }
+
+        func dismiss() {
+            hosting?.dismiss(animated: true)
+            hosting = nil
+        }
+
+        func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
+
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            hosting = nil
+            isPresented.wrappedValue = false
+        }
     }
 }
 
