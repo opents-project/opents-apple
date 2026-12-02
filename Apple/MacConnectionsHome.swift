@@ -11,7 +11,7 @@ struct MacConnectionsHome: View {
     @State private var utility: Utility?
 
     private enum Utility: String, Identifiable {
-        case microphone, identities, contacts, bookmarks, diagnostics
+        case microphone, identities, contacts, diagnostics
         #if DEBUG
         case offlineFiles, offlineLog, offlinePermissions
         #endif
@@ -117,7 +117,7 @@ struct MacConnectionsHome: View {
     private var more: some View {
         Menu {
             SettingsLink { Label("Settings", systemImage: "gearshape") }
-            Button("Manage bookmarks", systemImage: "bookmark") { utility = .bookmarks }
+            Button("Manage bookmarks", systemImage: "bookmark") { tabs.managingBookmarks = true }
             Button("Identities", systemImage: "person.text.rectangle") { utility = .identities }
             Button("Local contacts", systemImage: "person.2") { utility = .contacts }
             Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }
@@ -139,7 +139,6 @@ struct MacConnectionsHome: View {
         case .identities: IdentityImportView(selectedUID: $model.selectedIdentityUID)
         case .contacts: LocalContactsView()
         case .diagnostics: ClientDiagnosticsView()
-        case .bookmarks: BookmarkManager(model: model)
         #if DEBUG
         case .offlineFiles: OfflineFilesView()
         case .offlineLog: OfflineServerLogView()

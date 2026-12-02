@@ -5087,6 +5087,17 @@
         }
       }
     },
+    "Manage Bookmarks…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书签管理…"
+          }
+        }
+      }
+    },
     "Manage bookmarks": {
       "extractionState": "manual",
       "localizations": {

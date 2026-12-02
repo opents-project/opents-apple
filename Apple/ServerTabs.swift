@@ -39,6 +39,7 @@ final class ServerTabs: ObservableObject {
     }
 
     @Published var permissionDirectory: PermissionDirectory?
+    @Published var managingBookmarks = false
     private var audioLease: (token: UUID, target: Tab)?
     #endif
 

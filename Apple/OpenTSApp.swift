@@ -7,7 +7,7 @@ import AppKit
 struct OpenTSApp: App {
     @StateObject private var tabs = ServerTabs()
     #if os(macOS)
-    @NSApplicationDelegateAdaptor(MacTerminationDelegate.self) private var termination
+    @NSApplicationDelegateAdaptor(MacApplicationDelegate.self) private var macDelegate
     @StateObject private var updater = AppUpdater()
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
     #else
@@ -19,6 +19,9 @@ struct OpenTSApp: App {
         #if os(macOS)
         Window("OpenTS", id: "main") {
             openingInvites(ServerTabsView(tabs: tabs))
+                .sheet(isPresented: $tabs.managingBookmarks) {
+                    BookmarkManager(model: tabs.selected.model)
+                }
         }
         .defaultSize(width: 820, height: 540)
         .handlesExternalEvents(matching: ServerInvite.schemes)
@@ -30,7 +33,7 @@ struct OpenTSApp: App {
                 Toggle("Compact Channel Spacing", isOn: channelSpacingChoice(.compact))
                     .keyboardShortcut("-", modifiers: .command)
             }
-            CommandMenu("Connections") {
+            CommandMenu(Text(MacMenuPriority.connections)) {
                 Button("Connect…", action: tabs.requestConnection)
                     .keyboardShortcut("s", modifiers: .command)
                 Button("Disconnect from Current") { tabs.disconnect(tabs.selected.model) }
@@ -39,9 +42,7 @@ struct OpenTSApp: App {
                 Button("Disconnect from All", action: tabs.disconnectAll)
                     .disabled(!tabs.hasActiveConnection)
             }
-            CommandMenu("Bookmarks") {
-                BookmarkConnectionMenuItems(connect: tabs.connect(to:))
-            }
+            BookmarkMenuCommands(tabs: tabs)
             ServerToolCommands(tabs: tabs)
         }
         Settings { AppSettingsView(model: tabs.selected.model) }
@@ -71,7 +72,7 @@ struct OpenTSApp: App {
 
     private var tabsForLifecycle: ServerTabs {
         #if os(macOS)
-        termination.tabs = tabs
+        macDelegate.tabs = tabs
         #else
         notifications.tabs = tabs
         #endif
@@ -111,9 +112,14 @@ enum TerminationDisconnects {
 
 #if os(macOS)
 @MainActor
-private final class MacTerminationDelegate: NSObject, NSApplicationDelegate {
+private final class MacApplicationDelegate: NSObject, NSApplicationDelegate {
     weak var tabs: ServerTabs?
     private var waitingForConnections = false
+
+    func applicationDidUpdate(_ notification: Notification) {
+        guard let menu = (notification.object as? NSApplication)?.mainMenu else { return }
+        MacMenuPriority.placeBusinessMenus(in: menu)
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if waitingForConnections { return .terminateLater }
@@ -128,6 +134,45 @@ private final class MacTerminationDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+private enum MacMenuPriority {
+    static let connections: LocalizedStringResource = "Connections"
+    static let bookmarks: LocalizedStringResource = "Bookmarks"
+
+    @MainActor
+    static func placeBusinessMenus(in menu: NSMenu) {
+        // SwiftUI installs CommandMenu after View and can rebuild the menu as scenes change.
+        // Move the existing items after the application menu to preserve their actions.
+        let titles = [String(localized: connections), String(localized: bookmarks)]
+        let items = titles.compactMap { title in
+            menu.items.first { $0.title == title || $0.submenu?.title == title }
+        }
+        guard items.count == titles.count else { return }
+        for (offset, item) in items.enumerated() {
+            let destination = offset + 1
+            if menu.index(of: item) != destination {
+                menu.removeItem(item)
+                menu.insertItem(item, at: destination)
+            }
+        }
+    }
+}
+
+private struct BookmarkMenuCommands: Commands {
+    @ObservedObject var tabs: ServerTabs
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandMenu(Text(MacMenuPriority.bookmarks)) {
+            Button("Manage Bookmarks…") {
+                openWindow(id: "main")
+                tabs.managingBookmarks = true
+            }
+            Divider()
+            BookmarkConnectionMenuItems(connect: tabs.connect(to:))
+        }
     }
 }
 
