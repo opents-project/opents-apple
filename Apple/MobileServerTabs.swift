@@ -310,22 +310,28 @@ struct MobileServerConnectionMenu: View {
                 }
             }
             .frame(height: min(250, CGFloat(tabs.entries.count) * (typeSize.isAccessibilitySize ? 82 : 50)))
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                connectionActions(tabs.selected, disconnectTitle: "Disconnect from Current", dismissPopover: true)
-                    .frame(minHeight: 44)
+            Divider().padding(.horizontal, 12)
+            VStack(spacing: 0) {
+                popoverAction("New Connection", icon: "plus") { tabs.requestConnection() }
+                popoverAction("Disconnect from Current", icon: "bolt.horizontal.circle", role: .destructive) {
+                    tabs.disconnect(tabs.selected.model)
+                }
+                .disabled(!tabs.selected.model.active)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
+            .padding(.vertical, 6)
         }
-        .frame(idealWidth: 300, maxWidth: 340)
+        .font(.body)
+        .frame(idealWidth: 316, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func popoverRow(_ tab: ServerTabs.Tab) -> some View {
         let selected = tab.id == tabs.selected.id
         let label = tabs.label(for: tab)
-        return HStack(spacing: 2) {
+        let matching = tabs.entries.filter { tabs.label(for: $0).title == label.title }
+        let number = matching.count > 1 ? matching.firstIndex { $0.id == tab.id }.map { $0 + 1 } : nil
+        return HStack(spacing: 4) {
             Button {
                 showingConnections = false
                 tabs.select(tab)
@@ -336,7 +342,18 @@ struct MobileServerConnectionMenu: View {
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: label.title).fontWeight(selected ? .semibold : .regular)
+                        HStack(spacing: 5) {
+                            if let number {
+                                Text(number.formatted())
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .background(.quaternary, in: Capsule())
+                                    .fixedSize()
+                            }
+                            Text(verbatim: label.title)
+                                .font(.subheadline.weight(selected ? .semibold : .regular))
+                        }
                         if let subtitle = label.subtitle ?? tab.model.currentRoom?.name {
                             Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
                         }
@@ -357,18 +374,31 @@ struct MobileServerConnectionMenu: View {
             ConnectionAudioActions(audio: tab.model.audio, connectionName: connectionTitle(tab),
                                    reconnecting: tab.model.reconnecting)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+    }
+
+    private func popoverAction(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil,
+                               action: @escaping () -> Void) -> some View {
+        Button(role: role) {
+            showingConnections = false
+            action()
+        } label: {
+            Label(title, systemImage: icon)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(role == .destructive ? Color.red : Color.primary)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
-                                               disconnectTitle: LocalizedStringKey,
-                                               dismissPopover: Bool = false) -> some View {
+                                               disconnectTitle: LocalizedStringKey) -> some View {
         Button("New Connection", systemImage: "plus") {
-            if dismissPopover { showingConnections = false }
             tabs.requestConnection()
         }
         Button(disconnectTitle, systemImage: "bolt.horizontal.circle", role: .destructive) {
-            if dismissPopover { showingConnections = false }
             tabs.disconnect(selected.model)
         }
         .disabled(!selected.model.active)
