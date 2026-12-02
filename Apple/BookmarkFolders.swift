@@ -52,6 +52,14 @@ struct BookmarkFolders: Codable {
         rootOrder = order
     }
 
+    mutating func placeInRoot(_ id: BookmarkRootEntry.ID, nextTo anchor: BookmarkRootEntry.ID,
+                              after: Bool, ungrouped: [ServerBookmark]) {
+        var order = rootEntries(ungrouped: ungrouped).map(\.id).filter { $0 != id }
+        guard let index = order.firstIndex(of: anchor) else { return }
+        order.insert(id, at: index + (after ? 1 : 0))
+        reorderRoot(order)
+    }
+
     mutating func saveName(_ name: String, for folderID: BookmarkFolder.ID?) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
