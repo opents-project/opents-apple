@@ -153,9 +153,9 @@ struct ConnectedServerView: View {
             .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
             .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
                                            navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
-            .toolbar {
+            .mobileAxisToolbar { vertical in
                 if tabSelected && usesCompactNavigation {
-                    actions(closeChatReplacesDetail: !alongside, inSidebar: true)
+                    actions(closeChatReplacesDetail: !alongside, inSidebar: true, vertical: vertical)
                 }
             }
             #endif
@@ -173,8 +173,8 @@ struct ConnectedServerView: View {
                                            navigationTitle: detailTitle(chatAlongside: alongside),
                                            subtitle: detailTitle(chatAlongside: alongside),
                                            alignsLeading: usesPhoneColumnNavigation)
-            .toolbar {
-                if tabSelected { actions(closeChatReplacesDetail: !alongside) }
+            .mobileAxisToolbar { vertical in
+                if tabSelected { actions(closeChatReplacesDetail: !alongside, vertical: vertical) }
             }
         #else
         return content
@@ -1209,7 +1209,9 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
-    @ToolbarContentBuilder private func actions(closeChatReplacesDetail: Bool, inSidebar: Bool = false) -> some ToolbarContent {
+    @ToolbarContentBuilder private func actions(
+        closeChatReplacesDetail: Bool, inSidebar: Bool = false, vertical: Bool = false
+    ) -> some ToolbarContent {
         #if os(iOS)
         if #available(iOS 27.0, *) {
             if !inSidebar || !showingChat {
@@ -1218,7 +1220,7 @@ struct ConnectedServerView: View {
                 }
                 .visibilityPriority(.high)
             }
-            ToolbarItem(placement: .topBarPinnedTrailing) {
+            ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
             }
             if !usesMobileConnectionsSidebar {
