@@ -36,7 +36,9 @@ struct ConnectedServerView: View {
     @State private var playbackTarget: MemberSelection?
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
+    #if os(iOS)
     @State private var showingBookmarkManager = false
+    #endif
     @State private var savingConnectionBookmark: BookmarkEdit?
     @State private var showingContacts = false
     #if os(iOS)
@@ -260,7 +262,11 @@ struct ConnectedServerView: View {
 
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
+            #if os(macOS)
+            .focusedSceneValue(\.macConnectionMenu, isSelectedConnection ? macConnectionMenu : nil)
+            #else
             .sheet(isPresented: $showingBookmarkManager) { BookmarkManager(model: model) }
+            #endif
             .sheet(item: $savingConnectionBookmark) { edit in
                 NavigationStack { BookmarkEditor(draft: edit.bookmark, login: edit.login) }
                     #if os(macOS)
@@ -990,11 +996,12 @@ struct ConnectedServerView: View {
     private var sidebarVisibilityButton: some View {
         let hidden = columns == .detailOnly
         let title: LocalizedStringKey = hidden ? "Show Sidebar" : "Hide Sidebar"
-        return Button {
-            columns = hidden ? .all : .detailOnly
-        } label: {
+        return Button(action: toggleSidebarVisibility) {
             Label(title, systemImage: "sidebar.left")
         }
+    }
+    private func toggleSidebarVisibility() {
+        columns = columns == .detailOnly ? .all : .detailOnly
     }
     #endif
 
@@ -1461,12 +1468,12 @@ struct ConnectedServerView: View {
     }
     #endif
 
+    #if os(iOS)
     private var inviteChannel: Room? {
         if case .channel(let id)? = selection, let room = model.room(id) { return room }
         return model.currentRoom
     }
 
-    #if os(iOS)
     @ToolbarContentBuilder private func mobileActions(vertical: Bool) -> some ToolbarContent {
         if #available(iOS 27.0, *) {
             ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
@@ -1502,7 +1509,6 @@ struct ConnectedServerView: View {
             }
             .labelStyle(.iconOnly)
             if let tabs { NewConnectionToolbarButton(tabs: tabs) }
-            Menu { moreActions() } label: { Label("More", systemImage: "ellipsis.circle") }
         }
     }
     #endif
@@ -1521,23 +1527,39 @@ struct ConnectedServerView: View {
             .accessibilityAddTraits(showsStatus && away ? .isSelected : [])
     }
 
+    private func saveCurrentBookmark() {
+        guard isSelectedConnection, !model.address.isEmpty else { return }
+        let bookmark = ServerBookmark(name: model.server, address: model.address, nickname: model.nickname,
+                                      identity: .init(uid: model.selectedIdentityUID))
+        savingConnectionBookmark = BookmarkEdit(bookmark: bookmark, login: model.login.withoutInvitePrivilegeKey)
+    }
+
+    private func showUsePrivilegeKey() {
+        guard isSelectedConnection, let session = model.connectedSession else { return }
+        privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
+    }
+
+    private func showTemporaryPasswords() {
+        guard isSelectedConnection, let session = model.connectedSession else { return }
+        temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
+    }
+
+    private func showOfflineMessages() {
+        guard isSelectedConnection, let session = model.connectedSession else { return }
+        offlineMessagesTarget = .init(session: session, generation: model.generation, account: model.chatAccount)
+    }
+
+    #if os(iOS)
     @ViewBuilder private func moreActions(includesAwayStatus: Bool = true) -> some View {
         Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
         if includesAwayStatus { awayStatusButton() }
-        #if os(iOS)
         if let mobileTabs {
             Menu("Bookmarks", systemImage: "bookmark") {
                 BookmarkConnectionMenuItems(connect: mobileTabs.connect(to:))
             }
         }
-        #endif
         Button("Manage bookmarks", systemImage: "bookmark") { showingBookmarkManager = true }
-        Button("Save current connection as bookmark", systemImage: "bookmark.fill") {
-            guard isSelectedConnection, !model.address.isEmpty else { return }
-            let bookmark = ServerBookmark(name: model.server, address: model.address, nickname: model.nickname,
-                                          identity: .init(uid: model.selectedIdentityUID))
-            savingConnectionBookmark = BookmarkEdit(bookmark: bookmark, login: model.login.withoutInvitePrivilegeKey)
-        }
+        Button("Save current connection as bookmark", systemImage: "bookmark.fill", action: saveCurrentBookmark)
         Button("Change Nickname", systemImage: "pencil", action: editNickname)
             .disabled(!canEditSelf)
         selfTalkPowerAction
@@ -1548,64 +1570,102 @@ struct ConnectedServerView: View {
         Button("Local contacts", systemImage: "person.2") { showingContacts = true }
         Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
         if model.connectedSession != nil {
-            Button("Use Privilege Key", systemImage: "key") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                privilegeKeyTarget = .init(session: session, generation: model.generation, server: model.server)
-            }
-            Button("Temporary Server Passwords", systemImage: "clock") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
-            }
-            #if os(macOS)
-            Button("Server Properties", systemImage: "gearshape") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                serverPropertiesTarget = .init(session: session, generation: model.generation)
-            }
-            Button("Server Members", systemImage: "person.2") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                serverMembersTarget = .init(session: session, generation: model.generation)
-            }
-            Button("Manage Privilege Keys", systemImage: "key.horizontal") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
-            }
-            Button("Server Complaints", systemImage: "flag") {
-                guard isSelectedConnection, let session = model.connectedSession else { return }
-                serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)
-            }
-            #endif
+            Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
+            Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
             ServerInviteCopyButton(address: model.address)
             if let room = inviteChannel {
                 ServerInviteCopyButton(address: model.address, channelID: room.id)
             }
         }
-        #if os(macOS)
-        SettingsLink { Label("Settings", systemImage: "gearshape") }
-        #else
         Button("Settings", systemImage: "gearshape") { showingSettings = true }
         Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
-        #endif
-        Button("Offline Messages", systemImage: "envelope") {
-            guard isSelectedConnection, let session = model.connectedSession else { return }
-            offlineMessagesTarget = .init(session: session, generation: model.generation, account: model.chatAccount)
-        }
-        .disabled(model.connectedSession == nil)
+        Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
+            .disabled(model.connectedSession == nil)
         Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-            #if os(macOS)
-            if let tabs { tabs.disconnect(model) } else { model.disconnect() }
-            #else
             if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
-            #endif
         }
     }
+    #endif
+
+    #if os(macOS)
+    private var macConnectionMenu: MacConnectionMenu {
+        MacConnectionMenu(
+            enabled: Set(MacConnectionMenu.Action.allCases.filter(canPerformMacMenuAction)),
+            isAway: selfMember?.awayMessage != nil,
+            hasTalkPowerRequest: selfMember?.talkPowerRequest != nil,
+            run: performMacMenuAction
+        )
+    }
+
+    private func canPerformMacMenuAction(_ action: MacConnectionMenu.Action) -> Bool {
+        guard isSelectedConnection else { return false }
+        switch action {
+        case .showCurrentChannel: return model.currentChannel != nil
+        case .toggleAway: return canEditSelf && !updatingAway
+        case .changeNickname: return canEditSelf
+        case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
+        case .whisperTargets: return whisperAccount != nil
+        case .whisperHistory: return model.chatAccount != nil
+        case .localContacts, .myIdentity, .toggleChat, .toggleSidebar: return true
+        case .togglePushToTalkPanel: return tabs != nil
+        case .saveBookmark: return !model.address.isEmpty
+        case .copyServerInvite:
+            return model.connectedSession != nil && ServerInvite.shareURL(address: model.address) != nil
+        case .usePrivilegeKey, .temporaryPasswords, .serverProperties, .serverMembers,
+             .managePrivilegeKeys, .serverComplaints, .offlineMessages:
+            return model.connectedSession != nil
+        }
+    }
+
+    private func performMacMenuAction(_ action: MacConnectionMenu.Action) {
+        guard canPerformMacMenuAction(action) else { return }
+        let session = model.connectedSession
+        switch action {
+        case .showCurrentChannel: revealCurrent()
+        case .toggleAway: toggleAwayStatus()
+        case .changeNickname: editNickname()
+        case .talkPower: toggleSelfTalkPowerRequest()
+        case .whisperTargets: showingWhisperTargets = true
+        case .whisperHistory: showingWhisperHistory = true
+        case .localContacts: showingContacts = true
+        case .myIdentity: showingIdentity = true
+        case .usePrivilegeKey: showUsePrivilegeKey()
+        case .temporaryPasswords: showTemporaryPasswords()
+        case .serverProperties:
+            if let session { serverPropertiesTarget = .init(session: session, generation: model.generation) }
+        case .serverMembers:
+            if let session { serverMembersTarget = .init(session: session, generation: model.generation) }
+        case .managePrivilegeKeys:
+            if let session {
+                privilegeKeyManagementTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+        case .serverComplaints:
+            if let session {
+                serverComplaintsTarget = .init(session: session, generation: model.generation, server: model.server)
+            }
+        case .saveBookmark: saveCurrentBookmark()
+        case .copyServerInvite:
+            if let url = ServerInvite.shareURL(address: model.address) { ServerInviteCopyButton.copy(url) }
+        case .offlineMessages: showOfflineMessages()
+        case .toggleChat: setPanel(!showingChat, isShowing: $showingChat, otherPanel: $showingPushToTalk)
+        case .togglePushToTalkPanel:
+            setPanel(!showingPushToTalk, isShowing: $showingPushToTalk, otherPanel: $showingChat)
+        case .toggleSidebar: toggleSidebarVisibility()
+        }
+    }
+
+    private func setPanel(_ value: Bool, isShowing: Binding<Bool>, otherPanel: Binding<Bool>) {
+        otherPanel.wrappedValue = false
+        isShowing.wrappedValue = value
+        compactColumn = .detail
+    }
+    #endif
 
     #if os(macOS)
     private func panelToggle(_ title: LocalizedStringKey, systemImage: String, isShowing: Binding<Bool>,
                              otherPanel: Binding<Bool>) -> some View {
         Toggle(isOn: Binding(get: { isShowing.wrappedValue }, set: { visible in
-            otherPanel.wrappedValue = false
-            isShowing.wrappedValue = visible
-            compactColumn = .detail
+            setPanel(visible, isShowing: isShowing, otherPanel: otherPanel)
         })) {
             Label(title, systemImage: systemImage)
                 .frame(width: Self.toolbarButtonSize, height: Self.toolbarButtonSize)
@@ -1968,21 +2028,27 @@ struct ConnectedServerView: View {
         nicknameTarget = NicknameEditTarget(session: session, generation: model.generation, nickname: member.name)
     }
 
+    #if os(iOS)
     @ViewBuilder private var selfTalkPowerAction: some View {
-        if let member = selfMember, let room = model.currentRoom,
-           let session = model.connectedSession {
-            let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
-            if member.talkPowerRequest != nil {
-                Button("Cancel Talk Power Request", systemImage: "hand.raised.slash") {
-                    performTalkPowerChange(.request(reason: nil), in: target)
-                }
+        if canRequestSelfTalkPower {
+            let requested = selfMember?.talkPowerRequest != nil
+            let title: LocalizedStringKey = requested ? "Cancel Talk Power Request" : "Request Talk Power"
+            Button(title, systemImage: requested ? "hand.raised.slash" : "hand.raised",
+                   action: toggleSelfTalkPowerRequest)
                 .disabled(talkPowerChanging || model.joining)
-            } else if !member.hasTalkPower(required: room.neededTalkPower) {
-                Button("Request Talk Power", systemImage: "hand.raised") {
-                    if isCurrentTalkPowerTarget(target) { talkPowerRequestTarget = target }
-                }
-                .disabled(talkPowerChanging || model.joining)
-            }
+        }
+    }
+    #endif
+
+    private func toggleSelfTalkPowerRequest() {
+        guard canRequestSelfTalkPower, !talkPowerChanging, !model.joining, let member = selfMember,
+              let room = model.currentRoom, let session = model.connectedSession else { return }
+        let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
+        guard isCurrentTalkPowerTarget(target) else { return }
+        if member.talkPowerRequest != nil {
+            performTalkPowerChange(.request(reason: nil), in: target)
+        } else {
+            talkPowerRequestTarget = target
         }
     }
 
@@ -1993,12 +2059,12 @@ struct ConnectedServerView: View {
                 || !member.hasTalkPower(required: room.neededTalkPower))
     }
 
-    #if os(iOS)
     private var canRequestSelfTalkPower: Bool {
         guard let member = selfMember, let room = model.currentRoom, model.connectedSession != nil else { return false }
         return member.talkPowerRequest != nil || !member.hasTalkPower(required: room.neededTalkPower)
     }
 
+    #if os(iOS)
     private func canModifyPrioritySpeaker(_ member: RoomMember, in room: Room) -> Bool {
         guard let key = prioritySpeakerPermissionKey(for: member, in: room) else { return false }
         return key == verifiedPrioritySpeakerPermission
@@ -2155,6 +2221,40 @@ struct ConnectedServerView: View {
         fileTarget = ChannelFileTarget(room: room, session: session, serverKey: session.snapshot().serverKey)
     }
 }
+
+#if os(macOS)
+struct MacConnectionMenu {
+    enum Action: CaseIterable {
+        case showCurrentChannel, toggleAway, changeNickname, talkPower, whisperTargets, whisperHistory
+        case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
+        case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
+        case toggleChat, togglePushToTalkPanel, toggleSidebar
+    }
+
+    let enabled: Set<Action>
+    let isAway: Bool
+    let hasTalkPowerRequest: Bool
+    let run: @MainActor (Action) -> Void
+
+    func canPerform(_ action: Action) -> Bool { enabled.contains(action) }
+
+    @MainActor func perform(_ action: Action) {
+        guard canPerform(action) else { return }
+        run(action)
+    }
+}
+
+private struct MacConnectionMenuKey: FocusedValueKey {
+    typealias Value = MacConnectionMenu
+}
+
+extension FocusedValues {
+    var macConnectionMenu: MacConnectionMenu? {
+        get { self[MacConnectionMenuKey.self] }
+        set { self[MacConnectionMenuKey.self] = newValue }
+    }
+}
+#endif
 
 private struct PrioritySpeakerPermissionKey: Equatable {
     struct Member: Equatable {
