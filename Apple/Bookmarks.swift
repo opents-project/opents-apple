@@ -444,6 +444,7 @@ struct BookmarkSection: View {
     private func folderOptions(_ folder: BookmarkFolder) -> some View {
         rowOptions("Folder options") {
             Button("Rename Folder", systemImage: "pencil") { editFolderName(folder) }
+            Button("Copy Folder", systemImage: "plus.square.on.square") { copyFolder(folder) }
             Button("Delete Folder", systemImage: "trash", role: .destructive) { folderToDelete = folder }
         }
     }
@@ -790,6 +791,46 @@ struct BookmarkSection: View {
     private func moveBookmark(_ bookmark: ServerBookmark.ID, to folder: BookmarkFolder.ID) {
         updateFolders { $0.move(bookmark, to: folder) }
         expandedFolders.insert(folder)
+    }
+
+    private func copyFolder(_ folder: BookmarkFolder) {
+        perform {
+            var folders = BookmarkFolders.saved(from: folderData)
+            guard folders.entries.contains(where: { $0.id == folder.id }) else { return }
+            let originals = bookmarks
+            let grouped = folders.groupedBookmarks(originals)
+            let copy = BookmarkFolder(name: String(localized: "\(folder.name) Copy"))
+            folders.add(copy)
+            let store = BookmarkPasswordStore()
+            var passwords: [(ServerBookmark.ID, BookmarkPasswords)] = []
+            let copies = try grouped[folder.id, default: []].map { bookmark in
+                var duplicate = bookmark
+                duplicate.id = UUID()
+                if bookmark.hasPasswords == true {
+                    guard let saved = try store.load(bookmark.id) else { throw store.failure(errSecItemNotFound) }
+                    passwords.append((duplicate.id, saved))
+                }
+                folders.move(duplicate.id, to: copy.id)
+                return duplicate
+            }
+            folders.placeInRoot(.folder(copy.id), nextTo: .folder(folder.id), after: true,
+                                ungrouped: grouped[nil, default: []])
+            let copiedBookmarks = try JSONEncoder().encode(originals + copies)
+            let copiedFolders = try JSONEncoder().encode(folders)
+            var savedIDs: [ServerBookmark.ID] = []
+            do {
+                for (id, passwords) in passwords {
+                    try store.save(passwords, for: id)
+                    savedIDs.append(id)
+                }
+            } catch {
+                for id in savedIDs { try? store.remove(id) }
+                throw error
+            }
+            data = copiedBookmarks
+            folderData = copiedFolders
+            expandedFolders.insert(copy.id)
+        }
     }
 
     private func editBookmark(_ bookmark: ServerBookmark) {

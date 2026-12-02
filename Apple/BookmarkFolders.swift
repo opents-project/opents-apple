@@ -60,6 +60,10 @@ struct BookmarkFolders: Codable {
         reorderRoot(order)
     }
 
+    mutating func add(_ folder: BookmarkFolder) {
+        entries.append(folder)
+    }
+
     mutating func saveName(_ name: String, for folderID: BookmarkFolder.ID?) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
@@ -67,7 +71,7 @@ struct BookmarkFolders: Codable {
             guard let index = entries.firstIndex(where: { $0.id == folderID }) else { return }
             entries[index].name = name
         } else {
-            entries.append(BookmarkFolder(name: name))
+            add(BookmarkFolder(name: name))
         }
     }
 

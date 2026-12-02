@@ -2729,6 +2729,22 @@
         }
       }
     },
+    "%@ Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "%@ 副本" }
+        }
+      }
+    },
+    "Copy Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "复制文件夹" }
+        }
+      }
+    },
     "Move into %@": {
       "extractionState": "manual",
       "localizations": {
