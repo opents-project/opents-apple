@@ -222,7 +222,7 @@ struct VoiceControls: View {
     var body: some View {
         Group {
             #if os(iOS)
-            if compact {
+            if compact || expandsMobileTalk {
                 compactControls
             } else {
                 fullControls
@@ -345,19 +345,30 @@ struct VoiceControls: View {
     }
 
     #if os(iOS)
+    private var expandsMobileTalk: Bool { audio.captureMode == .pushToTalk }
+
     private var compactControls: some View {
-        CompactVoiceControlsLayout {
-            HStack(spacing: 0) {
-                channelRevealButton
-                audioControls
+        VStack(alignment: .leading, spacing: 4) {
+            CompactVoiceControlsLayout(expandsTalk: expandsMobileTalk) {
+                HStack(spacing: 0) {
+                    if compact {
+                        channelRevealButton
+                    } else {
+                        channelStatus.frame(maxWidth: 160)
+                    }
+                    audioControls
+                }
+                HStack(spacing: 4) {
+                    whisperControl.fixedSize(horizontal: true, vertical: false)
+                    talk
+                }
+                ViewThatFits(in: .horizontal) {
+                    availabilityStatus.fixedSize(horizontal: true, vertical: false)
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
             }
-            HStack(spacing: 4) {
-                whisperControl
-                talk
-            }
-            ViewThatFits(in: .horizontal) {
-                availabilityStatus.fixedSize(horizontal: true, vertical: false)
-                Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            if expandsMobileTalk && audio.message != nil {
+                availabilityStatus
             }
         }
     }
@@ -436,10 +447,15 @@ struct VoiceControls: View {
             }
         } else {
             let available = reason == nil && audio.whisperControl == nil
+            #if os(iOS)
+            let idleTalkLabel = compactTalkStatus ?? reason ?? "Hold to Talk"
+            #else
+            let idleTalkLabel = compactTalkStatus ?? "Hold to Talk"
+            #endif
             TimelineView(.animation(minimumInterval: 0.15, paused: !audio.channelTalking)) { _ in
                 let transmitting = audio.channelTalking && audio.voice?.isLocallySpeaking() == true
                 talkLabel(accessibleHolding ? "Stop transmitting" : transmitting ? "Talking…" :
-                          audio.channelTalking ? "Ready to speak" : compactTalkStatus ?? "Hold to Talk")
+                          audio.channelTalking ? "Ready to speak" : idleTalkLabel, expanding: true)
                     .foregroundStyle(available ? Color.white : Color.secondary)
                     .background(transmitting ? AnyShapeStyle(.green) : available ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             }
@@ -466,45 +482,60 @@ struct VoiceControls: View {
         }
     }
 
-    private func talkLabel(_ title: LocalizedStringKey) -> some View {
-        Text(title)
+    @ViewBuilder private func talkLabel(_ title: LocalizedStringKey, expanding: Bool = false) -> some View {
+        let label = Text(title)
             .font(.callout.bold())
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 8)
-            #if os(iOS)
-            .frame(width: 112, height: 44)
-            #else
-            .frame(width: 112, height: 32)
-            #endif
+        #if os(iOS)
+        if expanding {
+            label.frame(minWidth: 84, idealWidth: 112, maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+        } else {
+            label.frame(width: 112, height: 44)
+        }
+        #else
+        label.frame(width: 112, height: 32)
+        #endif
     }
 }
 
 #if os(iOS)
 // Keep both groups intact if the optional whisper control makes the compact row too wide.
 private struct CompactVoiceControlsLayout: Layout {
+    let expandsTalk: Bool
     private let spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let leading = subviews[0].sizeThatFits(.unspecified)
         let trailing = subviews[1].sizeThatFits(.unspecified)
-        let rowWidth = leading.width + spacing + trailing.width
-        let width = max(proposal.width ?? rowWidth, leading.width, trailing.width)
-        let height = width >= rowWidth ? max(leading.height, trailing.height) : leading.height + spacing + trailing.height
+        let trailingMinimum = minimumTrailingWidth(subviews[1], ideal: trailing.width)
+        let width = max(proposal.width ?? (leading.width + spacing + trailing.width), leading.width, trailingMinimum)
+        let fitsOneRow = width >= leading.width + spacing + trailingMinimum
+        let height = fitsOneRow ? max(leading.height, trailing.height) : leading.height + spacing + trailing.height
         return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let leading = subviews[0].sizeThatFits(.unspecified)
         let trailing = subviews[1].sizeThatFits(.unspecified)
-        let fitsOneRow = bounds.width >= leading.width + spacing + trailing.width
+        let trailingMinimum = minimumTrailingWidth(subviews[1], ideal: trailing.width)
+        let fitsOneRow = bounds.width >= leading.width + spacing + trailingMinimum
+        let trailingWidth = expandsTalk
+            ? (fitsOneRow ? bounds.width - leading.width - spacing : bounds.width)
+            : trailing.width
         subviews[0].place(at: CGPoint(x: bounds.minX, y: fitsOneRow ? bounds.midY : bounds.minY + leading.height / 2),
                           anchor: .leading, proposal: ProposedViewSize(leading))
         subviews[1].place(at: CGPoint(x: bounds.maxX, y: fitsOneRow ? bounds.midY : bounds.maxY - trailing.height / 2),
-                          anchor: .trailing, proposal: ProposedViewSize(trailing))
-        let statusWidth = max(0, bounds.width - leading.width - trailing.width - 2 * spacing)
+                          anchor: .trailing, proposal: ProposedViewSize(width: trailingWidth, height: trailing.height))
+        let statusWidth = max(0, bounds.width - leading.width - trailingWidth - 2 * spacing)
         subviews[2].place(at: CGPoint(x: bounds.minX + leading.width + spacing, y: bounds.midY),
                           anchor: .leading, proposal: ProposedViewSize(width: statusWidth, height: leading.height))
+    }
+
+    private func minimumTrailingWidth(_ trailing: LayoutSubview, ideal: CGFloat) -> CGFloat {
+        guard expandsTalk else { return ideal }
+        return trailing.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
     }
 }
 #endif
