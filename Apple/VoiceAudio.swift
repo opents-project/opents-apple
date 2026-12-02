@@ -43,6 +43,7 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var audioInterrupted = false
     @Published private(set) var speakerOverride = false
     private var sessionObservers: [NSObjectProtocol] = []
+    private var audioSessionRevision: UInt64 = 0
     private var interruptedSettings: (mic: Bool, play: Bool)?
     private static let sessionUsers = NSHashTable<VoiceAudio>(options: [.weakMemory, .objectPointerPersonality])
     private var usesAudioSession: Bool { Self.sessionUsers.contains(self) }
@@ -75,7 +76,6 @@ final class VoiceAudio: ObservableObject {
     private var microphoneMuted = false
     private var microphoneRequest: UInt64 = 0
     private var tabSelected = true
-    private var tabRevision: UInt64 = 0
 
     func connect(_ voice: Voice, serverKey: String) {
         disconnect(preservingPreferences: true)
@@ -217,7 +217,6 @@ final class VoiceAudio: ObservableObject {
     func setTabSelected(_ selected: Bool) {
         guard tabSelected != selected else { return }
         tabSelected = selected
-        tabRevision &+= 1
         #if os(iOS)
         guard voice != nil else { return }
         if !selected {
@@ -253,6 +252,7 @@ final class VoiceAudio: ObservableObject {
         #if os(macOS)
         deviceMonitor = nil
         #elseif os(iOS)
+        audioSessionRevision &+= 1
         sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         sessionObservers.removeAll()
         interruptedSettings = nil
@@ -705,12 +705,13 @@ final class VoiceAudio: ObservableObject {
 
     private func observeSession() {
         guard sessionObservers.isEmpty, let observedVoice = voice else { return }
+        let revision = audioSessionRevision
         let center = NotificationCenter.default
         sessionObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
-                guard let self, self.voice === observedVoice else { return }
+                guard let self, self.audioSessionRevision == revision, self.voice === observedVoice else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
                     guard self.interruptedSettings == nil else { return }
                     self.interruptedSettings = (self.resumeMicrophone, self.requestedOutput)
@@ -743,7 +744,7 @@ final class VoiceAudio: ObservableObject {
             guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
                   reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
             Task { @MainActor in
-                guard let self, self.tabSelected, self.voice === observedVoice,
+                guard let self, self.audioSessionRevision == revision, self.tabSelected, self.voice === observedVoice,
                       self.interruptedSettings == nil, self.engine != nil else { return }
                 self.speakerOverride = false
                 self.lastEngineRecovery = nil
