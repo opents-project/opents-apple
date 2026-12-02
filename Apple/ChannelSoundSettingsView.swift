@@ -6,6 +6,7 @@ struct AppSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage(ClientNotificationKind.enabledKey) private var notificationsEnabled = false
+    @AppStorage(AwayPreferences.asksForReasonKey) private var asksForAwayReason = true
     @State private var authorization: UNAuthorizationStatus?
     @State private var requestingAuthorization = false
     @State private var authorizationFailed = false
@@ -29,29 +30,36 @@ struct AppSettingsView: View {
 
     private var settingsForm: some View {
         Form {
-        Section("System notifications") {
-            Toggle("Show system notifications", isOn: Binding(
-                get: { notificationsEnabled }, set: changeNotifications
-            ))
-            .disabled(requestingAuthorization)
-            if notificationsEnabled {
-                ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
-                    ClientNotificationToggle(kind: kind)
+            Section("Away Status") {
+                Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
+                if model.connectedSession != nil, !model.server.isEmpty {
+                    let key = AwayPreferences.reasonKey(for: model)
+                    ServerAwayReasonSetting(server: model.server, key: key).id(key)
                 }
             }
-            if authorization == .denied {
-                Text("Allow OpenTS notifications in System Settings.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if authorizationFailed {
-                Text("Could not enable system notifications.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            Section("System notifications") {
+                Toggle("Show system notifications", isOn: Binding(
+                    get: { notificationsEnabled }, set: changeNotifications
+                ))
+                .disabled(requestingAuthorization)
+                if notificationsEnabled {
+                    ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
+                        ClientNotificationToggle(kind: kind)
+                    }
+                }
+                if authorization == .denied {
+                    Text("Allow OpenTS notifications in System Settings.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if authorizationFailed {
+                    Text("Could not enable system notifications.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
-        }
-        Section("Event Sounds") {
-            ForEach(ChannelSound.allCases, id: \.self) { cue in
-                ChannelSoundToggle(cue: cue)
+            Section("Event Sounds") {
+                ForEach(ChannelSound.allCases, id: \.self) { cue in
+                    ChannelSoundToggle(cue: cue)
+                }
             }
-        }
             #if os(macOS)
             GlobalShortcutSettings(audio: model.audio)
             #endif
@@ -86,6 +94,29 @@ struct AppSettingsView: View {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         authorization = settings.authorizationStatus
         if settings.authorizationStatus == .denied { notificationsEnabled = false }
+    }
+}
+
+enum AwayPreferences {
+    static let asksForReasonKey = "asksForAwayReason.v1"
+
+    @MainActor static func reasonKey(for model: ServerModel) -> String {
+        "awayReason.v1." + (model.channelTreeServerKey ?? "address:" + model.address)
+    }
+}
+
+private struct ServerAwayReasonSetting: View {
+    let server: String
+    @AppStorage private var reason: String
+
+    init(server: String, key: String) {
+        self.server = server
+        _reason = AppStorage(wrappedValue: "", key)
+    }
+
+    var body: some View {
+        LabeledContent("Server", value: server)
+        TextField("Default away reason for this server", text: $reason)
     }
 }
 

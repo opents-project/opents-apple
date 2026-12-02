@@ -54,7 +54,7 @@ struct ConnectedServerView: View {
     @State private var directPermissionTarget: DirectPermissionEditorTarget?
     #endif
     @State private var awayTarget: AwayStatusTarget?
-    @State private var awayReason = ""
+    @AppStorage(AwayPreferences.asksForReasonKey) private var asksForAwayReason = true
     @State private var updatingAway = false
     @State private var awayError: String?
     @State private var nicknameTarget: NicknameEditTarget?
@@ -483,14 +483,12 @@ struct ConnectedServerView: View {
 
     private var connectionSelfActions: some View {
         connectionLifecycle
-        .alert("Away Status", isPresented: Binding {
-            awayTarget != nil
-        } set: { visible in
-            if !visible { awayTarget = nil }
-        }, presenting: awayTarget) { target in
-            TextField("Away reason (optional)", text: $awayReason)
-            Button("Cancel", role: .cancel) {}
-            Button("Set Away") { updateAwayStatus(awayReason, target: target) }
+        .sheet(item: $awayTarget) { target in
+            AwayReasonForm(reason: UserDefaults.standard.string(forKey: target.reasonKey) ?? "") { reason, skipsPrompt in
+                guard isCurrentAwayTarget(target) else { return }
+                awayTarget = nil
+                updateAwayStatus(reason, target: target, disablesPrompt: skipsPrompt)
+            }
         }
         .alert("Away Status", isPresented: Binding {
             awayError != nil
@@ -1748,21 +1746,30 @@ struct ConnectedServerView: View {
             && model.connectedSession === target.session && model.generation == target.member.generation
     }
 
+    private func currentAwayTarget() -> AwayStatusTarget? {
+        guard canEditSelf, !updatingAway, let session = model.connectedSession else { return nil }
+        return AwayStatusTarget(session: session, generation: model.generation,
+                                reasonKey: AwayPreferences.reasonKey(for: model))
+    }
+
+    private func isCurrentAwayTarget(_ target: AwayStatusTarget) -> Bool {
+        canEditSelf && !updatingAway && model.connectedSession === target.session && model.generation == target.generation
+    }
+
     private func toggleAwayStatus() {
-        guard canEditSelf, !updatingAway, let session = model.connectedSession, let member = selfMember else { return }
-        let server = model.channelTreeServerKey ?? "address:" + model.address
-        let target = AwayStatusTarget(session: session, generation: model.generation, reasonKey: "awayReason.v1." + server)
+        guard let target = currentAwayTarget(), let member = selfMember else { return }
         if member.awayMessage != nil {
             updateAwayStatus(nil, target: target)
-        } else {
-            awayReason = UserDefaults.standard.string(forKey: target.reasonKey) ?? ""
+        } else if asksForAwayReason {
             awayTarget = target
+        } else {
+            let reason = UserDefaults.standard.string(forKey: target.reasonKey) ?? ""
+            updateAwayStatus(reason, target: target)
         }
     }
 
-    private func updateAwayStatus(_ reason: String?, target: AwayStatusTarget) {
-        guard canEditSelf, !updatingAway, model.connectedSession === target.session,
-              model.generation == target.generation else { return }
+    private func updateAwayStatus(_ reason: String?, target: AwayStatusTarget, disablesPrompt: Bool = false) {
+        guard isCurrentAwayTarget(target) else { return }
         updatingAway = true
         Task {
             let failure = await target.session.setAway(reason: reason, generation: target.generation)
@@ -1775,6 +1782,7 @@ struct ConnectedServerView: View {
                     : NSLocalizedString(failure, comment: "Away status change error")
             } else if let reason {
                 UserDefaults.standard.set(reason, forKey: target.reasonKey)
+                if disablesPrompt { asksForAwayReason = false }
             }
         }
     }
@@ -1898,10 +1906,65 @@ struct ConnectedServerView: View {
     }
 }
 
-private struct AwayStatusTarget {
+private struct AwayStatusTarget: Identifiable {
+    let id = UUID()
     let session: Session
     let generation: UInt64
     let reasonKey: String
+}
+
+private struct AwayReasonForm: View {
+    @Environment(\.dismiss) private var dismiss
+    private let apply: (String, Bool) -> Void
+    @State private var reason: String
+    @State private var skipsPrompt = false
+
+    init(reason: String, apply: @escaping (String, Bool) -> Void) {
+        self.apply = apply
+        _reason = State(initialValue: reason)
+    }
+
+    var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            Form { fields }
+                .navigationTitle("Away Status")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { cancel }
+                    ToolbarItem(placement: .confirmationAction) { confirm }
+                }
+        }
+        .presentationDetents([.height(280), .large])
+        #else
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Away Status").font(.headline)
+            Form { fields }
+            HStack {
+                Spacer()
+                cancel
+                confirm
+            }
+        }
+        .padding(20)
+        .frame(width: 404)
+        #endif
+    }
+
+    @ViewBuilder private var fields: some View {
+        TextField("Away reason (optional)", text: $reason)
+        Toggle("Don’t ask again", isOn: $skipsPrompt)
+    }
+
+    private var cancel: some View {
+        Button("Cancel", role: .cancel) { dismiss() }
+            .keyboardShortcut(.cancelAction)
+    }
+
+    private var confirm: some View {
+        Button("Set Away") { apply(reason, skipsPrompt) }
+            .keyboardShortcut(.defaultAction)
+    }
 }
 
 private struct ChannelDescription: View {

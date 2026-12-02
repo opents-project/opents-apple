@@ -7617,6 +7617,27 @@
         }
       }
     },
+    "Default away reason for this server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "此服务器的默认离开原因" }
+        }
+      }
+    },
+    "Ask for a reason when setting Away": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "设为离开时询问原因" }
+        }
+      }
+    },
+    "Don’t ask again": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "以后都不询问" }
+        }
+      }
+    },
     "Away Status": {
       "localizations": {
         "zh-Hans": {
