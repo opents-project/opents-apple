@@ -520,14 +520,14 @@ struct BookmarkSection: View {
                         label
                     }
                     if showsRowOptions {
-                        rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
+                        rowOptions("Bookmark options") { bookmarkActions(bookmark) }
                     }
                 }
             }
             .listRowSeparator(inSidebar ? .hidden : .automatic)
             .contextMenu {
                 if connect != nil && !showsManagementActions {
-                    bookmarkActions(bookmark, in: folderID, folders: [])
+                    bookmarkActions(bookmark)
                 }
             }
             #else
@@ -777,10 +777,11 @@ struct BookmarkSection: View {
 
     @ViewBuilder
     private func bookmarkActions(
-        _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
+        _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID? = nil, folders: [BookmarkFolder] = []
     ) -> some View {
         Button("Edit Bookmark", systemImage: "pencil") { editBookmark(bookmark) }
         Button("Copy Bookmark", systemImage: "plus.square.on.square") { copyBookmark(bookmark.id) }
+        #if os(macOS)
         if !folders.isEmpty {
             Menu("Move to Group", systemImage: "folder") {
                 if folderID != nil {
@@ -791,6 +792,7 @@ struct BookmarkSection: View {
                 }
             }
         }
+        #endif
         Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
     }
 
