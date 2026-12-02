@@ -715,7 +715,7 @@ struct ConnectedServerView: View {
         }
         .alert("Channel Password", isPresented: Binding(get: { lockedRoom != nil }, set: { if !$0 { lockedRoom = nil } }), presenting: lockedRoom) { room in
             SecureField("Password", text: $password)
-            Button("Join") { model.join(room, password: password); password = "" }
+            Button("Join") { join(room, password: password); password = "" }
             Button("Cancel", role: .cancel) { password = "" }
         } message: { Text($0.name) }
         .alert("Couldn’t Change Channel Subscription", isPresented: Binding {
@@ -1567,8 +1567,12 @@ struct ConnectedServerView: View {
         let previous = confirmedChannel
         confirmedChannel = id
         let keepBrowsing = followingReconnect && previous != nil && selection != previous.map(SidebarSelection.channel) && selectedRoom != nil
-        let showingPhoneSidebar = usesPhoneColumnNavigation && compactColumn == .sidebar
-        locate(id, select: !keepBrowsing && !showingPhoneSidebar)
+        #if os(iOS)
+        let showingChannelList = usesCompactNavigation && compactColumn == .sidebar
+        #else
+        let showingChannelList = false
+        #endif
+        locate(id, select: !keepBrowsing && !showingChannelList)
     }
 
     private func locate(_ id: UInt64, select: Bool = true) {
@@ -1586,9 +1590,7 @@ struct ConnectedServerView: View {
         #endif
         #if os(iOS)
         if usesCompactNavigation {
-            selection = nil
-            compactColumn = .sidebar
-            locate(id, select: false)
+            showChannelList(at: id)
             return
         }
         #endif
@@ -1599,8 +1601,28 @@ struct ConnectedServerView: View {
     private func requestJoin(_ room: Room) {
         guard model.currentChannel != room.id, !model.joining, !model.reconnecting else { return }
         if room.passwordRequired { password = ""; lockedRoom = room }
-        else { model.join(room) }
+        else { join(room) }
     }
+
+    private func join(_ room: Room, password: String = "") {
+        #if os(iOS)
+        model.join(room, password: password) {
+            guard isSelectedConnection, usesCompactNavigation, selection == .channel(room.id),
+                  !showingChat else { return }
+            showChannelList(at: room.id)
+        }
+        #else
+        model.join(room, password: password)
+        #endif
+    }
+
+    #if os(iOS)
+    private func showChannelList(at channel: UInt64) {
+        selection = nil
+        compactColumn = .sidebar
+        locate(channel, select: false)
+    }
+    #endif
 
     private var selfMember: RoomMember? {
         model.currentRoom?.memberDetails.first(where: \.isSelf)

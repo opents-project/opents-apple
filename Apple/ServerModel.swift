@@ -343,8 +343,9 @@ final class ServerModel: ObservableObject {
         }
     }
 
-    func join(_ room: Room, password: String = "") {
+    func join(_ room: Room, password: String = "", onJoined: (() -> Void)? = nil) {
         guard let session, !reconnecting, !joining, currentChannel != room.id else { return }
+        let expectedGeneration = generation
         joining = true
         refreshTransmission()
         joinError = nil
@@ -354,6 +355,7 @@ final class ServerModel: ObservableObject {
             joining = false
             refreshTransmission()
             joinError = failure?.userMessage
+            if failure == nil, generation == expectedGeneration, !reconnecting { onJoined?() }
         }
     }
 
