@@ -301,6 +301,9 @@ struct MobileServerConnectionMenu: View {
     }
 
     private var connectionRowHeight: CGFloat { typeSize.isAccessibilitySize ? 82 : 50 }
+    private let popoverIconWidth: CGFloat = 16
+    private let popoverIconSpacing: CGFloat = 7
+    private let popoverHorizontalInset: CGFloat = 12
 
     private var connectionPopover: some View {
         VStack(spacing: 0) {
@@ -314,11 +317,14 @@ struct MobileServerConnectionMenu: View {
             .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                connectionActions(tabs.selected, disconnectTitle: "Disconnect from Current", dismissPopover: true)
-                    .frame(minHeight: 44)
+                connectionPopoverAction("New Connection", icon: "plus") { tabs.requestConnection() }
+                connectionPopoverAction("Disconnect from Current", icon: "bolt.horizontal.circle", role: .destructive) {
+                    tabs.disconnect(tabs.selected.model)
+                }
+                .disabled(!tabs.selected.model.active)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, popoverHorizontalInset)
         }
         .frame(idealWidth: 300, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
@@ -332,9 +338,9 @@ struct MobileServerConnectionMenu: View {
                 showingConnections = false
                 tabs.select(tab)
             } label: {
-                HStack(alignment: .center, spacing: 7) {
+                HStack(alignment: .center, spacing: popoverIconSpacing) {
                     Image(systemName: selected ? "checkmark" : "server.rack")
-                        .frame(width: 16)
+                        .frame(width: popoverIconWidth)
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -360,18 +366,34 @@ struct MobileServerConnectionMenu: View {
                                    reconnecting: tab.model.reconnecting)
         }
         .frame(height: connectionRowHeight, alignment: .center)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, popoverHorizontalInset)
+    }
+
+    private func connectionPopoverAction(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil,
+                                         perform: @escaping () -> Void) -> some View {
+        Button(role: role) {
+            showingConnections = false
+            perform()
+        } label: {
+            HStack(alignment: .center, spacing: popoverIconSpacing) {
+                Image(systemName: icon)
+                    .frame(width: popoverIconWidth)
+                    .accessibilityHidden(true)
+                Text(title)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(role == .destructive ? Color.red : Color.accentColor)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
-                                               disconnectTitle: LocalizedStringKey,
-                                               dismissPopover: Bool = false) -> some View {
+                                               disconnectTitle: LocalizedStringKey) -> some View {
         Button("New Connection", systemImage: "plus") {
-            if dismissPopover { showingConnections = false }
             tabs.requestConnection()
         }
         Button(disconnectTitle, systemImage: "bolt.horizontal.circle", role: .destructive) {
-            if dismissPopover { showingConnections = false }
             tabs.disconnect(selected.model)
         }
         .disabled(!selected.model.active)
