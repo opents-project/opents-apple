@@ -85,6 +85,7 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
 
 struct BookmarkRowLabel: View {
     let bookmark: ServerBookmark
+    var inSidebar = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -92,14 +93,29 @@ struct BookmarkRowLabel: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
+                #if os(macOS)
+                if inSidebar {
+                    let summary = MacBookmarkSummary(bookmark)
+                    if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
+                    if !summary.subtitle.isEmpty { subtitle(summary.subtitle) }
+                } else {
+                    Text(verbatim: bookmark.name)
+                    subtitle("\(bookmark.address) · \(bookmark.nickname)")
+                }
+                #else
                 Text(verbatim: bookmark.name)
-                Text(verbatim: "\(bookmark.address) · \(bookmark.nickname)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                subtitle("\(bookmark.address) · \(bookmark.nickname)")
+                #endif
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func subtitle(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
 
@@ -533,8 +549,8 @@ struct BookmarkSection: View {
             #else
             orderableRow(.bookmark(bookmark.id), order: order) {
                 Button { (connect ?? editBookmark)(bookmark) } label: {
-                    BookmarkRowLabel(bookmark: bookmark)
-                    .contentShape(Rectangle())
+                    BookmarkRowLabel(bookmark: bookmark, inSidebar: inSidebar)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

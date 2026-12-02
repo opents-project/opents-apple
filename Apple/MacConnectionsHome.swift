@@ -64,10 +64,30 @@ struct MacConnectionsHome: View {
 
     @ViewBuilder private var detail: some View {
         if let bookmark = selectedBookmark {
+            let summary = MacBookmarkSummary(bookmark)
             VStack(alignment: .leading, spacing: 12) {
-                Label { Text(verbatim: bookmark.name) } icon: { Image(systemName: "server.rack").foregroundStyle(.tint) }
-                    .font(.title2.weight(.semibold))
-                Text(verbatim: bookmark.address).foregroundStyle(.secondary).textSelection(.enabled)
+                Label {
+                    if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
+                } icon: {
+                    Image(systemName: "server.rack").foregroundStyle(.tint)
+                }
+                .font(.title2.weight(.semibold))
+                if summary.address != nil || !summary.nickname.isEmpty {
+                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                        if let address = summary.address {
+                            GridRow {
+                                Text("Server address").foregroundStyle(.secondary)
+                                Text(verbatim: address).textSelection(.enabled)
+                            }
+                        }
+                        if !summary.nickname.isEmpty {
+                            GridRow {
+                                Text("Nickname").foregroundStyle(.secondary)
+                                Text(verbatim: summary.nickname).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
                 Button("Connect") { tabs.connect(to: bookmark) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
@@ -91,7 +111,7 @@ struct MacConnectionsHome: View {
     private var bookmarkSection: some View {
         BookmarkSection(address: $model.address, nickname: $model.nickname, identityUID: $model.selectedIdentityUID,
                         login: $model.login, connect: { selectedID = $0.id }, showsManagementActions: false,
-                        selectedBookmarkID: selectedID, activate: tabs.connect(to:))
+                        inSidebar: true, selectedBookmarkID: selectedID, activate: tabs.connect(to:))
     }
 
     private var more: some View {
@@ -126,6 +146,38 @@ struct MacConnectionsHome: View {
         case .offlinePermissions: OfflinePermissionsView()
         #endif
         }
+    }
+}
+
+struct MacBookmarkSummary {
+    let name: String?
+    let address: String?
+    let nickname: String
+
+    init(_ bookmark: ServerBookmark) {
+        let storedName = bookmark.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedAddress = bookmark.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = Self.displayEndpoint(storedAddress)
+        if storedName.isEmpty || storedName == storedAddress {
+            name = endpoint
+        } else if ServerInvite.matches(storedName) {
+            name = ServerInvite(storedName)?.address ?? endpoint
+        } else {
+            name = storedName
+        }
+        address = endpoint == name ? nil : endpoint
+        nickname = bookmark.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var subtitle: String {
+        [address, nickname.isEmpty ? nil : nickname].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func displayEndpoint(_ address: String) -> String? {
+        if ServerInvite.matches(address) { return ServerInvite(address)?.address }
+        let endpoint = address.prefix { !"?#".contains($0) }
+        guard !endpoint.isEmpty, !endpoint.contains("@"), !endpoint.contains("/") else { return nil }
+        return String(endpoint)
     }
 }
 #endif
