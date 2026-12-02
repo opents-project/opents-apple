@@ -1839,7 +1839,7 @@ struct ConnectedServerView: View {
             let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
             let enabled = !member.prioritySpeaker
             let title: LocalizedStringKey = enabled ? "Make Priority Speaker" : "Remove Priority Speaker"
-            Button(title, systemImage: enabled ? "speaker.wave.3" : "speaker.wave.1") {
+            Button(title, systemImage: enabled ? "megaphone" : "megaphone.fill") {
                 Task {
                     let failure = await changeTalkPower(
                         .prioritySpeaker(clientId: member.clientId, databaseId: member.databaseId, uid: uid, enabled: enabled),

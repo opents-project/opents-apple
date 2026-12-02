@@ -313,7 +313,7 @@ private struct MemberRow: View {
                     .accessibilityLabel("Recording")
             }
             if member.prioritySpeaker {
-                Label("Priority Speaker", systemImage: "speaker.wave.3.fill")
+                Label("Priority Speaker", systemImage: "megaphone.fill")
                     .labelStyle(.iconOnly)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -546,7 +546,7 @@ struct ServerMemberDetails<Actions: View>: View {
                     Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
                 }
                 if member.prioritySpeaker {
-                    Label("Priority Speaker", systemImage: "speaker.wave.3.fill")
+                    Label("Priority Speaker", systemImage: "megaphone.fill")
                 }
                 if let away = member.awayMessage {
                     LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
