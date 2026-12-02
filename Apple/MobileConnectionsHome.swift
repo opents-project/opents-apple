@@ -100,33 +100,9 @@ struct MobileConnectionsHome: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(showsBookmarks ? .large : .inline)
-        .mobileAxisToolbar { vertical in
-            if showsBookmarks {
-                homeActions(vertical: vertical, showsNewConnection: hasBookmarks)
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    NewConnectionToolbarButton(tabs: tabs)
-                    more
-                }
-            }
-        }
-    }
-
-    @ToolbarContentBuilder private func homeActions(vertical: Bool, showsNewConnection: Bool) -> some ToolbarContent {
-        if #available(iOS 27.1, *), vertical {
-            if showsNewConnection {
-                ToolbarItem(placement: .primaryAction) { newConnectionButton }
-                    .visibilityPriority(.high)
-            }
-            ToolbarItem(placement: .primaryAction) { bookmarksButton.labelStyle(.iconOnly) }
-            ToolbarItem(placement: .primaryAction) { identitiesButton.labelStyle(.iconOnly) }
-                .visibilityPriority(.low)
-            ToolbarItem(placement: .primaryAction) { contactsButton.labelStyle(.iconOnly) }
-                .visibilityPriority(.init(lowerThan: .low))
-            ToolbarOverflowMenu { diagnosticsActions }
-        } else {
+        .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if showsNewConnection { newConnectionButton }
+                NewConnectionToolbarButton(tabs: tabs)
                 more
             }
         }
@@ -141,10 +117,6 @@ struct MobileConnectionsHome: View {
         } label: {
             Label("More", systemImage: "ellipsis")
         }
-    }
-
-    private var newConnectionButton: some View {
-        Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
     }
 
     private var bookmarksButton: some View {
