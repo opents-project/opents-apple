@@ -234,13 +234,17 @@ private struct MemberRow: View {
         let muted = !member.isSelf && voice?.speakerMix(databaseId: member.databaseId).muted == true
         let outputOff = member.isSelf ? !audio.outputEnabledForTab : member.outputMuted || !member.outputEnabled
         let microphoneOff = member.isSelf ? !audio.microphoneEnabledForTab : member.microphoneMuted || !member.microphoneEnabled
-        let hasAudioStatus = outputOff || microphoneOff
+        let awayMessage = member.awayMessage
+        let hasStatus = awayMessage != nil || outputOff || microphoneOff
         let contactIcon = contact == .blocked ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark"
         let contactLabel: LocalizedStringKey = contact == .blocked ? "Blocked locally" : "Friend"
-        let speaking = !hasAudioStatus && !muted && member.awayMessage == nil && isSpeaking
+        let speaking = !hasStatus && !muted && isSpeaking
         let icon: String
         let label: LocalizedStringKey?
-        if outputOff {
+        if awayMessage != nil {
+            icon = "moon.fill"
+            label = "Away"
+        } else if outputOff {
             icon = "speaker.slash.fill"
             label = "Output off"
         } else if microphoneOff {
@@ -262,39 +266,37 @@ private struct MemberRow: View {
             icon = "person.crop.circle"
             label = nil
         }
+        let statusIcon = Image(systemName: icon)
+            .font(.system(size: 14, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(speaking ? Color.green : Color.secondary)
+            .frame(width: iconWidth, height: iconWidth)
+            .accessibilityLabel(Text(label ?? ""))
+            .accessibilityHidden(label == nil)
         return HStack(spacing: summarySpacing) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(speaking ? Color.green : Color.secondary)
-                .frame(width: iconWidth, height: iconWidth)
-                .accessibilityLabel(Text(label ?? ""))
-                .accessibilityHidden(label == nil)
+            if let awayMessage {
+                statusIcon
+                    .help(awayMessage.isEmpty ? Text("Away") : Text(verbatim: awayMessage))
+                    .accessibilityValue(Text(verbatim: awayMessage))
+            } else {
+                statusIcon
+            }
             Text(verbatim: member.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if hasAudioStatus && contact != nil {
+            if hasStatus && contact != nil {
                 Label(contactLabel, systemImage: contactIcon)
                     .labelStyle(.iconOnly)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
-            if muted && !outputOff && (contact == .friend || microphoneOff) {
+            if muted && (awayMessage != nil || (!outputOff && (contact == .friend || microphoneOff))) {
                 Label("Muted locally", systemImage: "speaker.slash")
                     .labelStyle(.iconOnly)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize()
-            }
-            if let awayMessage = member.awayMessage {
-                Label("Away", systemImage: "moon.fill")
-                    .labelStyle(.iconOnly)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .help(awayMessage.isEmpty ? Text("Away") : Text(verbatim: awayMessage))
-                    .accessibilityValue(Text(verbatim: awayMessage))
             }
             if member.iconId != 0 { ServerArtworkImage(source: .customIcon(member.iconId), size: 12) }
             if member.isRecording {
