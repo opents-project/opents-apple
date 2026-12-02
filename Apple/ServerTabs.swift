@@ -445,7 +445,8 @@ struct ServerTabsView: View {
                     .zIndex(selected ? 1 : 0)
             }
         }
-        .navigationTitle(tabs.selected.model.windowTitle)
+        .navigationTitle(tabs.selected.model.server.isEmpty && !tabs.isPendingConnection(tabs.selected.model)
+                         ? String(localized: "Connections") : tabs.selected.model.windowTitle)
         .serverConnectionPresentation(tabs)
     }
 }

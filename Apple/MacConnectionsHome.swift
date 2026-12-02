@@ -40,6 +40,13 @@ struct MacConnectionsHome: View {
             }
             .toolbar {
                 if tabSelected {
+                    if !pending {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
+                                .labelStyle(.iconOnly)
+                                .help("New Connection")
+                        }
+                    }
                     ToolbarItem(placement: .primaryAction) { more }
                 }
             }
@@ -53,24 +60,10 @@ struct MacConnectionsHome: View {
         List {
             if pending {
                 ServerConnectionsSection(tabs: tabs, showsChannelTree: false)
+            } else if bookmarks.isEmpty && BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
+                Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
             } else {
-                HStack {
-                    Text("Connections").font(.headline)
-                    Spacer()
-                    Button {
-                        tabs.requestConnection()
-                    } label: {
-                        Label("New Connection", systemImage: "plus").labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("New Connection")
-                }
-                .selectionDisabled()
-                if bookmarks.isEmpty && BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
-                    Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
-                } else {
-                    bookmarkSection
-                }
+                bookmarkSection
             }
         }
         .listStyle(.sidebar)

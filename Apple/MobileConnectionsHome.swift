@@ -35,17 +35,11 @@ struct MobileConnectionsHome: View {
                     List {
                         if pending {
                             MobileServerConnectionsSection(tabs: tabs)
+                        } else if hasBookmarks {
+                            bookmarks(inSidebar: true)
                         } else {
-                            Section {
-                                if !hasBookmarks {
-                                    Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
-                                        .listRowSeparator(.hidden)
-                                }
-                            } header: {
-                                MobileConnectionsHeader(newConnection: tabs.requestConnection)
-                            }
-                            .listSectionSeparator(.hidden)
-                            if hasBookmarks { bookmarks(inSidebar: true) }
+                            Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
+                                .listRowSeparator(.hidden)
                         }
                     }
                 } detail: {
@@ -122,9 +116,9 @@ struct MobileConnectionsHome: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(showsBookmarks ? Text("Connections") : Text(""))
+        .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(showsBookmarks ? .large : .inline)
-        .mobileAxisToolbar { vertical in homeActions(vertical: vertical, showsNewConnection: showsBookmarks && hasBookmarks) }
+        .mobileAxisToolbar { vertical in homeActions(vertical: vertical, showsNewConnection: !showsBookmarks || hasBookmarks) }
     }
 
     @ToolbarContentBuilder private func homeActions(vertical: Bool, showsNewConnection: Bool) -> some ToolbarContent {
