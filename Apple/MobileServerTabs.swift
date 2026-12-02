@@ -73,26 +73,15 @@ extension View {
     }
 
     @ViewBuilder
-    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String = "",
-                                       subtitle: String? = nil) -> some View {
-        if let tabs, tabs.showsConnectionSwitcher {
+    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String) -> some View {
+        if let tabs {
             if #available(iOS 27.1, *) {
-                modifier(AdaptiveConnectionToolbar(tabs: tabs, subtitle: subtitle))
+                modifier(AdaptiveConnectionToolbar(tabs: tabs))
             } else {
-                self.navigationTitle("").safeAreaInset(edge: .top, spacing: 0) {
-                    MobileServerConnectionHeader(tabs: tabs, subtitle: subtitle)
-                }
+                self.navigationTitle("").toolbar { mobileConnectionTitle(tabs: tabs) }
             }
         } else {
-            self.navigationTitle(navigationTitle).mobileAxisToolbar { _ in
-                if let tabs {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
-                            .labelStyle(.iconOnly)
-                            .accessibilityIdentifier("mobile-toolbar-new-connection")
-                    }
-                }
-            }
+            self.navigationTitle(navigationTitle)
         }
     }
 }
@@ -185,7 +174,6 @@ private struct MobileAxisToolbar<Items: ToolbarContent>: ViewModifier {
 @available(iOS 27.1, *)
 private struct AdaptiveConnectionToolbar: ViewModifier {
     let tabs: ServerTabs
-    let subtitle: String?
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
 
     func body(content: Content) -> some View {
@@ -196,31 +184,25 @@ private struct AdaptiveConnectionToolbar: ViewModifier {
                         MobileServerConnectionMenu(tabs: tabs, iconOnly: true)
                     }
                     .axisBehavior(.verticalPreferred)
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if verticalEdge == nil {
-                    MobileServerConnectionHeader(tabs: tabs, subtitle: subtitle)
+                } else {
+                    mobileConnectionTitle(tabs: tabs)
                 }
             }
     }
 }
 
-struct MobileServerConnectionHeader: View {
-    let tabs: ServerTabs
-    var subtitle: String? = nil
-
-    var body: some View {
-        MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+@ToolbarContentBuilder
+private func mobileConnectionTitle(tabs: ServerTabs) -> some ToolbarContent {
+    if #available(iOS 26.0, *) {
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
+            .sharedBackgroundVisibility(.hidden)
+    } else {
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
     }
 }
 
 struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
-    var subtitle: String? = nil
     var iconOnly = false
 
     var body: some View {
@@ -277,11 +259,7 @@ struct MobileServerConnectionMenu: View {
                     .accessibilityValue(Text(verbatim: title))
             } else {
                 HStack(spacing: 5) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Connections").font(.headline)
-                        Text(verbatim: subtitle.flatMap { $0 == title ? nil : "\(title) · \($0)" } ?? title)
-                            .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                    }
+                    Text(verbatim: title).font(.headline).lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.semibold))
                         .accessibilityHidden(true)

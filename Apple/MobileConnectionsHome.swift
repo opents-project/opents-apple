@@ -51,7 +51,10 @@ struct MobileConnectionsHome: View {
                     if pending {
                         VStack(spacing: 0) {
                             if tabs.showsConnectionSwitcher {
-                                MobileServerConnectionHeader(tabs: tabs)
+                                MobileServerConnectionMenu(tabs: tabs)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
                             }
                             ConnectionAttemptView(model: model, tabs: tabs)
                         }

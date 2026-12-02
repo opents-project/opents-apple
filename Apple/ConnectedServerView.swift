@@ -178,7 +178,7 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: title, subtitle: title)
+                                       navigationTitle: title)
         .mobileAxisToolbar { vertical in
             if tabSelected { mobileActions(vertical: vertical) }
         }
