@@ -161,16 +161,14 @@ struct BookmarkConnectionMenuItems: View {
         let bookmarks = ServerBookmark.saved(from: bookmarkData)
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
-        if bookmarks.isEmpty && folders.entries.isEmpty { noBookmarks }
-        ForEach(folders.rootEntries(ungrouped: grouped[nil, default: []])) { entry in
+        if bookmarks.isEmpty { noBookmarks }
+        ForEach(folders.rootEntries(grouped: grouped)) { entry in
             switch entry {
             case .bookmark(let bookmark):
                 bookmarkButton(bookmark)
             case .folder(let folder):
                 Menu {
-                    let members = grouped[folder.id, default: []]
-                    if members.isEmpty { Button("Empty group") {}.disabled(true) }
-                    ForEach(members) { bookmarkButton($0) }
+                    ForEach(grouped[folder.id, default: []]) { bookmarkButton($0) }
                 } label: {
                     Text(verbatim: folder.name)
                 }
@@ -327,7 +325,7 @@ struct BookmarkSection: View {
     var body: some View {
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
-        let root = folders.rootEntries(ungrouped: grouped[nil, default: []])
+        let root = folders.rootEntries(grouped: grouped, showsEmptyGroups: managesOrder)
         bookmarkList(root, grouped: grouped, folders: folders.entries)
         #if os(iOS)
         .listSectionSeparator(inSidebar ? .hidden : .automatic)

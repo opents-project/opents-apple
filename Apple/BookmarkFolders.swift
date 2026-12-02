@@ -48,6 +48,16 @@ struct BookmarkFolders: Codable {
         return ordered + current.filter { remaining[$0.id] != nil }
     }
 
+    func rootEntries(grouped: [BookmarkFolder.ID?: [ServerBookmark]],
+                     showsEmptyGroups: Bool = false) -> [BookmarkRootEntry] {
+        let root = rootEntries(ungrouped: grouped[nil, default: []])
+        guard !showsEmptyGroups else { return root }
+        return root.filter { entry in
+            guard case .folder(let folder) = entry else { return true }
+            return !grouped[folder.id, default: []].isEmpty
+        }
+    }
+
     mutating func reorderRoot(_ order: [BookmarkRootEntry.ID]) {
         rootOrder = order
     }

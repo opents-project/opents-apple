@@ -7,7 +7,6 @@ struct MobileConnectionsHome: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.verticalSizeClass) private var heightClass
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
-    @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
     @State private var bookmarkEdit: BookmarkEdit?
 
@@ -21,7 +20,7 @@ struct MobileConnectionsHome: View {
     }
 
     private var hasBookmarks: Bool {
-        !ServerBookmark.saved(from: bookmarkData).isEmpty || !BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty
+        !ServerBookmark.saved(from: bookmarkData).isEmpty
     }
 
     var body: some View {

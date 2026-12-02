@@ -589,20 +589,16 @@ struct ServerConnectionSheet: View {
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
         return List {
-            if bookmarks.isEmpty && folders.entries.isEmpty {
+            if bookmarks.isEmpty {
                 ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
             } else {
-                ForEach(folders.rootEntries(ungrouped: grouped[nil, default: []])) { entry in
+                ForEach(folders.rootEntries(grouped: grouped)) { entry in
                     switch entry {
                     case .bookmark(let bookmark):
                         bookmarkRow(bookmark)
                     case .folder(let folder):
-                        let members = grouped[folder.id, default: []]
                         Section {
-                            if members.isEmpty {
-                                Text("Empty group").foregroundStyle(.secondary)
-                            }
-                            ForEach(members) { bookmarkRow($0) }
+                            ForEach(grouped[folder.id, default: []]) { bookmarkRow($0) }
                         } header: {
                             Label(folder.name, systemImage: "folder")
                         }

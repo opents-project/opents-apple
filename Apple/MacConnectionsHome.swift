@@ -6,7 +6,6 @@ struct MacConnectionsHome: View {
     @ObservedObject var tabs: ServerTabs
     let tabSelected: Bool
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
-    @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @AppStorage(ChannelTreeDensity.storageKey) private var density = ChannelTreeDensity.standard
     @State private var selectedID: ServerBookmark.ID?
     @State private var utility: Utility?
@@ -51,7 +50,7 @@ struct MacConnectionsHome: View {
 
     private var sidebar: some View {
         List {
-            if bookmarks.isEmpty && BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
+            if bookmarks.isEmpty {
                 Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
             } else {
                 bookmarkSection
