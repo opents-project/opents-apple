@@ -522,12 +522,6 @@ struct BookmarkSection: View {
                 if showsRowOptions {
                     rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
                 }
-                if let connect, !inSidebar && !sorting {
-                    mobileChevron
-                        .frame(minWidth: 12, minHeight: 44)
-                        .contentShape(Rectangle())
-                        .onTapGesture { connect(bookmark) }
-                }
             }
             .listRowSeparator(inSidebar ? .hidden : .automatic)
             .contextMenu {
