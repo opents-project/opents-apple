@@ -9,6 +9,7 @@ struct MobileConnectionsHome: View {
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @AppStorage(BookmarkFolders.storageKey) private var bookmarkFolderData = Data()
     @State private var utility: Utility?
+    @State private var bookmarkEdit: BookmarkEdit?
     @State private var expandedFolders: Set<BookmarkFolder.ID> = []
 
     private enum Utility: String, Identifiable {
@@ -49,12 +50,16 @@ struct MobileConnectionsHome: View {
             }
         }
         .sheet(item: $utility, content: utilitySheet)
+        .sheet(item: $bookmarkEdit) { edit in
+            NavigationStack { BookmarkEditor(draft: edit.bookmark, login: edit.login) }
+        }
     }
 
     private func bookmarks(inSidebar: Bool = false) -> some View {
         BookmarkSection(address: $model.address, nickname: $model.nickname,
                         identityUID: $model.selectedIdentityUID, login: $model.login,
                         connect: tabs.connect(to:), showsManagementActions: false, inSidebar: inSidebar,
+                        openEditor: { bookmarkEdit = $0 },
                         folderExpansion: $expandedFolders)
     }
 

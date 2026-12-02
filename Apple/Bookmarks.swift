@@ -253,11 +253,12 @@ struct BookmarkSection: View {
     @State private var folderName = ""
     @State private var folderToDelete: BookmarkFolder?
     @State private var failure: String?
+    private var managesOrder: Bool { connect == nil && openEditor != nil }
     #if os(iOS)
     @Environment(\.editMode) private var editMode
     @State private var sortingFolderID: BookmarkFolder.ID?
 
-    private var sorting: Bool { openEditor != nil && editMode?.wrappedValue.isEditing == true }
+    private var sorting: Bool { managesOrder && editMode?.wrappedValue.isEditing == true }
     #elseif os(macOS)
     @State private var orderFrames: [BookmarkRootEntry.ID: CGRect] = [:]
     @State private var dropPosition: BookmarkDropPosition?
@@ -359,7 +360,7 @@ struct BookmarkSection: View {
                 managementButton("New Folder", symbol: "folder") { editFolderName(nil) }
             }
         } header: {
-            if openEditor == nil { Text("Bookmarks") }
+            if !managesOrder { Text("Bookmarks") }
         }
     }
 
@@ -499,7 +500,7 @@ struct BookmarkSection: View {
             bookmarkRow(bookmark, in: folderID, folders: folders, order: order)
         }
         #if os(iOS)
-        .onMove(perform: openEditor == nil ? nil : order.move)
+        .onMove(perform: managesOrder ? order.move : nil)
         #endif
     }
 
@@ -507,29 +508,36 @@ struct BookmarkSection: View {
     private func bookmarkRow(
         _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder], order: BookmarkOrder
     ) -> some View {
-        if let open = connect ?? (openEditor == nil ? nil : editBookmark) {
+        if connect != nil || openEditor != nil {
             #if os(iOS)
+            let label = mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             HStack(spacing: 8) {
-                Button { open(bookmark) } label: {
-                    mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                if let connect {
+                    Button { connect(bookmark) } label: { label.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                } else {
+                    label
                 }
-                .buttonStyle(.plain)
                 if showsRowOptions {
                     rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
                 }
-                if !sorting {
+                if let connect, !inSidebar && !sorting {
                     mobileChevron
                         .frame(minWidth: 12, minHeight: 44)
                         .contentShape(Rectangle())
-                        .onTapGesture { open(bookmark) }
+                        .onTapGesture { connect(bookmark) }
                 }
             }
             .listRowSeparator(inSidebar ? .hidden : .automatic)
+            .contextMenu {
+                if connect != nil && !showsManagementActions {
+                    bookmarkActions(bookmark, in: folderID, folders: [])
+                }
+            }
             #else
             orderableRow(.bookmark(bookmark.id), order: order) {
-                Button { open(bookmark) } label: {
+                Button { (connect ?? editBookmark)(bookmark) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "server.rack")
                             .foregroundStyle(Color.accentColor)
@@ -584,7 +592,7 @@ struct BookmarkSection: View {
     private func orderableRow<Content: View>(_ id: BookmarkRootEntry.ID, order: BookmarkOrder,
                                              @ViewBuilder content: () -> Content) -> some View {
         #if os(macOS)
-        if openEditor != nil, order.ids.count > 1 {
+        if managesOrder, order.ids.count > 1 {
             HStack {
                 content()
                 Image(systemName: "line.3.horizontal")
