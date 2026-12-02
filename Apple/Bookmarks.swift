@@ -714,10 +714,29 @@ struct BookmarkSection: View {
             if folderID != nil, row.folderID == nil { return .root(id, after: after) }
             return nil
         }
+
+        let rootRows = preview.rows.filter {
+            $0.value.folderID == nil && $0.value.frame.minX - 16 <= point.x && point.x <= $0.value.frame.maxX + 16
+        }
+        if let first = rootRows.min(by: { $0.value.frame.minY < $1.value.frame.minY }),
+           point.y < first.value.frame.minY {
+            return edgeDrop(first.key, after: false, source: preview.source, folderID: folderID)
+        }
+        if let last = rootRows.max(by: { $0.value.frame.maxY < $1.value.frame.maxY }),
+           !preview.rows.values.contains(where: { $0.frame.maxY >= point.y }) {
+            return edgeDrop(last.key, after: true, source: preview.source, folderID: folderID)
+        }
+
         guard folderID != nil else { return nil }
-        let adjacent = preview.rows.filter { $0.value.folderID == nil && $0.value.frame.insetBy(dx: -16, dy: -16).contains(point) }
+        let adjacent = rootRows.filter { $0.value.frame.minY - 16 <= point.y && point.y <= $0.value.frame.maxY + 16 }
             .min { abs($0.value.frame.midY - point.y) < abs($1.value.frame.midY - point.y) }
         return adjacent.map { .root($0.key, after: point.y >= $0.value.frame.midY) }
+    }
+
+    private func edgeDrop(_ anchor: BookmarkRootEntry.ID, after: Bool, source: BookmarkRootEntry.ID,
+                          folderID: BookmarkFolder.ID?) -> BookmarkDropTarget? {
+        guard anchor != source else { return nil }
+        return folderID == nil ? .reorder(anchor, after: after) : .root(anchor, after: after)
     }
 
     private func moveBookmarkToRoot(_ id: ServerBookmark.ID, nextTo anchor: BookmarkRootEntry.ID, after: Bool) {
