@@ -62,6 +62,7 @@ struct ConnectedServerView: View {
     @State private var talkPowerChanging = false
     @State private var talkPowerError: TalkPowerFailure?
     @State private var prioritySpeakerError: TalkPowerFailure?
+    @State private var verifiedPrioritySpeakerPermission: PrioritySpeakerPermissionKey?
     @State private var whisperTargets = WhisperTargetSelection()
     @State private var loadedWhisperAccount: ChatAccount?
     @State private var showingWhisperTargets = false
@@ -448,6 +449,7 @@ struct ConnectedServerView: View {
         }
         #endif
         .onChange(of: selection) { _, target in
+            verifiedPrioritySpeakerPermission = nil
             if case .member? = target {
                 showingChat = false
                 #if os(macOS)
@@ -1033,6 +1035,11 @@ struct ConnectedServerView: View {
                 if let room = model.room(id) { channelRowActions(room) }
             case .member(let target):
                 if let match = findMember(target) {
+                    Button("Details", systemImage: "person.crop.circle") {
+                        guard isSelectedConnection, findMember(target) != nil else { return }
+                        selection = .member(target)
+                        compactColumn = .detail
+                    }
                     memberActions(for: match.member, in: match.room, target: target)
                 }
             }
@@ -1476,6 +1483,7 @@ struct ConnectedServerView: View {
         if case .member(let target)? = selection, let result = findMember(target) {
             let inheritedSource = inheritedGroupSource(for: result.member, in: result.room)
             let canRequestDetails = tabSelected && model.groupPermissionSession != nil && target.databaseID != 0
+            let prioritySpeakerPermission = prioritySpeakerPermissionKey(for: result.member, in: result.room)
             let avatarControls = (isSelectedConnection && result.member.isSelf) ? model.connectedSession.map {
                 AvatarControls(session: $0, generation: model.generation, hasAvatar: result.member.avatarRevision != nil)
             } : nil
@@ -1490,9 +1498,17 @@ struct ConnectedServerView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
+                } else if let prioritySpeakerPermission, prioritySpeakerPermission == verifiedPrioritySpeakerPermission {
+                    prioritySpeakerAction(result.member, in: result.room)
                 }
             }
                 .id(target)
+                .task(id: prioritySpeakerPermission) {
+                    await verifyPrioritySpeakerPermission(prioritySpeakerPermission, for: target)
+                }
+                .onDisappear {
+                    if verifiedPrioritySpeakerPermission == prioritySpeakerPermission { verifiedPrioritySpeakerPermission = nil }
+                }
                 .task(id: canRequestDetails ? target : nil) {
                     guard canRequestDetails, !Task.isCancelled, selection == .member(target),
                           findMember(target) != nil, let session = model.groupPermissionSession else { return }
@@ -1833,18 +1849,52 @@ struct ConnectedServerView: View {
             && model.generation == target.generation && model.currentChannel == target.channel
     }
 
+    private func prioritySpeakerPermissionKey(for member: RoomMember, in room: Room) -> PrioritySpeakerPermissionKey? {
+        guard isSelectedConnection, !model.joining, room.id == model.currentChannel,
+              let session = model.connectedSession, let actor = selfMember, actor.databaseId != 0,
+              member.databaseId != 0, let uid = LocalContact.validUID(member.uid) else { return nil }
+        return .init(session: ObjectIdentifier(session), generation: model.generation, channel: room.id,
+                     actor: .init(actor), recipient: .init(member), recipientUID: uid)
+    }
+
+    private func verifyPrioritySpeakerPermission(_ key: PrioritySpeakerPermissionKey?, for target: MemberSelection) async {
+        guard !Task.isCancelled else { return }
+        verifiedPrioritySpeakerPermission = nil
+        guard let key, selection == .member(target), let session = model.connectedSession,
+              ObjectIdentifier(session) == key.session else { return }
+        while !Task.isCancelled {
+            let allowed = await session.canChangePrioritySpeaker(clientId: key.recipient.clientID,
+                                                                 databaseId: key.recipient.databaseID,
+                                                                 channel: key.channel, generation: key.generation)
+            guard !Task.isCancelled, selection == .member(target), let current = findMember(target),
+                  prioritySpeakerPermissionKey(for: current.member, in: current.room) == key else { return }
+            verifiedPrioritySpeakerPermission = allowed ? key : nil
+            guard allowed else { return }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
     @ViewBuilder private func prioritySpeakerAction(_ member: RoomMember, in room: Room) -> some View {
-        if room.id == model.currentChannel, member.databaseId != 0, let uid = LocalContact.validUID(member.uid),
-           let session = model.connectedSession {
+        if let key = prioritySpeakerPermissionKey(for: member, in: room),
+           key == verifiedPrioritySpeakerPermission, let session = model.connectedSession {
             let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
             let enabled = !member.prioritySpeaker
             let title: LocalizedStringKey = enabled ? "Make Priority Speaker" : "Remove Priority Speaker"
             Button(title, systemImage: enabled ? "megaphone" : "megaphone.fill") {
                 Task {
+                    guard let currentRoom = model.currentRoom,
+                          let current = currentRoom.memberDetails.first(where: { $0.clientId == key.recipient.clientID }),
+                          current.prioritySpeaker != enabled,
+                          prioritySpeakerPermissionKey(for: current, in: currentRoom) == key,
+                          verifiedPrioritySpeakerPermission == key else { return }
                     let failure = await changeTalkPower(
-                        .prioritySpeaker(clientId: member.clientId, databaseId: member.databaseId, uid: uid, enabled: enabled),
-                        in: target
+                        .prioritySpeaker(clientId: key.recipient.clientID, databaseId: key.recipient.databaseID,
+                                         uid: key.recipientUID, enabled: enabled),
+                        in: target, verifying: key
                     )
+                    if case .permissionDenied = failure, verifiedPrioritySpeakerPermission == key {
+                        verifiedPrioritySpeakerPermission = nil
+                    }
                     if isCurrentTalkPowerTarget(target) { prioritySpeakerError = failure }
                 }
             }
@@ -1880,11 +1930,21 @@ struct ConnectedServerView: View {
         }
     }
 
-    private func changeTalkPower(_ change: TalkPowerChange, in target: TalkPowerTarget) async -> TalkPowerFailure? {
+    private func changeTalkPower(_ change: TalkPowerChange, in target: TalkPowerTarget,
+                                 verifying prioritySpeakerKey: PrioritySpeakerPermissionKey? = nil) async -> TalkPowerFailure? {
         guard isCurrentTalkPowerTarget(target), !model.joining else { return .interrupted }
         guard !talkPowerChanging else { return .busy }
         talkPowerChanging = true
         defer { talkPowerChanging = false }
+        if let key = prioritySpeakerKey {
+            let allowed = await target.session.canChangePrioritySpeaker(clientId: key.recipient.clientID,
+                                                                         databaseId: key.recipient.databaseID,
+                                                                         channel: key.channel, generation: key.generation)
+            guard isCurrentTalkPowerTarget(target), !model.joining, let room = model.currentRoom,
+                  let member = room.memberDetails.first(where: { $0.clientId == key.recipient.clientID }),
+                  prioritySpeakerPermissionKey(for: member, in: room) == key else { return .interrupted }
+            guard allowed else { return .permissionDenied(permission: nil) }
+        }
         return await target.session.changeTalkPower(change: change, channel: target.channel, generation: target.generation)
     }
 
@@ -1904,6 +1964,31 @@ struct ConnectedServerView: View {
         guard tabSelected, !model.reconnecting, let session = model.fileSession else { return }
         fileTarget = ChannelFileTarget(room: room, session: session, serverKey: session.snapshot().serverKey)
     }
+}
+
+private struct PrioritySpeakerPermissionKey: Equatable {
+    struct Member: Equatable {
+        let clientID: UInt16
+        let databaseID: UInt64
+        let serverGroupIDs: [UInt64]
+        let channelGroupID: UInt64?
+        let inheritedChannelGroupFrom: UInt64?
+
+        init(_ member: RoomMember) {
+            clientID = member.clientId
+            databaseID = member.databaseId
+            serverGroupIDs = member.serverGroups.map(\.id).sorted()
+            channelGroupID = member.channelGroup?.id
+            inheritedChannelGroupFrom = member.inheritedChannelGroupFrom
+        }
+    }
+
+    let session: ObjectIdentifier
+    let generation: UInt64
+    let channel: UInt64
+    let actor: Member
+    let recipient: Member
+    let recipientUID: String
 }
 
 private struct AwayStatusTarget: Identifiable {
