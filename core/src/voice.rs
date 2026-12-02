@@ -18,6 +18,10 @@ use tsproto_types::Uid;
 mod spatial_audio;
 
 pub const FRAME: usize = 960;
+const CAPTURE_FRAME_INTERVAL: Duration = Duration::from_millis(20);
+const CAPTURE_START_BUFFER: Duration = Duration::from_millis(60);
+// AVAudioEngine may deliver five or more 20 ms frames in one tap callback.
+const CAPTURE_QUEUE_FRAMES: usize = 16;
 const SPEAKING_HOLD: Duration = Duration::from_millis(750);
 const SPEAKING_RMS_THRESHOLD: f64 = 0.002;
 const PRIORITY_HOLD: Duration = Duration::from_millis(80);
@@ -522,6 +526,32 @@ pub(crate) struct CapturedFrame {
     samples: Vec<f32>,
 }
 
+#[derive(Default)]
+pub(crate) struct CaptureClock {
+    next: Option<tokio::time::Instant>,
+}
+
+impl CaptureClock {
+    pub(crate) fn deadline(&self, now: tokio::time::Instant) -> tokio::time::Instant {
+        self.next.map_or(now + CAPTURE_START_BUFFER, |next| next.max(now))
+    }
+
+    pub(crate) fn sent(&mut self, scheduled: tokio::time::Instant, now: tokio::time::Instant) {
+        // Keep the sample clock through normal timer jitter without sending bursts to catch up.
+        self.next = Some((scheduled + CAPTURE_FRAME_INTERVAL).max(now + CAPTURE_FRAME_INTERVAL / 2));
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.next = None;
+    }
+}
+
+impl CapturedFrame {
+    pub(crate) fn is_current(&self, voice: &Voice) -> bool {
+        self.epoch == voice.capture_epoch()
+    }
+}
+
 impl AudioIo {
     pub(crate) fn set_channel(&mut self, route: Option<(u64, CodecType)>) -> Result<bool, String> {
         if route == self.route {
@@ -645,7 +675,7 @@ impl Voice {
     }
 
     fn pair_with_whisper_activity(whisper_activity: Arc<WhisperActivityQueue>) -> AudioIo {
-        let (capture, frames) = mpsc::channel(4);
+        let (capture, frames) = mpsc::channel(CAPTURE_QUEUE_FRAMES);
         let (enabled, changes) = watch::channel(DeviceState::default());
         AudioIo {
             capture: frames,
@@ -1631,15 +1661,58 @@ mod tests {
     }
 
     #[test]
+    fn five_frame_input_batches_are_sent_at_a_steady_cadence() {
+        let mut io = Voice::pair();
+        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.voice.set_devices(true, true, false, false);
+        let mut clock = CaptureClock::default();
+        let origin = tokio::time::Instant::now();
+        let mut next = clock.deadline(origin);
+        assert_eq!(next, origin + CAPTURE_START_BUFFER);
+        let mut sent = 0;
+        for elapsed in 0..1_300 {
+            let now = origin + Duration::from_millis(elapsed);
+            // Typical five-frame iOS callbacks alternate between 92 and 108 ms.
+            if elapsed < 1_200 && (elapsed % 200 == 0 || elapsed % 200 == 92) {
+                for _ in 0..5 {
+                    io.voice.submit_capture(vec![0.1; FRAME]);
+                }
+            }
+            if now == next && sent < 60 {
+                let frame = io.capture.try_recv().unwrap();
+                assert!(frame.is_current(&io.voice));
+                let actual = now + Duration::from_millis(1);
+                clock.sent(next, actual);
+                next = clock.deadline(actual);
+                assert_eq!(next, now + CAPTURE_FRAME_INTERVAL);
+                sent += 1;
+            }
+        }
+        assert_eq!(sent, 60);
+        assert_eq!(io.voice.diagnostics().tx_full, 0);
+        assert!(io.capture.try_recv().is_err());
+        let late = origin + Duration::from_secs(2);
+        clock.sent(origin + Duration::from_secs(1), late);
+        assert_eq!(clock.deadline(late), late + CAPTURE_FRAME_INTERVAL / 2);
+        clock.reset();
+        assert_eq!(clock.deadline(late), late + CAPTURE_START_BUFFER);
+    }
+
+    #[test]
     fn full_capture_queue_counts_only_eligible_frames() {
         let mut io = Voice::pair();
         io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
-        for _ in 0..7 {
+        for _ in 0..6 {
             io.voice.submit_capture(vec![0.1; FRAME]);
         }
+        assert_eq!(io.voice.diagnostics().tx_full, 0);
+        for _ in 6..CAPTURE_QUEUE_FRAMES + 3 {
+            io.voice.submit_capture(vec![0.1; FRAME]);
+        }
+        let capacity = CAPTURE_QUEUE_FRAMES as u64;
         let stats = io.voice.diagnostics();
-        assert_eq!((stats.tx_enqueued, stats.tx_full, stats.tx_sent), (4, 3, 0));
+        assert_eq!((stats.tx_enqueued, stats.tx_full, stats.tx_sent), (capacity, 3, 0));
         io.capture.try_recv().unwrap();
         io.voice.submit_capture(vec![0.1; FRAME]);
         io.voice.set_devices(true, true, true, false);
@@ -1647,7 +1720,7 @@ mod tests {
         let stats = io.voice.diagnostics();
         assert_eq!(
             (stats.tx_enqueued, stats.tx_full, stats.rx_packets),
-            (5, 3, 0)
+            (capacity + 1, 3, 0)
         );
     }
 

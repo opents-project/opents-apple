@@ -653,6 +653,10 @@ async fn run(
     tokio::pin!(deadline);
     let mut files = files::Worker::default();
     let mut last_audio = None;
+    let mut pending_capture: Option<voice::CapturedFrame> = None;
+    let mut capture_clock = voice::CaptureClock::default();
+    let send_capture = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(send_capture);
     let end_talk = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(end_talk);
     let mut ready = false;
@@ -708,19 +712,33 @@ async fn run(
         });
         if io.set_channel(capture_channel(&mut pending, current))? {
             last_audio = None;
+            pending_capture = None;
+            capture_clock.reset();
         }
         let event = tokio::select! {
             stop = stop_or_timeout(&mut closed, deadline.as_mut(), ready) => { stop?; break; },
-            frame = io.capture.recv(), if connected => {
+            frame = io.capture.recv(), if connected && pending_capture.is_none() => {
                 let Some(frame) = frame else { break };
+                if confirmed_away.is_some() || !con.can_send_audio() || !frame.is_current(&io.voice) {
+                    continue;
+                }
+                pending_capture = Some(frame);
+                send_capture.as_mut().reset(capture_clock.deadline(tokio::time::Instant::now()));
+                continue;
+            }
+            _ = &mut send_capture, if connected && pending_capture.is_some() => {
+                let frame = pending_capture.take().unwrap();
                 if confirmed_away.is_some() || !con.can_send_audio() { continue; }
                 if io.send_frame(frame, &mut con, &mut last_audio)? {
+                    let now = tokio::time::Instant::now();
+                    capture_clock.sent(send_capture.deadline(), now);
                     io.voice.audio_sent(last_audio.as_ref().is_some_and(voice::SentAudio::is_channel));
-                    end_talk.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(65));
+                    end_talk.as_mut().reset(now + Duration::from_millis(65));
                 }
                 continue;
             }
             _ = &mut end_talk, if connected && last_audio.is_some() => {
+                capture_clock.reset();
                 if let Some(sent) = last_audio.take() {
                     sent.finish(&mut con)?;
                 }
@@ -1248,6 +1266,8 @@ async fn run(
                 if let Some((_, request, _)) = pending_chat.take() {
                     let _ = request.reply.send(Some("Connection interrupted".into()));
                 }
+                pending_capture = None;
+                capture_clock.reset();
                 io = replace_audio(&io, current_voice);
                 audio_generation += 1;
                 inbox.lock().unwrap().reset_pokes(audio_generation);
