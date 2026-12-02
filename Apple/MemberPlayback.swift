@@ -254,9 +254,6 @@ private struct MemberRow: View {
         } else if speaking {
             icon = "waveform.circle.fill"
             label = "Speaking"
-        } else if member.isSelf {
-            icon = "person.crop.circle.fill"
-            label = "You"
         } else if contact != nil {
             icon = contactIcon
             label = contactLabel
@@ -312,14 +309,6 @@ private struct MemberRow: View {
                     .font(.caption2).foregroundStyle(.red)
                     .accessibilityLabel("Recording")
             }
-            if member.prioritySpeaker {
-                Label("Priority Speaker", systemImage: "megaphone.fill")
-                    .labelStyle(.iconOnly)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .help("Priority Speaker")
-            }
             if let request = member.talkPowerRequest {
                 Label("Talk Power Requested", systemImage: "hand.raised.fill")
                     .labelStyle(.iconOnly)
@@ -345,11 +334,22 @@ private struct MemberRow: View {
     private var groupBadges: some View {
         let serverGroups = member.serverGroups.filter { $0.iconId != 0 }
         return HStack(spacing: 3) {
+            if member.isSelf {
+                Text("You").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
+            }
             if !serverGroups.isEmpty {
                 MemberGroupBadge(groups: serverGroups, scope: "Server groups", letter: "S", color: .blue)
             }
             if let channelGroup = member.channelGroup, channelGroup.iconId != 0 {
                 MemberGroupBadge(groups: [channelGroup], scope: "Channel group", letter: "C", color: .purple)
+            }
+            if member.prioritySpeaker {
+                Label("Priority Speaker", systemImage: "megaphone.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help("Priority Speaker")
             }
         }
         .fixedSize()
@@ -534,10 +534,13 @@ struct ServerMemberDetails<Actions: View>: View {
         Form {
             Section {
                 Label {
-                    Text(verbatim: member.name).font(.title2.weight(.semibold))
+                    HStack {
+                        Text(verbatim: member.name).font(.title2.weight(.semibold))
+                        if member.isSelf { Text("You").font(.caption).foregroundStyle(Color.accentColor) }
+                    }
                 } icon: {
                     ServerArtworkImage(source: avatar, size: 44,
-                                       fallback: member.isSelf ? "person.crop.circle.fill" : "person.crop.circle")
+                                       fallback: "person.crop.circle")
                 }
                 avatarControls
                 actions()
@@ -652,9 +655,12 @@ private struct MemberConnectionQuality: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let quality = member.connectionQuality(using: voice)
             Button { showingDetails = true } label: {
-                HStack(spacing: 4) {
-                    Text(verbatim: ping(quality, includeVariation: false))
-                    if let loss = treePacketLoss(quality) { Text(verbatim: loss) }
+                ZStack(alignment: .trailing) {
+                    Text(verbatim: "\(9_999.formatted()) ms").hidden().accessibilityHidden(true)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(verbatim: ping(quality, includeVariation: false))
+                        if let loss = treePacketLoss(quality) { Text(verbatim: loss) }
+                    }
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -667,7 +673,6 @@ private struct MemberConnectionQuality: View {
             .accessibilityLabel(Text("Connection quality for \(member.name)"))
             .accessibilityValue(Text(verbatim: [ping(quality), lossSummary(quality), accessibilityRates(quality)].filter { !$0.isEmpty }.joined(separator: ", ")))
         }
-        // Packet loss can widen the label to the left while the popover is open.
         .popover(isPresented: $showingDetails, attachmentAnchor: .point(.trailing)) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Connection quality for \(member.name)").font(.headline)
