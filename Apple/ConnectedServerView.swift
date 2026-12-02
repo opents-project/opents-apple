@@ -162,7 +162,7 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
+                                       navigationTitle: model.server)
         .mobileAxisToolbar { vertical in
             if tabSelected && !tiled { mobileActions(vertical: vertical) }
         }
@@ -178,8 +178,7 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: title, subtitle: title,
-                                       alignsLeading: usesPhoneColumnNavigation)
+                                       navigationTitle: title, subtitle: title)
         .mobileAxisToolbar { vertical in
             if tabSelected { mobileActions(vertical: vertical) }
         }

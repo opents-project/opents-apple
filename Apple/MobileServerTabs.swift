@@ -74,15 +74,13 @@ extension View {
 
     @ViewBuilder
     func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String = "",
-                                       subtitle: String? = nil,
-                                       alignsLeading: Bool = false) -> some View {
+                                       subtitle: String? = nil) -> some View {
         if let tabs, tabs.showsConnectionSwitcher {
             if #available(iOS 27.1, *) {
-                modifier(AdaptiveConnectionToolbar(tabs: tabs, title: navigationTitle, subtitle: subtitle,
-                                                   alignsLeading: alignsLeading))
+                modifier(AdaptiveConnectionToolbar(tabs: tabs, subtitle: subtitle))
             } else {
-                self.navigationTitle(navigationTitle).toolbar {
-                    mobileConnectionTitle(tabs: tabs, subtitle: subtitle, alignsLeading: alignsLeading)
+                self.navigationTitle("").safeAreaInset(edge: .top, spacing: 0) {
+                    MobileServerConnectionHeader(tabs: tabs, subtitle: subtitle)
                 }
             }
         } else {
@@ -184,43 +182,39 @@ private struct MobileAxisToolbar<Items: ToolbarContent>: ViewModifier {
     }
 }
 
-@ToolbarContentBuilder
-private func mobileConnectionTitle(tabs: ServerTabs, subtitle: String?,
-                                   alignsLeading: Bool) -> some ToolbarContent {
-    if alignsLeading, #available(iOS 26.0, *) {
-        ToolbarItem(placement: .topBarLeading) {
-            MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
-        }
-        .sharedBackgroundVisibility(.hidden)
-    } else {
-        ToolbarItem(placement: alignsLeading ? .topBarLeading : .principal) {
-            MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
-        }
-    }
-}
-
 @available(iOS 27.1, *)
 private struct AdaptiveConnectionToolbar: ViewModifier {
     let tabs: ServerTabs
-    let title: String
     let subtitle: String?
-    let alignsLeading: Bool
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
 
     func body(content: Content) -> some View {
-        if verticalEdge != nil {
-            content.navigationTitle("")
-                .toolbar {
+        content.navigationTitle("")
+            .toolbar {
+                if verticalEdge != nil {
                     ToolbarItem(placement: .topBarPinnedTrailing) {
                         MobileServerConnectionMenu(tabs: tabs, iconOnly: true)
                     }
                     .axisBehavior(.verticalPreferred)
                 }
-        } else {
-            content.navigationTitle(title).toolbar {
-                mobileConnectionTitle(tabs: tabs, subtitle: subtitle, alignsLeading: alignsLeading)
             }
-        }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if verticalEdge == nil {
+                    MobileServerConnectionHeader(tabs: tabs, subtitle: subtitle)
+                }
+            }
+    }
+}
+
+struct MobileServerConnectionHeader: View {
+    let tabs: ServerTabs
+    var subtitle: String? = nil
+
+    var body: some View {
+        MobileServerConnectionMenu(tabs: tabs, subtitle: subtitle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
     }
 }
 
