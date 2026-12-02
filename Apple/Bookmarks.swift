@@ -93,9 +93,6 @@ struct BookmarkManager: View {
     @ObservedObject var model: ServerModel
     @Environment(\.dismiss) private var dismiss
     @State private var edit: BookmarkEdit?
-    #if os(iOS)
-    @State private var orderMode: EditMode = .inactive
-    #endif
 
     var body: some View {
         NavigationStack {
@@ -107,22 +104,14 @@ struct BookmarkManager: View {
             #if os(iOS)
             .listStyle(.insetGrouped)
             .navigationBarTitleDisplayMode(.inline)
-            .environment(\.editMode, $orderMode)
             #endif
             .navigationTitle("Manage bookmarks")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    #if os(iOS)
-                    if !orderMode.isEditing { Button("Done") { dismiss() } }
-                    #else
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                    #endif
-                }
                 #if os(iOS)
-                ToolbarItem(placement: .primaryAction) {
-                    Button(orderMode.isEditing ? LocalizedStringKey("Done") : "Reorder") {
-                        withAnimation { orderMode = orderMode.isEditing ? .inactive : .active }
-                    }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                #else
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 #endif
             }
@@ -182,6 +171,34 @@ private struct BookmarkOrder {
     let ids: [BookmarkRootEntry.ID]
     let move: (IndexSet, Int) -> Void
 }
+
+#if os(iOS)
+private enum BookmarkDropTarget: Equatable {
+    case reorder(BookmarkRootEntry.ID, after: Bool)
+    case folder(BookmarkFolder.ID)
+}
+
+private struct BookmarkReorderHandle: View {
+    let drag: (CGPoint?, Bool) -> Void
+    let adjust: (AccessibilityAdjustmentDirection) -> Void
+    @GestureState private var dragging = false
+
+    var body: some View {
+        Image(systemName: "line.3.horizontal")
+            .foregroundStyle(.secondary)
+            .frame(width: 36, height: 44)
+            .contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { drag($0.location, false) }
+                .onEnded { drag($0.location, true) })
+            .onChange(of: dragging) { _, active in if !active { drag(nil, false) } }
+            .accessibilityElement()
+            .accessibilityLabel("Reorder")
+            .accessibilityAdjustableAction(adjust)
+    }
+}
+#endif
 
 #if os(macOS)
 private struct BookmarkDropPosition: Equatable {
@@ -254,13 +271,10 @@ struct BookmarkSection: View {
     @State private var folderToDelete: BookmarkFolder?
     @State private var failure: String?
     private var managesOrder: Bool { connect == nil && openEditor != nil }
-    #if os(iOS)
-    @Environment(\.editMode) private var editMode
-    @State private var sortingFolderID: BookmarkFolder.ID?
-
-    private var sorting: Bool { managesOrder && editMode?.wrappedValue.isEditing == true }
-    #elseif os(macOS)
     @State private var orderFrames: [BookmarkRootEntry.ID: CGRect] = [:]
+    #if os(iOS)
+    @State private var mobileDropTarget: BookmarkDropTarget?
+    #elseif os(macOS)
     @State private var dropPosition: BookmarkDropPosition?
     #endif
 
@@ -271,7 +285,7 @@ struct BookmarkSection: View {
 
     private var showsRowOptions: Bool {
         #if os(iOS)
-        showsManagementActions && !sorting
+        showsManagementActions
         #else
         true
         #endif
@@ -285,21 +299,8 @@ struct BookmarkSection: View {
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
         let root = folders.rootEntries(ungrouped: grouped[nil, default: []])
-        Group {
-            #if os(iOS)
-            if sorting {
-                sortingRows(root, grouped: grouped, folders: folders.entries)
-            } else {
-                bookmarkList(root, grouped: grouped, folders: folders.entries)
-            }
-            #else
-            bookmarkList(root, grouped: grouped, folders: folders.entries)
-            #endif
-        }
+        bookmarkList(root, grouped: grouped, folders: folders.entries)
         #if os(iOS)
-        .onChange(of: sorting) { _, active in
-            sortingFolderID = active && expandedFolders.count == 1 ? expandedFolders.first : nil
-        }
         .listSectionSeparator(inSidebar ? .hidden : .automatic)
         #endif
         .sheet(item: $editing) { edit in
@@ -364,56 +365,6 @@ struct BookmarkSection: View {
         }
     }
 
-    #if os(iOS)
-    @ViewBuilder private func sortingRows(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
-                                          folders: [BookmarkFolder]) -> some View {
-        if let folder = folders.first(where: { $0.id == sortingFolderID }) {
-            Section {
-                Button("Bookmarks", systemImage: "chevron.left") { sortingFolderID = nil }
-                let members = grouped[folder.id, default: []]
-                if members.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
-                bookmarkRows(members, in: folder.id, folders: folders)
-            } header: {
-                Text(verbatim: folder.name)
-            }
-        } else {
-            Section {
-                ForEach(root) { entry in
-                    sortingRow(entry)
-                }
-                .onMove { source, destination in
-                    reorderRoot(root, from: source, to: destination)
-                }
-            }
-        }
-    }
-
-    private func sortingRow(_ entry: BookmarkRootEntry) -> some View {
-        Button {
-            switch entry {
-            case .bookmark(let bookmark): editBookmark(bookmark)
-            case .folder(let folder): sortingFolderID = folder.id
-            }
-        } label: {
-            HStack {
-                switch entry {
-                case .bookmark(let bookmark):
-                    mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
-                case .folder(let folder):
-                    mobileRowLabel(Text(verbatim: folder.name), symbol: "folder")
-                }
-                Spacer(minLength: 0)
-                if case .folder = entry {
-                    mobileChevron
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-    #endif
-
     private func folderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder],
                            order: BookmarkOrder) -> some View {
         DisclosureGroup(isExpanded: Binding(
@@ -426,7 +377,9 @@ struct BookmarkSection: View {
             orderableRow(.folder(folder.id), order: order) {
                 HStack {
                     #if os(iOS)
-                    mobileRowLabel(Text(verbatim: folder.name), symbol: "folder")
+                    let title = mobileDropTarget == .folder(folder.id)
+                        ? Text("Move into \(folder.name)") : Text(verbatim: folder.name)
+                    mobileRowLabel(title, symbol: "folder").lineLimit(1)
                     #else
                     Label { Text(verbatim: folder.name) } icon: { Image(systemName: "folder") }
                     #endif
@@ -461,13 +414,6 @@ struct BookmarkSection: View {
     }
 
     #if os(iOS)
-    private var mobileChevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.primary)
-            .accessibilityHidden(true)
-    }
-
     private func mobileRowLabel(_ title: Text, symbol: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
@@ -499,9 +445,6 @@ struct BookmarkSection: View {
         return ForEach(members) { bookmark in
             bookmarkRow(bookmark, in: folderID, folders: folders, order: order)
         }
-        #if os(iOS)
-        .onMove(perform: managesOrder ? order.move : nil)
-        #endif
     }
 
     @ViewBuilder
@@ -512,15 +455,17 @@ struct BookmarkSection: View {
             #if os(iOS)
             let label = mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            HStack(spacing: 8) {
-                if let connect {
-                    Button { connect(bookmark) } label: { label.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                } else {
-                    label
-                }
-                if showsRowOptions {
-                    rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
+            orderableRow(.bookmark(bookmark.id), order: order, folderID: folderID) {
+                HStack(spacing: 8) {
+                    if let connect {
+                        Button { connect(bookmark) } label: { label.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                    } else {
+                        label
+                    }
+                    if showsRowOptions {
+                        rowOptions("Bookmark options") { bookmarkActions(bookmark, in: folderID, folders: folders) }
+                    }
                 }
             }
             .listRowSeparator(inSidebar ? .hidden : .automatic)
@@ -584,6 +529,7 @@ struct BookmarkSection: View {
 
     @ViewBuilder
     private func orderableRow<Content: View>(_ id: BookmarkRootEntry.ID, order: BookmarkOrder,
+                                             folderID: BookmarkFolder.ID? = nil,
                                              @ViewBuilder content: () -> Content) -> some View {
         #if os(macOS)
         if managesOrder, order.ids.count > 1 {
@@ -611,9 +557,74 @@ struct BookmarkSection: View {
             content()
         }
         #else
-        content()
+        if managesOrder {
+            let reorderAfter = mobileDropTarget == .reorder(id, after: true)
+            HStack(spacing: 4) {
+                content()
+                BookmarkReorderHandle { point, ended in
+                    updateMobileDrop(from: id, folderID: folderID, point: point, ended: ended, order: order)
+                } adjust: { direction in
+                    adjustBookmark(id, direction: direction, order: order)
+                }
+            }
+            .background {
+                if case .folder(let folder) = id, mobileDropTarget == .folder(folder) {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.16))
+                }
+            }
+            .overlay(alignment: reorderAfter ? .bottom : .top) {
+                if reorderAfter || mobileDropTarget == .reorder(id, after: false) {
+                    Rectangle().fill(Color.accentColor).frame(height: 2).allowsHitTesting(false)
+                }
+            }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in orderFrames[id] = frame }
+            .onDisappear { orderFrames[id] = nil }
+        } else {
+            content()
+        }
         #endif
     }
+
+    #if os(iOS)
+    private func updateMobileDrop(from id: BookmarkRootEntry.ID, folderID: BookmarkFolder.ID?,
+                                  point: CGPoint?, ended: Bool, order: BookmarkOrder) {
+        let target = point.flatMap { mobileTarget(at: $0, from: id, folderID: folderID, order: order) }
+        mobileDropTarget = ended ? nil : target
+        guard ended, let target else { return }
+        switch target {
+        case .folder(let folder):
+            if case .bookmark(let bookmark) = id { moveBookmark(bookmark, to: folder) }
+        case .reorder(let target, let after):
+            if let source = order.ids.firstIndex(of: id), let destination = order.ids.firstIndex(of: target) {
+                order.move(IndexSet(integer: source), destination + (after ? 1 : 0))
+            }
+        }
+    }
+
+    private func mobileTarget(at point: CGPoint, from id: BookmarkRootEntry.ID,
+                              folderID: BookmarkFolder.ID?, order: BookmarkOrder) -> BookmarkDropTarget? {
+        for (row, frame) in orderFrames where row != id && frame.insetBy(dx: -16, dy: 0).contains(point) {
+            if case .bookmark = id, case .folder(let folder) = row, folder != folderID,
+               abs(point.y - frame.midY) < frame.height / 4 {
+                return .folder(folder)
+            }
+            if order.ids.contains(row) { return .reorder(row, after: point.y >= frame.midY) }
+        }
+        return nil
+    }
+
+    private func adjustBookmark(_ id: BookmarkRootEntry.ID, direction: AccessibilityAdjustmentDirection,
+                                order: BookmarkOrder) {
+        guard let index = order.ids.firstIndex(of: id) else { return }
+        switch direction {
+        case .increment where index + 1 < order.ids.count:
+            order.move(IndexSet(integer: index), index + 2)
+        case .decrement where index > 0:
+            order.move(IndexSet(integer: index), index - 1)
+        default: break
+        }
+    }
+    #endif
 
     #if os(macOS)
     private func updateBookmarkDrop(from id: BookmarkRootEntry.ID, offset: CGPoint?, ended: Bool,
@@ -654,14 +665,16 @@ struct BookmarkSection: View {
                     Button("Ungrouped") { updateFolders { $0.move(bookmark.id, to: nil) } }
                 }
                 ForEach(folders.filter { $0.id != folderID }) { folder in
-                    Button {
-                        updateFolders { $0.move(bookmark.id, to: folder.id) }
-                        expandedFolders.insert(folder.id)
-                    } label: { Text(verbatim: folder.name) }
+                    Button { moveBookmark(bookmark.id, to: folder.id) } label: { Text(verbatim: folder.name) }
                 }
             }
         }
         Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
+    }
+
+    private func moveBookmark(_ bookmark: ServerBookmark.ID, to folder: BookmarkFolder.ID) {
+        updateFolders { $0.move(bookmark, to: folder) }
+        expandedFolders.insert(folder)
     }
 
     private func editBookmark(_ bookmark: ServerBookmark) {

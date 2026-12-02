@@ -2729,6 +2729,17 @@
         }
       }
     },
+    "Move into %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移入 %@"
+          }
+        }
+      }
+    },
     "Move to Folder": {
       "localizations": {
         "zh-Hans": {
