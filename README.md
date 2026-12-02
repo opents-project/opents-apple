@@ -4,6 +4,10 @@ OpenTS is an Apache-2.0 native macOS and iOS client in early development for exi
 
 The first milestone connects to a server address or server nickname, displays the live channel hierarchy and channel properties, and disconnects. Select a channel and choose **Join Channel**, or double-click it on macOS. The current channel is marked after the server confirms the move. The app keeps one TS3 identity per device in the system Keychain and reuses it across launches. My Identity displays its public UID. The last connected server and nickname are saved locally. The Apple audio engine receives Opus and supports microphone input with push-to-talk. Enable the microphone, then hold **Hold to Talk** in the app window. Audio controls are also available in the macOS menu bar. See the acceptance checklist for tested configurations and open interoperability cases.
 
+## iOS and iPadOS beta
+
+[Join the OpenTS public beta on TestFlight](https://testflight.apple.com/join/FVvndDcv).
+
 ## Build
 
 On an Apple Silicon Mac with Xcode, XcodeGen, CMake and rustup installed:
