@@ -41,6 +41,17 @@ struct MemberDragScope {
 }
 
 #if os(macOS)
+private struct SidebarMemberHoverKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (MemberSelection) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var sidebarMemberHover: (@MainActor (MemberSelection) -> Void)? {
+        get { self[SidebarMemberHoverKey.self] }
+        set { self[SidebarMemberHoverKey.self] = newValue }
+    }
+}
+
 @MainActor
 final class MemberDragTargets {
     fileprivate let rows = NSHashTable<MemberDropSurface.Surface>.weakObjects()
@@ -219,6 +230,9 @@ private struct MemberRow: View {
     let channel: UInt64
     let dragScope: MemberDragScope?
     let select: () -> Void
+    #if os(macOS)
+    @Environment(\.sidebarMemberHover) private var sidebarMemberHover
+    #endif
 
     private let iconWidth: CGFloat = 18
     private let summarySpacing: CGFloat = 5
@@ -376,6 +390,12 @@ private struct MemberRow: View {
         }
         .frame(minHeight: 24)
         .contentShape(Rectangle())
+        #if os(macOS)
+        .onHover { hovering in
+            // Opening a native context menu can move hover away from the row.
+            if hovering { sidebarMemberHover?(selection) }
+        }
+        #endif
     }
 }
 

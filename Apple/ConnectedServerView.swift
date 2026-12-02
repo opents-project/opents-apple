@@ -73,6 +73,7 @@ struct ConnectedServerView: View {
     #if os(macOS)
     @State private var memberGroupAssignment: MemberGroupAssignmentTarget?
     @State private var memberPermissionTarget: MemberGroupAssignmentTarget?
+    @State private var sidebarPrioritySpeakerMember: MemberSelection?
     @State private var memberDragTargets = MemberDragTargets()
     @State private var memberMoveInProgress = false
     @State private var memberMoveError: String?
@@ -450,7 +451,15 @@ struct ConnectedServerView: View {
         }
         #endif
         .onChange(of: selection) { _, target in
+            #if os(macOS)
+            if case .member(let member)? = target {
+                sidebarPrioritySpeakerMember = member
+            } else {
+                sidebarPrioritySpeakerMember = nil
+            }
+            #else
             verifiedPrioritySpeakerPermission = nil
+            #endif
             if case .member? = target {
                 showingChat = false
                 #if os(macOS)
@@ -908,13 +917,16 @@ struct ConnectedServerView: View {
             }
             #if os(macOS)
             .environment(\.sidebarRowSize, channelTreeDensity == .compact ? .small : .medium)
+            .environment(\.sidebarMemberHover, onSidebarMemberHover)
             #else
             .environment(\.mobileChannelViewport, channelViewport)
             #endif
             .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: sidebarPrimaryAction)
             #if os(macOS)
             .task(id: sidebarPrioritySpeakerPermission) {
-                guard case .member(let target)? = selection else { return }
+                guard let target = sidebarPrioritySpeakerTarget else { return }
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                guard target == sidebarPrioritySpeakerTarget else { return }
                 await verifyPrioritySpeakerPermission(sidebarPrioritySpeakerPermission, for: target)
             }
             #endif
@@ -1040,9 +1052,23 @@ struct ConnectedServerView: View {
     }
 
     #if os(macOS)
+    private var sidebarPrioritySpeakerTarget: MemberSelection? {
+        if let sidebarPrioritySpeakerMember, findMember(sidebarPrioritySpeakerMember) != nil {
+            return sidebarPrioritySpeakerMember
+        }
+        if case .member(let member)? = selection { return member }
+        return nil
+    }
+
     private var sidebarPrioritySpeakerPermission: PrioritySpeakerPermissionKey? {
-        guard let selectedMember else { return nil }
-        return prioritySpeakerPermissionKey(for: selectedMember.member, in: selectedMember.room)
+        guard let target = sidebarPrioritySpeakerTarget, let member = findMember(target) else { return nil }
+        return prioritySpeakerPermissionKey(for: member.member, in: member.room)
+    }
+
+    private func onSidebarMemberHover(_ target: MemberSelection) {
+        guard let match = findMember(target),
+              prioritySpeakerPermissionKey(for: match.member, in: match.room) != nil else { return }
+        sidebarPrioritySpeakerMember = target
     }
     #endif
 
@@ -2010,7 +2036,7 @@ struct ConnectedServerView: View {
     private func verifyPrioritySpeakerPermission(_ key: PrioritySpeakerPermissionKey?, for target: MemberSelection) async {
         guard !Task.isCancelled else { return }
         verifiedPrioritySpeakerPermission = nil
-        guard let key, selection == .member(target), let session = model.connectedSession,
+        guard let key, isPrioritySpeakerVerificationTarget(target), let session = model.connectedSession,
               ObjectIdentifier(session) == key.session else { return }
         while !Task.isCancelled {
             if checkingPrioritySpeakerPermission || talkPowerChanging {
@@ -2022,12 +2048,20 @@ struct ConnectedServerView: View {
                                                                  databaseId: key.recipient.databaseID,
                                                                  channel: key.channel, generation: key.generation)
             checkingPrioritySpeakerPermission = false
-            guard !Task.isCancelled, selection == .member(target), let current = findMember(target),
+            guard !Task.isCancelled, isPrioritySpeakerVerificationTarget(target), let current = findMember(target),
                   prioritySpeakerPermissionKey(for: current.member, in: current.room) == key else { return }
             verifiedPrioritySpeakerPermission = allowed ? key : nil
             guard allowed else { return }
             do { try await Task.sleep(for: .seconds(30)) } catch { return }
         }
+    }
+
+    private func isPrioritySpeakerVerificationTarget(_ target: MemberSelection) -> Bool {
+        #if os(macOS)
+        sidebarPrioritySpeakerTarget == target
+        #else
+        selection == .member(target)
+        #endif
     }
 
     @ViewBuilder private func prioritySpeakerAction(_ member: RoomMember, in room: Room) -> some View {
