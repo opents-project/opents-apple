@@ -102,10 +102,34 @@ enum TerminationDisconnects {
 private final class MacApplicationDelegate: NSObject, NSApplicationDelegate {
     weak var tabs: ServerTabs?
     private var waitingForConnections = false
+    private var menuUpdateScheduled = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(menuItemsChanged(_:)),
+                                                   name: name, object: nil)
+        }
+        scheduleMenuUpdate()
+    }
+
+    @objc private func menuItemsChanged(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu, menu === NSApp.mainMenu else { return }
+        scheduleMenuUpdate()
+    }
 
     func applicationDidUpdate(_ notification: Notification) {
-        guard let menu = (notification.object as? NSApplication)?.mainMenu else { return }
-        MacMenuPriority.placeBusinessMenus(in: menu)
+        scheduleMenuUpdate()
+    }
+
+    private func scheduleMenuUpdate() {
+        guard !menuUpdateScheduled else { return }
+        menuUpdateScheduled = true
+        // SwiftUI may insert system menus after updating the focused connection.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.menuUpdateScheduled = false }
+            if let menu = NSApp.mainMenu { MacMenuPriority.placeBusinessMenus(in: menu) }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
