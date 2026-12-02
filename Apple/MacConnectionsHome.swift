@@ -40,14 +40,10 @@ struct MacConnectionsHome: View {
             }
             .toolbar {
                 if tabSelected {
-                    if !pending {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
-                                .labelStyle(.iconOnly)
-                                .help("New Connection")
-                        }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        NewConnectionToolbarButton(tabs: tabs)
+                        more
                     }
-                    ToolbarItem(placement: .primaryAction) { more }
                 }
             }
         }

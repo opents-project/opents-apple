@@ -287,7 +287,7 @@ struct MobileServerConnectionsSection: View {
                 connectionRow(tab)
             }
         } header: {
-            MobileConnectionsHeader(newConnection: tabs.requestConnection)
+            Text("Connections").foregroundStyle(.secondary)
         }
         .listSectionSeparator(.hidden)
     }
@@ -368,18 +368,4 @@ struct MobileServerConnectionsSection: View {
     }
 }
 
-struct MobileConnectionsHeader: View {
-    let newConnection: () -> Void
-
-    var body: some View {
-        HStack {
-            Text("Connections").foregroundStyle(.secondary)
-            Spacer()
-            Button("New Connection", systemImage: "plus", action: newConnection)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("mobile-sidebar-new-connection")
-        }
-    }
-}
 #endif

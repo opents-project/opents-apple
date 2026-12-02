@@ -43,8 +43,16 @@ struct MobileConnectionsHome: View {
                         }
                     }
                 } detail: {
-                    if pending { ConnectionAttemptView(model: model, tabs: tabs) }
-                    else { homeList(showsBookmarks: false) }
+                    if pending {
+                        ConnectionAttemptView(model: model, tabs: tabs)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    NewConnectionToolbarButton(tabs: tabs)
+                                }
+                            }
+                    } else {
+                        homeList(showsBookmarks: false)
+                    }
                 }
             } else {
                 NavigationStack {
@@ -100,11 +108,13 @@ struct MobileConnectionsHome: View {
                         Text("Enter a server address or paste an invite link to connect.")
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    Button("New Connection", action: tabs.requestConnection)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .fixedSize()
-                        .accessibilityIdentifier("mobile-home-new-connection")
+                    if showsBookmarks {
+                        Button("New Connection", action: tabs.requestConnection)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .fixedSize()
+                            .accessibilityIdentifier("mobile-home-new-connection")
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
@@ -118,7 +128,16 @@ struct MobileConnectionsHome: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Connections")
         .navigationBarTitleDisplayMode(showsBookmarks ? .large : .inline)
-        .mobileAxisToolbar { vertical in homeActions(vertical: vertical, showsNewConnection: !showsBookmarks || hasBookmarks) }
+        .mobileAxisToolbar { vertical in
+            if showsBookmarks {
+                homeActions(vertical: vertical, showsNewConnection: hasBookmarks)
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    NewConnectionToolbarButton(tabs: tabs)
+                    more
+                }
+            }
+        }
     }
 
     @ToolbarContentBuilder private func homeActions(vertical: Bool, showsNewConnection: Bool) -> some ToolbarContent {
@@ -136,15 +155,19 @@ struct MobileConnectionsHome: View {
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsNewConnection { newConnectionButton }
-                Menu {
-                    bookmarksButton
-                    identitiesButton
-                    contactsButton
-                    diagnosticsActions
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
+                more
             }
+        }
+    }
+
+    private var more: some View {
+        Menu {
+            bookmarksButton
+            identitiesButton
+            contactsButton
+            diagnosticsActions
+        } label: {
+            Label("More", systemImage: "ellipsis")
         }
     }
 

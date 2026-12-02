@@ -425,6 +425,18 @@ extension View {
     }
 }
 
+struct NewConnectionToolbarButton: View {
+    @ObservedObject var tabs: ServerTabs
+
+    var body: some View {
+        Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
+            .labelStyle(.iconOnly)
+            .help("New Connection")
+            .disabled(tabs.connection != nil)
+            .accessibilityIdentifier("connected-toolbar-new-connection")
+    }
+}
+
 #if os(macOS)
 struct ServerTabsView: View {
     @ObservedObject var tabs: ServerTabs
@@ -479,20 +491,7 @@ struct ServerConnectionsSection: View {
                 }
             }
         } header: {
-            HStack {
-                Text("Connections")
-                Spacer()
-                Button {
-                    tabs.requestConnection()
-                } label: {
-                    Label("New Connection", systemImage: "plus")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .help("New Connection")
-            }
+            Text("Connections")
         }
     }
 }
