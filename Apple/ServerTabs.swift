@@ -337,9 +337,48 @@ extension ServerTabs.Connection {
 
 private struct ServerConnectionPresentation: ViewModifier {
     @ObservedObject var tabs: ServerTabs
+
+    #if os(iOS)
+    private var showsAttempt: Bool { tabs.connectionAttempt != nil }
+
+    private var sheetDraft: Binding<ServerTabs.Connection?> {
+        Binding {
+            showsAttempt ? nil : tabs.connection
+        } set: { draft in
+            if !showsAttempt { tabs.connection = draft }
+        }
+    }
+    #else
+    private var sheetDraft: Binding<ServerTabs.Connection?> { $tabs.connection }
+    #endif
+
     func body(content: Content) -> some View {
         content
-            .sheet(item: $tabs.connection, onDismiss: tabs.connectionSheetDismissed) { draft in
+            #if os(iOS)
+            .allowsHitTesting(!showsAttempt)
+            .accessibilityHidden(showsAttempt)
+            .overlay {
+                if let attempt = tabs.connectionAttempt {
+                    ZStack {
+                        Color.black.opacity(0.24)
+                            .ignoresSafeArea()
+                            .accessibilityHidden(true)
+                        ConnectionAttemptView(model: attempt, tabs: tabs)
+                            .background(.background, in: RoundedRectangle(cornerRadius: 24))
+                            .clipShape(RoundedRectangle(cornerRadius: 24))
+                            .shadow(color: .black.opacity(0.20), radius: 18, y: 6)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityAddTraits(.isModal)
+                            .accessibilityIdentifier("connection-attempt-panel")
+                            .padding(16)
+                    }
+                }
+            }
+            .onChange(of: showsAttempt) { wasVisible, isVisible in
+                if wasVisible && !isVisible { tabs.connectionSheetDismissed() }
+            }
+            #endif
+            .sheet(item: sheetDraft, onDismiss: tabs.connectionSheetDismissed) { draft in
                 ServerConnectionSheet(draft: draft, tabs: tabs)
             }
             .alert("Connection failed", isPresented: Binding(
@@ -530,16 +569,26 @@ struct ServerConnectionSheet: View {
 
     var body: some View {
         Group {
+            #if os(macOS)
             if let attempt = tabs.connectionAttempt {
                 ConnectionAttemptView(model: attempt, tabs: tabs)
                     .interactiveDismissDisabled()
-            } else if draft.choosesSource {
-                sourceChooser
             } else {
-                form
+                draftForm
             }
+            #else
+            draftForm
+            #endif
         }
         .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $draft.identityUID) }
+    }
+
+    @ViewBuilder private var draftForm: some View {
+        if draft.choosesSource {
+            sourceChooser
+        } else {
+            form
+        }
     }
 
     @ViewBuilder private var sourceChooser: some View {
@@ -766,9 +815,7 @@ struct ConnectionAttemptView: View {
             panel.fixedSize(horizontal: false, vertical: true)
             ScrollView { panel }
         }
-        .frame(maxWidth: 480)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("connection-attempt-panel")
+        .frame(maxWidth: 428)
         #endif
     }
 
