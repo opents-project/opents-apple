@@ -235,6 +235,7 @@ private struct MemberRow: View {
         let outputOff = member.isSelf ? !audio.outputEnabledForTab : member.outputMuted || !member.outputEnabled
         let microphoneOff = member.isSelf ? !audio.microphoneEnabledForTab : member.microphoneMuted || !member.microphoneEnabled
         let awayMessage = member.awayMessage
+        let awayReason = awayMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasStatus = awayMessage != nil || outputOff || microphoneOff
         let contactIcon = contact == .blocked ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark"
         let contactLabel: LocalizedStringKey = contact == .blocked ? "Blocked locally" : "Friend"
@@ -274,16 +275,23 @@ private struct MemberRow: View {
             .accessibilityLabel(Text(label ?? ""))
             .accessibilityHidden(label == nil)
         return HStack(spacing: summarySpacing) {
-            if let awayMessage {
+            if let awayReason, !awayReason.isEmpty {
                 statusIcon
-                    .help(awayMessage.isEmpty ? Text("Away") : Text(verbatim: awayMessage))
-                    .accessibilityValue(Text(verbatim: awayMessage))
+                    .help(Text(verbatim: awayReason))
+                    .accessibilityValue(Text(verbatim: awayReason))
             } else {
                 statusIcon
             }
             Text(verbatim: member.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .layoutPriority(1)
+            if let awayReason, !awayReason.isEmpty {
+                Text(verbatim: "[\(awayReason)]")
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.tail)
+                    .accessibilityHidden(true)
+            }
             if hasStatus && contact != nil {
                 Label(contactLabel, systemImage: contactIcon)
                     .labelStyle(.iconOnly)
