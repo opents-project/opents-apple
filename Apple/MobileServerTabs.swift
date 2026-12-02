@@ -208,6 +208,7 @@ struct MobileServerConnectionMenu: View {
     var body: some View {
         let selected = tabs.selected
         let title = tabs.label(for: selected).title
+        let phoneTitle = UIDevice.current.userInterfaceIdiom == .phone && !iconOnly
         Menu {
             if tabs.showsConnectionSwitcher {
                 Section("Connections") {
@@ -238,18 +239,18 @@ struct MobileServerConnectionMenu: View {
                     }
                 }
             }
-            Section {
-                Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
-                Button("Disconnect from Current", systemImage: "bolt.horizontal.circle", role: .destructive) {
-                    tabs.disconnect(selected.model)
+            if phoneTitle && !tabs.showsConnectionSwitcher {
+                connectionActions(selected, disconnectTitle: "Disconnect")
+            } else {
+                Section {
+                    connectionActions(selected, disconnectTitle: "Disconnect from Current")
+                    if !phoneTitle && tabs.showsConnectionSwitcher {
+                        Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
+                            .disabled(!tabs.hasActiveConnection)
+                    }
+                } header: {
+                    Text("Connections")
                 }
-                .disabled(!selected.model.active)
-                if tabs.showsConnectionSwitcher {
-                    Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
-                        .disabled(!tabs.hasActiveConnection)
-                }
-            } header: {
-                Text("Connections")
             }
         } label: {
             if iconOnly {
@@ -268,6 +269,15 @@ struct MobileServerConnectionMenu: View {
         }
         .accessibilityHint("Connections")
         .accessibilityIdentifier("mobile-connection-switcher")
+    }
+
+    @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
+                                               disconnectTitle: LocalizedStringKey) -> some View {
+        Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
+        Button(disconnectTitle, systemImage: "bolt.horizontal.circle", role: .destructive) {
+            tabs.disconnect(selected.model)
+        }
+        .disabled(!selected.model.active)
     }
 
     private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
