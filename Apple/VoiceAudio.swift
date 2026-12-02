@@ -2,6 +2,8 @@ import AVFoundation
 import SwiftUI
 #if os(macOS)
 import Combine
+#elseif os(iOS)
+import UIKit
 #endif
 
 @MainActor
@@ -13,6 +15,7 @@ final class VoiceAudio: ObservableObject {
 
     @Published private(set) var captureMode = VoiceCaptureMode.pushToTalk
     var voiceActivated: Bool { captureMode == .voiceActivation }
+    static let thresholdRange = -70.0 ... -10.0
     @Published private(set) var threshold = -40.0
     @Published private(set) var continuousArmed = false
     @Published private(set) var calibrating = false
@@ -38,10 +41,28 @@ final class VoiceAudio: ObservableObject {
     private var observer: NSObjectProtocol?
     #if os(iOS)
     @Published private(set) var audioInterrupted = false
+    @Published private(set) var speakerOverride = false
     private var sessionObservers: [NSObjectProtocol] = []
     private var interruptedSettings: (mic: Bool, play: Bool)?
     private var ownsAudioSession = false
     private var lastEngineRecovery: ContinuousClock.Instant?
+    private var supportsSpeakerOverride: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    var canToggleSpeaker: Bool {
+        supportsSpeakerOverride && tabSelected && ownsAudioSession && engine != nil && !audioInterrupted
+            && AVAudioSession.sharedInstance().category == .playAndRecord
+    }
+
+    func toggleSpeaker() {
+        guard canToggleSpeaker else { return }
+        let enabled = !speakerOverride
+        do {
+            try AVAudioSession.sharedInstance().overrideOutputAudioPort(enabled ? .speaker : .none)
+            speakerOverride = enabled
+            lastEngineRecovery = nil
+        } catch {
+            message = String(localized: "Could not change speaker output: \(error.localizedDescription)")
+        }
+    }
     #endif
     private var installedTap = false
     private var gate = CaptureGate()
@@ -70,7 +91,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func setThreshold(_ value: Double) {
-        threshold = min(-10, max(-70, value))
+        threshold = min(Self.thresholdRange.upperBound, max(Self.thresholdRange.lowerBound, value))
         if let serverKey {
             UserDefaults.standard.set(threshold, forKey: "voiceActivationThreshold.v1." + serverKey)
         }
@@ -216,9 +237,12 @@ final class VoiceAudio: ObservableObject {
         releaseWhisperForConnection()
         #if os(iOS)
         if ownsAudioSession {
+            let session = AVAudioSession.sharedInstance()
+            if speakerOverride { try? session.overrideOutputAudioPort(.none) }
             ownsAudioSession = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
         }
+        speakerOverride = false
         #endif
     }
 
@@ -648,6 +672,7 @@ final class VoiceAudio: ObservableObject {
                     guard self.interruptedSettings == nil else { return }
                     self.interruptedSettings = (self.microphone, self.output)
                     self.ownsAudioSession = false
+                    self.speakerOverride = false
                     self.lastEngineRecovery = nil
                     self.stopEngine()
                     self.audioInterrupted = true
@@ -676,6 +701,7 @@ final class VoiceAudio: ObservableObject {
             Task { @MainActor in
                 guard let self, self.tabSelected, self.tabRevision == revision, self.voice === observedVoice,
                       self.interruptedSettings == nil, self.engine != nil else { return }
+                self.speakerOverride = false
                 self.lastEngineRecovery = nil
                 self.configure(mic: self.microphone, play: self.output, preferVoiceProcessing: !self.standardInput)
             }
@@ -801,8 +827,21 @@ final class VoiceAudio: ObservableObject {
     private func start(_ voice: Voice, mic: Bool, play: Bool, processing: Bool,
                        bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
         #if os(iOS)
-        try MicrophoneCapture.activateSession(microphone: mic, processing: processing, alreadyActive: ownsAudioSession)
+        try MicrophoneCapture.activateSession(microphone: mic, processing: processing,
+                                              alreadyActive: ownsAudioSession, defaultToSpeaker: !supportsSpeakerOverride)
         ownsAudioSession = true
+        if speakerOverride {
+            let session = AVAudioSession.sharedInstance()
+            if !mic {
+                speakerOverride = false
+            } else if !session.currentRoute.outputs.contains(where: { $0.portType == .builtInSpeaker }) {
+                do {
+                    try session.overrideOutputAudioPort(.speaker)
+                } catch {
+                    speakerOverride = false
+                }
+            }
+        }
         #endif
         let engine = AVAudioEngine()
         self.engine = engine

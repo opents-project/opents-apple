@@ -4,11 +4,13 @@ enum MicrophoneCapture {
     static var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
     #if os(iOS)
-    static func activateSession(microphone: Bool, processing: Bool, alreadyActive: Bool = false) throws {
+    static func activateSession(microphone: Bool, processing: Bool, alreadyActive: Bool = false,
+                                defaultToSpeaker: Bool = true) throws {
         let session = AVAudioSession.sharedInstance()
         let category: AVAudioSession.Category = microphone ? .playAndRecord : .playback
         let mode: AVAudioSession.Mode = microphone && processing ? .voiceChat : .default
-        let options: AVAudioSession.CategoryOptions = microphone ? [.defaultToSpeaker, .allowBluetoothHFP] : []
+        var options: AVAudioSession.CategoryOptions = microphone ? [.allowBluetoothHFP] : []
+        if microphone && defaultToSpeaker { options.insert(.defaultToSpeaker) }
         let configurationChanged = session.category != category || session.mode != mode || session.categoryOptions != options
         if configurationChanged {
             try session.setCategory(category, mode: mode, options: options)

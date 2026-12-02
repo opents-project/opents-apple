@@ -546,7 +546,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在本机阻止传入密语"
+            "value": "屏蔽传入耳语"
           }
         }
       }
@@ -4112,6 +4112,61 @@
           "stringUnit": {
             "state": "translated",
             "value": "激活阈值"
+          }
+        }
+      }
+    },
+    "Activation threshold · %lld dBFS": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "激活阈值 · %lld dBFS"
+          }
+        }
+      }
+    },
+    "Current input": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前输入"
+          }
+        }
+      }
+    },
+    "Turn Speaker On": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启外放"
+          }
+        }
+      }
+    },
+    "Turn Speaker Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭外放"
+          }
+        }
+      }
+    },
+    "Could not change speaker output: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法切换外放：%@"
           }
         }
       }

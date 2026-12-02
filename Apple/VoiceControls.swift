@@ -4,6 +4,7 @@ struct VoiceMenu: View {
     @ObservedObject var audio: VoiceAudio
     @ObservedObject private var whisperReception = WhisperReception.shared
     var includesMuteControls = true
+    var showActivationThreshold: (() -> Void)?
     #if os(macOS)
     @ObservedObject private var hotKey = TalkHotKey.shared
     @ObservedObject private var whisperHotKey = TalkHotKey.whisper
@@ -46,6 +47,19 @@ struct VoiceMenu: View {
                 Text(mode.label).tag(mode)
             }
         }
+        .pickerStyle(.inline)
+        if audio.voiceActivated, let showActivationThreshold {
+            Button("Activation threshold · \(Int(audio.threshold)) dBFS", systemImage: "chevron.forward",
+                   action: showActivationThreshold)
+        }
+        Divider()
+        #if os(iOS)
+        if audio.canToggleSpeaker {
+            Button(audio.speakerOverride ? "Turn Speaker Off" : "Turn Speaker On",
+                   systemImage: audio.speakerOverride ? "speaker.wave.2.fill" : "speaker.wave.2",
+                   action: audio.toggleSpeaker)
+        }
+        #endif
         Toggle("Block incoming whispers on this device", isOn: $whisperReception.isBlocked)
         #if os(macOS)
         deviceMenu(.input)
@@ -59,6 +73,36 @@ struct VoiceMenu: View {
             ConnectionAudioActions(audio: audio, inMenu: true)
         }
         #endif
+    }
+}
+
+private struct VoiceInputLevel: View {
+    let level: Double
+    let threshold: Double
+
+    var body: some View {
+        LabeledContent("Current input") {
+            Text("\(Int(level)) dBFS").monospacedDigit()
+        }
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            Capsule().fill(.quaternary)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.tint).frame(width: width * fraction(level))
+                }
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.primary)
+                        .frame(width: 2)
+                        .offset(x: max(0, width - 2) * fraction(threshold))
+                }
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
+    }
+
+    private func fraction(_ value: Double) -> CGFloat {
+        let range = VoiceAudio.thresholdRange
+        return CGFloat(min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound))))
     }
 }
 
@@ -216,14 +260,18 @@ struct VoiceControls: View {
             }
         }
         .popover(isPresented: $showingThreshold) {
-            VStack(alignment: .leading) {
-                LabeledContent("Activation threshold", value: "\(Int(audio.threshold)) dBFS")
-                Slider(value: Binding(get: { audio.threshold }, set: audio.setThreshold), in: -70 ... -10, step: 1)
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent {
+                    Text("\(Int(audio.threshold)) dBFS").monospacedDigit()
+                } label: {
+                    Text("Activation threshold").layoutPriority(1)
+                }
+                Slider(value: Binding(get: { audio.threshold }, set: audio.setThreshold),
+                       in: VoiceAudio.thresholdRange, step: 1)
                     .accessibilityLabel("Activation threshold")
                     .disabled(audio.calibrating)
                 TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                    ProgressView(value: max(0, min(70, audio.reading.level + 70)), total: 70)
-                        .accessibilityLabel("Microphone level")
+                    VoiceInputLevel(level: audio.reading.level, threshold: audio.threshold)
                 }
                 if audio.calibrating {
                     ProgressView("Stay quiet for three seconds")
@@ -235,7 +283,10 @@ struct VoiceControls: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-            }.padding().frame(width: 260).presentationCompactAdaptation(.popover)
+            }
+            .padding()
+            .frame(width: 280)
+            .presentationCompactAdaptation(.popover)
         }
         .onChange(of: showingThreshold) { _, showing in if !showing { audio.cancelCalibration() } }
     }
@@ -331,13 +382,12 @@ struct VoiceControls: View {
 
     private var settings: some View {
         Menu {
-            VoiceMenu(audio: audio, includesMuteControls: false)
+            VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
             #if os(macOS)
             Button("Voice playback volume", systemImage: "speaker.wave.2") { audioPopover = .playbackVolume }
             Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
             Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
-            if audio.voiceActivated { Button("Activation threshold") { showingThreshold = true } }
             Divider()
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }
@@ -347,6 +397,7 @@ struct VoiceControls: View {
                              color: audio.recordingActive ? .red : .primary)
         }
         .labelStyle(.iconOnly)
+        .menuOrder(.fixed)
         .fixedSize()
         .disabled(audio.voice == nil || model.reconnecting)
         #if os(macOS)
