@@ -116,7 +116,7 @@ private struct StatusMenu: View {
             tabs.requestConnection()
             showWindow()
         }
-        Button(model.active && model.server.isEmpty ? "Cancel Connection" : "Disconnect") { tabs.disconnect(model) }
+        Button("Disconnect") { tabs.disconnect(model) }
             .disabled(!model.active)
         Divider()
         VoiceMenu(audio: model.audio).disabled(model.server.isEmpty || model.reconnecting)

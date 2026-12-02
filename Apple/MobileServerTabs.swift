@@ -208,7 +208,6 @@ struct MobileServerConnectionMenu: View {
     var body: some View {
         let selected = tabs.selected
         let title = tabs.label(for: selected).title
-        let pending = tabs.isPendingConnection(selected.model)
         Menu {
             if tabs.showsConnectionSwitcher {
                 Section("Connections") {
@@ -241,11 +240,10 @@ struct MobileServerConnectionMenu: View {
             }
             Section {
                 Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
-                Button(pending ? "Cancel Connection" : "Disconnect from Current",
-                       systemImage: "bolt.horizontal.circle", role: pending ? nil : .destructive) {
+                Button("Disconnect from Current", systemImage: "bolt.horizontal.circle", role: .destructive) {
                     tabs.disconnect(selected.model)
                 }
-                .disabled(!selected.model.active && !pending)
+                .disabled(!selected.model.active)
                 if tabs.showsConnectionSwitcher {
                     Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
                         .disabled(!tabs.hasActiveConnection)
@@ -296,8 +294,7 @@ struct MobileServerConnectionsSection: View {
         let label = tabs.label(for: tab)
         let selected = tabs.selected.id == tab.id
         let model = tab.model
-        let pending = tabs.isPendingConnection(model)
-        let status = connectionStatus(model, pending: pending)
+        let status = connectionStatus(model)
         let subtitle = label.subtitle ?? model.currentRoom?.name
         return HStack(spacing: 2) {
             Button {
@@ -305,7 +302,7 @@ struct MobileServerConnectionsSection: View {
             } label: {
                 HStack(spacing: 8) {
                     Group {
-                        if model.reconnecting || (pending && model.error == nil) {
+                        if model.reconnecting {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: model.error == nil ? "server.rack" : "exclamationmark.circle")
@@ -317,8 +314,6 @@ struct MobileServerConnectionsSection: View {
                         Text(verbatim: label.title).fontWeight(selected ? .semibold : .regular)
                         if let subtitle {
                             Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
-                        } else if pending {
-                            Text(status).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(1)
@@ -338,9 +333,8 @@ struct MobileServerConnectionsSection: View {
                                    connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
                                    reconnecting: model.reconnecting)
             Menu {
-                let title: LocalizedStringKey = pending || model.reconnecting ? "Cancel Connection" : "Disconnect"
-                Button(title, systemImage: "rectangle.portrait.and.arrow.right",
-                       role: model.reconnecting ? nil : .destructive) { tabs.disconnect(model) }
+                Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right",
+                       role: .destructive) { tabs.disconnect(model) }
             } label: {
                 Label("Connection options", systemImage: "ellipsis")
                     .labelStyle(.iconOnly)
@@ -349,7 +343,7 @@ struct MobileServerConnectionsSection: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .disabled(!model.active && !pending)
+            .disabled(!model.active)
         }
         .frame(minHeight: 48)
         .padding(.horizontal, 8)
@@ -360,9 +354,8 @@ struct MobileServerConnectionsSection: View {
         .listRowSeparator(.hidden)
     }
 
-    private func connectionStatus(_ model: ServerModel, pending: Bool) -> LocalizedStringKey {
+    private func connectionStatus(_ model: ServerModel) -> LocalizedStringKey {
         if model.error != nil { return "Connection failed" }
-        if pending { return "Connecting…" }
         if model.reconnecting { return "Reconnecting…" }
         return model.active ? "Connected" : "Disconnected"
     }

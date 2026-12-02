@@ -16,6 +16,7 @@ final class ServerTabs: ObservableObject {
         var nickname: String
         var identityUID: String?
         var login: ConnectionLogin
+        var choosesSource = false
         var replacesSource = false
     }
 
@@ -23,7 +24,6 @@ final class ServerTabs: ObservableObject {
     @Published private(set) var selected: Tab
     @Published var connection: Connection?
     @Published private(set) var connectionAttempt: ServerModel?
-    @Published private(set) var pendingConnectionTab: Tab?
     @Published var connectionError: String?
     @Published var invalidInvite = false
     private var pendingInvite: ServerInvite?
@@ -44,10 +44,6 @@ final class ServerTabs: ObservableObject {
 
     var hasActiveConnection: Bool { entries.contains { $0.model.active } }
     var showsConnectionSwitcher: Bool { entries.count > 1 }
-
-    func isPendingConnection(_ model: ServerModel) -> Bool {
-        pendingConnectionTab?.model === model
-    }
 
     init(startConnection: @escaping @MainActor (ServerModel) -> Void = { $0.connect() }) {
         self.startConnection = startConnection
@@ -77,13 +73,7 @@ final class ServerTabs: ObservableObject {
     }
     #endif
 
-    func close(_ tab: Tab) {
-        let closesPending = tab.id == pendingConnectionTab?.id
-        if closesPending {
-            pendingConnectionTab = nil
-            connection = nil
-            stopConnectionAttempt()
-        }
+    private func close(_ tab: Tab) {
         guard entries.count > 1, let index = entries.firstIndex(where: { $0.id == tab.id }) else { return }
         if selected.id == tab.id {
             let next = index + 1 < entries.count ? index + 1 : index - 1
@@ -94,7 +84,7 @@ final class ServerTabs: ObservableObject {
             finishAudioLease()
             #endif
         }
-        if !closesPending { tab.model.disconnect() }
+        tab.model.disconnect()
         observers[tab.id] = nil
         entries.remove(at: index)
     }
@@ -104,7 +94,9 @@ final class ServerTabs: ObservableObject {
         #if os(macOS)
         finishAudioLease()
         #endif
-        connection = makeConnection()
+        var draft = makeConnection()
+        draft.choosesSource = true
+        connection = draft
     }
 
     func openInvite(_ url: URL) {
@@ -148,25 +140,15 @@ final class ServerTabs: ObservableObject {
 
     private func startAttempt(_ draft: Connection) {
         guard connection?.id == draft.id, connectionAttempt?.active != true else { return }
-        var draft = draft
-        let opensTab = pendingConnectionTab == nil && !draft.replacesSource && hasActiveConnection
-        if opensTab { draft.canReplace = false }
         connection = draft
         stopConnectionAttempt()
-        let model = pendingConnectionTab?.model ?? ServerModel()
-        if pendingConnectionTab == nil { model.setTabSelected(false) }
+        let model = ServerModel()
+        model.setTabSelected(false)
         model.address = draft.address
         model.nickname = draft.nickname
         model.login = draft.login
         model.selectedIdentityUID = draft.identityUID
         connectionAttempt = model
-        if opensTab {
-            let tab = Tab(model: model)
-            pendingConnectionTab = tab
-            entries.append(tab)
-            observe(tab)
-            select(tab)
-        }
         let draftID = draft.id
         attemptObserver = model.$server.filter { !$0.isEmpty }.first().sink { [weak self, weak model] _ in
             Task { @MainActor in
@@ -179,18 +161,14 @@ final class ServerTabs: ObservableObject {
     }
 
     private func finishConnection(_ model: ServerModel, replacing sourceID: Tab.ID?) {
-        if isPendingConnection(model) {
-            pendingConnectionTab = nil
-        } else {
-            let tab = Tab(model: model)
-            let inactiveTabs = entries.filter { !$0.model.active }
-            entries.append(tab)
-            observe(tab)
-            select(tab)
-            if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
-            inactiveTabs.forEach { observers[$0.id] = nil }
-            entries.removeAll { !$0.model.active }
-        }
+        let tab = Tab(model: model)
+        let inactiveTabs = entries.filter { !$0.model.active }
+        entries.append(tab)
+        observe(tab)
+        select(tab)
+        if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
+        inactiveTabs.forEach { observers[$0.id] = nil }
+        entries.removeAll { !$0.model.active }
         connectionAttempt = nil
         attemptObserver = nil
         connection = nil
@@ -208,12 +186,8 @@ final class ServerTabs: ObservableObject {
     }
 
     func cancelConnection() {
-        if let pendingConnectionTab {
-            close(pendingConnectionTab)
-        } else {
-            stopConnectionAttempt()
-            connection = nil
-        }
+        stopConnectionAttempt()
+        connection = nil
     }
 
     func connectionSheetDismissed() {
@@ -223,7 +197,7 @@ final class ServerTabs: ObservableObject {
     }
 
     func disconnectAll() {
-        if connection != nil || connectionAttempt != nil || pendingConnectionTab != nil { cancelConnection() }
+        if connection != nil || connectionAttempt != nil { cancelConnection() }
         #if os(macOS)
         finishAudioLease(restoreSelection: false)
         #endif
@@ -236,10 +210,6 @@ final class ServerTabs: ObservableObject {
     }
 
     func disconnect(_ model: ServerModel) {
-        if let pendingConnectionTab, model === pendingConnectionTab.model {
-            close(pendingConnectionTab)
-            return
-        }
         if entries.count > 1, let tab = entries.first(where: { $0.model === model }) {
             close(tab)
             return
@@ -345,7 +315,6 @@ final class ServerTabs: ObservableObject {
         let failures = tab.model.$error.compactMap { $0 }.sink { [weak self] error in
             Task { @MainActor in
                 guard let self, let failed = self.entries.first(where: { $0.id == id }),
-                      self.pendingConnectionTab?.id != id,
                       failed.model.error == error, !failed.model.active,
                       self.entries.contains(where: { $0.id != id && $0.model.active }) else { return }
                 self.close(failed)
@@ -368,46 +337,10 @@ extension ServerTabs.Connection {
 
 private struct ServerConnectionPresentation: ViewModifier {
     @ObservedObject var tabs: ServerTabs
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var widthClass
-    #endif
-
-    private var showsStatusOverlay: Bool {
-        #if os(iOS)
-        widthClass == .regular && tabs.connectionAttempt != nil && tabs.pendingConnectionTab == nil
-        #else
-        false
-        #endif
-    }
-
-    private var hidesSheet: Bool {
-        showsStatusOverlay || (tabs.pendingConnectionTab != nil && tabs.connectionAttempt != nil)
-    }
-
-    private var sheetDraft: Binding<ServerTabs.Connection?> {
-        Binding {
-            hidesSheet ? nil : tabs.connection
-        } set: { draft in
-            if !hidesSheet { tabs.connection = draft }
-        }
-    }
-
     func body(content: Content) -> some View {
         content
-            .allowsHitTesting(!showsStatusOverlay)
-            .accessibilityHidden(showsStatusOverlay)
-            .overlay {
-                #if os(iOS)
-                if showsStatusOverlay, let attempt = tabs.connectionAttempt {
-                    ConnectionAttemptView(model: attempt, tabs: tabs, showsInlineOverlay: true)
-                }
-                #endif
-            }
-            .sheet(item: sheetDraft, onDismiss: tabs.connectionSheetDismissed) { draft in
+            .sheet(item: $tabs.connection, onDismiss: tabs.connectionSheetDismissed) { draft in
                 ServerConnectionSheet(draft: draft, tabs: tabs)
-            }
-            .onChange(of: showsStatusOverlay) { wasVisible, isVisible in
-                if wasVisible && !isVisible { tabs.connectionSheetDismissed() }
             }
             .alert("Connection failed", isPresented: Binding(
                 get: { tabs.connectionError != nil }, set: { if !$0 { tabs.connectionError = nil } }
@@ -457,7 +390,7 @@ struct ServerTabsView: View {
                     .zIndex(selected ? 1 : 0)
             }
         }
-        .navigationTitle(tabs.selected.model.server.isEmpty && !tabs.isPendingConnection(tabs.selected.model)
+        .navigationTitle(tabs.selected.model.server.isEmpty
                          ? String(localized: "Connections") : tabs.selected.model.windowTitle)
         .serverConnectionPresentation(tabs)
     }
@@ -483,11 +416,8 @@ struct ServerConnectionsSection: View {
                         ConnectionAudioActions(audio: tab.model.audio, inMenu: true)
                         Divider()
                     }
-                    let pending = tabs.isPendingConnection(tab.model)
-                    let disconnectTitle: LocalizedStringKey = pending || (tab.model.active && tab.model.server.isEmpty)
-                        ? "Cancel Connection" : "Disconnect"
-                    Button(disconnectTitle, systemImage: "bolt.horizontal.circle") { tabs.disconnect(tab.model) }
-                        .disabled(!tab.model.active && !pending)
+                    Button("Disconnect", systemImage: "bolt.horizontal.circle") { tabs.disconnect(tab.model) }
+                        .disabled(!tab.model.active)
                 }
             }
         } header: {
@@ -585,6 +515,8 @@ struct ServerConnectionSheet: View {
     @ObservedObject var tabs: ServerTabs
     @State private var managingIdentities = false
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
+    @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
+    @State private var manualAddress = ""
     @State private var savesBookmark = false
     @State private var bookmarkName = ""
     @State private var formError: String?
@@ -601,11 +533,127 @@ struct ServerConnectionSheet: View {
             if let attempt = tabs.connectionAttempt {
                 ConnectionAttemptView(model: attempt, tabs: tabs)
                     .interactiveDismissDisabled()
+            } else if draft.choosesSource {
+                sourceChooser
             } else {
                 form
             }
         }
         .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $draft.identityUID) }
+    }
+
+    @ViewBuilder private var sourceChooser: some View {
+        #if os(iOS)
+        NavigationStack {
+            sourceContent
+                .navigationTitle("New Connection")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { cancelButton } }
+        }
+        #else
+        sourceContent.frame(width: 480, height: 450)
+        #endif
+    }
+
+    private var sourceContent: some View {
+        VStack(spacing: 0) {
+            bookmarkList
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                if let formError { Text(verbatim: formError).foregroundStyle(.red) }
+                HStack {
+                    #if os(macOS)
+                    cancelButton
+                    #endif
+                    TextField("Enter Server Address", text: $manualAddress)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .accessibilityIdentifier("connection-source-address")
+                        .onSubmit(continueManually)
+                    Button("Continue", action: continueManually)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(manualAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("connection-source-continue")
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private var bookmarkList: some View {
+        let bookmarks = ServerBookmark.saved(from: bookmarkData)
+        let folders = BookmarkFolders.saved(from: folderData)
+        let grouped = folders.groupedBookmarks(bookmarks)
+        return List {
+            if bookmarks.isEmpty {
+                ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
+            } else {
+                ForEach(folders.rootEntries(ungrouped: grouped[nil, default: []])) { entry in
+                    switch entry {
+                    case .bookmark(let bookmark):
+                        bookmarkRow(bookmark)
+                    case .folder(let folder):
+                        let members = grouped[folder.id, default: []]
+                        if !members.isEmpty {
+                            Section {
+                                ForEach(members) { bookmarkRow($0) }
+                            } header: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("connection-source-bookmarks")
+    }
+
+    private func bookmarkRow(_ bookmark: ServerBookmark) -> some View {
+        Button {
+            var selection = draft
+            do {
+                try selection.load(bookmark)
+                selection.choosesSource = false
+                draft = selection
+                formError = nil
+                tabs.connect(selection)
+            } catch {
+                formError = error.localizedDescription
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bookmark").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: bookmark.name)
+                    Text(verbatim: "\(bookmark.address) · \(bookmark.nickname)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("connection-source-bookmark-\(bookmark.id.uuidString)")
+    }
+
+    private func continueManually() {
+        let address = manualAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { return }
+        if let invite = ServerInvite(address) {
+            draft.address = invite.address
+            if let nickname = invite.nickname { draft.nickname = nickname }
+            draft.login = ConnectionLogin(invite: invite)
+        } else {
+            draft.address = address
+            draft.login = ConnectionLogin()
+        }
+        formError = nil
+        draft.choosesSource = false
     }
 
     @ViewBuilder private var form: some View {
@@ -722,21 +770,24 @@ struct ServerConnectionSheet: View {
 struct ConnectionAttemptView: View {
     @ObservedObject var model: ServerModel
     let tabs: ServerTabs
-    var showsInlineOverlay = false
-
-    @ViewBuilder
     var body: some View {
         #if os(macOS)
-        panel.frame(width: 428)
+        panel.frame(width: 428).accessibilityIdentifier("connection-attempt-panel")
         #else
-        if showsInlineOverlay { wideStatusOverlay } else { compactContent }
+        ViewThatFits(in: .vertical) {
+            panel.fixedSize(horizontal: false, vertical: true)
+            ScrollView { panel }
+        }
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("connection-attempt-panel")
         #endif
     }
 
     private var panel: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                summary(alignment: .leading)
+                summary
                 if let failure = model.error { ConnectionFailureDetails(failure: failure) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -758,81 +809,19 @@ struct ConnectionAttemptView: View {
         }
     }
 
-    #if os(iOS)
-    private var wideStatusOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.24).ignoresSafeArea().accessibilityHidden(true)
-            ViewThatFits(in: .vertical) {
-                widePanel.fixedSize(horizontal: false, vertical: true)
-                ScrollView { widePanel }
-            }
-            .frame(maxWidth: 428)
-            .background(.background, in: RoundedRectangle(cornerRadius: 24))
-            .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityIdentifier("connection-attempt-panel")
-            .padding(20)
-        }
-    }
-
-    @ViewBuilder private var widePanel: some View {
-        if model.error == nil {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 20) {
-                    summary(alignment: .leading)
-                    Spacer(minLength: 0)
-                    cancelButton
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    summary(alignment: .leading)
-                    cancelButton
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(20)
-        } else {
-            panel
-        }
-    }
-
-    private var compactContent: some View {
-        VStack(spacing: 16) {
-            summary(alignment: .center)
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    cancelButton
-                    recoveryActions
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                VStack {
-                    cancelButton
-                    recoveryActions
-                }
-            }
-            if let failure = model.error { ConnectionFailureDetails(failure: failure).frame(maxWidth: 380) }
-        }
-        .multilineTextAlignment(.center)
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    #endif
-
-    private func summary(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 8) {
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let failure = model.error {
                 let summary = ConnectionFailureSummary(failure, nickname: model.submittedNickname)
                 Text(summary.title).font(.headline).accessibilityAddTraits(.isHeader)
                 if let message = summary.message {
                     Text(message).foregroundStyle(.secondary)
                 }
-            } else if alignment == .leading {
+            } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Connecting…").font(.headline)
                 }
-            } else {
-                ProgressView("Connecting…")
             }
             Text(verbatim: model.address).foregroundStyle(.secondary).textSelection(.enabled)
         }

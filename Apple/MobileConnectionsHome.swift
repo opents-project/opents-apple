@@ -25,17 +25,13 @@ struct MobileConnectionsHome: View {
         !ServerBookmark.saved(from: bookmarkData).isEmpty || !BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty
     }
 
-    private var pending: Bool { tabs.isPendingConnection(model) }
-
     var body: some View {
         GeometryReader { geometry in
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             if layout.isTiled {
                 MobileConnectionSplit(layout: layout) {
                     List {
-                        if pending {
-                            MobileServerConnectionsSection(tabs: tabs)
-                        } else if hasBookmarks {
+                        if hasBookmarks {
                             bookmarks(inSidebar: true)
                         } else {
                             Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
@@ -43,33 +39,10 @@ struct MobileConnectionsHome: View {
                         }
                     }
                 } detail: {
-                    if pending {
-                        ConnectionAttemptView(model: model, tabs: tabs)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    NewConnectionToolbarButton(tabs: tabs)
-                                }
-                            }
-                    } else {
-                        homeList(showsBookmarks: false)
-                    }
+                    homeList(showsBookmarks: false)
                 }
             } else {
-                NavigationStack {
-                    if pending {
-                        VStack(spacing: 0) {
-                            if tabs.showsConnectionSwitcher {
-                                MobileServerConnectionMenu(tabs: tabs)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 8)
-                            }
-                            ConnectionAttemptView(model: model, tabs: tabs)
-                        }
-                    } else {
-                        homeList(showsBookmarks: true)
-                    }
-                }
+                NavigationStack { homeList(showsBookmarks: true) }
             }
         }
         .sheet(item: $utility, content: utilitySheet)
