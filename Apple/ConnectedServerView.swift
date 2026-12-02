@@ -145,13 +145,13 @@ struct ConnectedServerView: View {
     private func mobileSidebar(tiled: Bool) -> some View {
         Group {
             if tiled {
-                sidebar
+                sidebar(tiled: true)
             } else {
                 let chatVisible = showingChat && compactColumn == .sidebar
                 VStack(spacing: 0) {
                     mobileSections(tiled: false)
                     ZStack {
-                        sidebar
+                        sidebar()
                             .opacity(chatVisible ? 0 : 1)
                             .allowsHitTesting(!chatVisible)
                             .accessibilityHidden(chatVisible)
@@ -190,7 +190,7 @@ struct ConnectedServerView: View {
         let page = Binding(get: { showingChat }, set: { chat in
             showingChat = chat
             chatOpenedFromCompactDetail = false
-            if !tiled && !chat && compactColumn == .detail {
+            if !tiled && !chat {
                 selection = nil
                 compactColumn = .sidebar
             }
@@ -218,7 +218,7 @@ struct ConnectedServerView: View {
     }
 
     private var splitSidebar: some View {
-        sidebar
+        sidebar()
             .toolbar(removing: .sidebarToggle)
             .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
     }
@@ -381,7 +381,11 @@ struct ConnectedServerView: View {
         .onChange(of: layout.isTiled, initial: true) { _, tiled in
             if tiled {
                 chatOpenedFromCompactDetail = false
-                if selection == nil, let current = model.currentChannel { selection = .channel(current) }
+                if !showingChat, selection == nil, let current = model.currentChannel {
+                    selection = .channel(current)
+                }
+            } else if showingChat && !chatOpenedFromCompactDetail {
+                compactColumn = .sidebar
             }
         }
         .onChange(of: layout.isWidePhone, initial: true) { _, split in
@@ -839,9 +843,9 @@ struct ConnectedServerView: View {
 
     #endif
 
-    private var sidebar: some View {
+    private func sidebar(tiled: Bool = false) -> some View {
         ScrollViewReader { proxy in
-            List(selection: sidebarSelection) {
+            List(selection: sidebarSelection(tiled: tiled)) {
                 #if os(macOS)
                 if let connections { connections }
                 Section {
@@ -861,13 +865,13 @@ struct ConnectedServerView: View {
                     }
                 }
                 #else
-                if let mobileTabs, usesMobileConnectionsSidebar {
+                if let mobileTabs, tiled {
                     MobileServerConnectionsSection(tabs: mobileTabs)
                 }
                 Section {
                     channelRows
                 } header: {
-                    if usesMobileConnectionsSidebar {
+                    if tiled {
                         HStack {
                             if model.reconnecting {
                                 Label("Reconnecting…", systemImage: "arrow.clockwise")
@@ -921,11 +925,13 @@ struct ConnectedServerView: View {
         }
     }
 
-    private var sidebarSelection: Binding<SidebarSelection?> {
+    private func sidebarSelection(tiled: Bool) -> Binding<SidebarSelection?> {
         #if os(iOS)
-        Binding(get: { selection }, set: { target in
+        let presentsChatInList = !tiled && showingChat && !chatOpenedFromCompactDetail
+        return Binding(get: { presentsChatInList ? nil : selection }, set: { target in
+            guard !presentsChatInList, selection != target else { return }
             selection = target
-            if usesMobileConnectionsSidebar && target != nil { showingChat = false }
+            if tiled && target != nil { showingChat = false }
         })
         #else
         $selection
