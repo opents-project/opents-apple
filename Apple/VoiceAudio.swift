@@ -64,7 +64,7 @@ final class VoiceAudio: ObservableObject {
         }
         threshold = UserDefaults.standard.object(forKey: "voiceActivationThreshold.v1." + serverKey) as? Double ?? -40
         applyCaptureMode(.saved(for: serverKey))
-        resumeMicrophone = !microphoneMuted && !voiceActivated && MicrophoneCapture.isAuthorized
+        resumeMicrophone = !microphoneMuted && MicrophoneCapture.isAuthorized
         self.voice = voice
         if tabSelected { activateTabAudio() }
     }
