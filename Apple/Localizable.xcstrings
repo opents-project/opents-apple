@@ -2679,32 +2679,46 @@
         }
       }
     },
-    "Rename Folder": {
+    "New Group": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "新建分组" }
+        }
+      }
+    },
+    "Empty group": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "空分组" }
+        }
+      }
+    },
+    "Rename Group": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重命名文件夹"
+            "value": "重命名分组"
           }
         }
       }
     },
-    "Delete Folder": {
+    "Delete Group": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除文件夹"
+            "value": "删除分组"
           }
         }
       }
     },
-    "Delete Folder?": {
+    "Delete Group?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要删除文件夹吗？"
+            "value": "要删除分组吗？"
           }
         }
       }
@@ -2719,12 +2733,12 @@
         }
       }
     },
-    "Folder options": {
+    "Group options": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件夹选项"
+            "value": "分组选项"
           }
         }
       }
@@ -2737,31 +2751,31 @@
         }
       }
     },
-    "Copy Folder": {
+    "Copy Bookmark": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "复制文件夹" }
+          "stringUnit": { "state": "translated", "value": "复制书签" }
         }
       }
     },
-    "Move into %@": {
+    "Move into group %@": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移入 %@"
+            "value": "移入分组 %@"
           }
         }
       }
     },
-    "Move to Folder": {
+    "Move to Group": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移至文件夹"
+            "value": "移至分组"
           }
         }
       }

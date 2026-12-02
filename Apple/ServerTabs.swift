@@ -589,7 +589,7 @@ struct ServerConnectionSheet: View {
         let folders = BookmarkFolders.saved(from: folderData)
         let grouped = folders.groupedBookmarks(bookmarks)
         return List {
-            if bookmarks.isEmpty {
+            if bookmarks.isEmpty && folders.entries.isEmpty {
                 ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
             } else {
                 ForEach(folders.rootEntries(ungrouped: grouped[nil, default: []])) { entry in
@@ -598,12 +598,13 @@ struct ServerConnectionSheet: View {
                         bookmarkRow(bookmark)
                     case .folder(let folder):
                         let members = grouped[folder.id, default: []]
-                        if !members.isEmpty {
-                            Section {
-                                ForEach(members) { bookmarkRow($0) }
-                            } header: {
-                                Label(folder.name, systemImage: "folder")
+                        Section {
+                            if members.isEmpty {
+                                Text("Empty group").foregroundStyle(.secondary)
                             }
+                            ForEach(members) { bookmarkRow($0) }
+                        } header: {
+                            Label(folder.name, systemImage: "folder")
                         }
                     }
                 }
@@ -625,16 +626,7 @@ struct ServerConnectionSheet: View {
                 formError = error.localizedDescription
             }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "bookmark").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: bookmark.name)
-                    Text(verbatim: "\(bookmark.address) · \(bookmark.nickname)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
+            BookmarkRowLabel(bookmark: bookmark)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -83,6 +83,26 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
     }
 }
 
+struct BookmarkRowLabel: View {
+    let bookmark: ServerBookmark
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bookmark")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: bookmark.name)
+                Text(verbatim: "\(bookmark.address) · \(bookmark.nickname)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 struct BookmarkEdit: Identifiable {
     let bookmark: ServerBookmark
     let login: ConnectionLogin
@@ -149,7 +169,7 @@ struct BookmarkConnectionMenuItems: View {
             case .folder(let folder):
                 Menu {
                     let members = grouped[folder.id, default: []]
-                    if members.isEmpty { noBookmarks }
+                    if members.isEmpty { Button("Empty group") {}.disabled(true) }
                     ForEach(members) { bookmarkButton($0) }
                 } label: {
                     Text(verbatim: folder.name)
@@ -187,6 +207,7 @@ private struct BookmarkDragRow: Equatable {
 private struct BookmarkDragPreview {
     let source: BookmarkRootEntry.ID
     let rows: [BookmarkRootEntry.ID: BookmarkDragRow]
+    let emptyGroups: [BookmarkFolder.ID: CGRect]
     var target: BookmarkDropTarget?
 }
 
@@ -272,11 +293,9 @@ struct BookmarkSection: View {
     var selectedBookmarkID: ServerBookmark.ID? = nil
     var activate: ((ServerBookmark) -> Void)? = nil
     var openEditor: ((BookmarkEdit) -> Void)? = nil
-    var folderExpansion: Binding<Set<BookmarkFolder.ID>>? = nil
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
     @State private var editing: BookmarkEdit?
-    @State private var localExpandedFolders: Set<BookmarkFolder.ID> = []
     @State private var editingFolderName = false
     @State private var folderToRename: BookmarkFolder?
     @State private var folderName = ""
@@ -285,17 +304,13 @@ struct BookmarkSection: View {
     private var managesOrder: Bool { connect == nil && openEditor != nil }
     #if os(iOS)
     @State private var dragRows: [BookmarkRootEntry.ID: BookmarkDragRow] = [:]
+    @State private var emptyGroupFrames: [BookmarkFolder.ID: CGRect] = [:]
     @State private var dragPreview: BookmarkDragPreview?
     private static let managementInsets = EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20)
     #elseif os(macOS)
     @State private var orderFrames: [BookmarkRootEntry.ID: CGRect] = [:]
     @State private var dropPosition: BookmarkDropPosition?
     #endif
-
-    private var expandedFolders: Set<BookmarkFolder.ID> {
-        get { (folderExpansion ?? $localExpandedFolders).wrappedValue }
-        nonmutating set { (folderExpansion ?? $localExpandedFolders).wrappedValue = newValue }
-    }
 
     private var showsRowOptions: Bool {
         #if os(iOS)
@@ -325,7 +340,7 @@ struct BookmarkSection: View {
             .frame(minWidth: 400, minHeight: 420)
             #endif
         }
-        .alert(folderToRename == nil ? String(localized: "New Folder") : String(localized: "Rename Folder"),
+        .alert(folderToRename == nil ? String(localized: "New Group") : String(localized: "Rename Group"),
                isPresented: $editingFolderName) {
             TextField("Name", text: $folderName)
             Button("Cancel", role: .cancel) {}
@@ -334,13 +349,12 @@ struct BookmarkSection: View {
             }
             .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Delete Folder?", isPresented: Binding(
+        .alert("Delete Group?", isPresented: Binding(
             get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }
         ), presenting: folderToDelete) { folder in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 updateFolders { $0.remove(folder.id) }
-                expandedFolders.remove(folder.id)
             }
         } message: { folder in
             Text("Delete “\(folder.name)”? Its bookmarks will move to the main list.")
@@ -352,101 +366,91 @@ struct BookmarkSection: View {
         }
     }
 
-    private func bookmarkList(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
-                              folders: [BookmarkFolder]) -> some View {
+    @ViewBuilder private func bookmarkList(_ root: [BookmarkRootEntry],
+                                           grouped: [BookmarkFolder.ID?: [ServerBookmark]],
+                                           folders: [BookmarkFolder]) -> some View {
         let order = BookmarkOrder(ids: root.map(\.id)) { source, destination in
             reorderRoot(root, from: source, to: destination)
         }
-        return Section {
-            ForEach(displayedOrder(root, order: order)) { entry in
-                switch entry {
-                case .bookmark(let bookmark):
-                    bookmarkRow(bookmark, in: nil, folders: folders, order: order)
-                case .folder(let folder):
-                    folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders, order: order)
-                }
-            }
-            if showsManagementActions {
-                managementButton("Add Bookmark", symbol: "bookmark") {
-                    let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
-                                                  identity: .init(uid: identityUID))
-                    edit(bookmark, login: login.withoutInvitePrivilegeKey)
-                }
-                managementButton("New Folder", symbol: "folder") { editFolderName(nil) }
-            }
-        } header: {
-            if !managesOrder { Text("Bookmarks") }
+        rootRows(root, grouped: grouped, folders: folders, order: order)
+        if showsManagementActions {
+            Section { managementActions }
         }
     }
 
-    @ViewBuilder private func folderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder],
+    private func rootRows(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
+                          folders: [BookmarkFolder], order: BookmarkOrder) -> some View {
+        ForEach(displayedOrder(root, order: order)) { entry in
+            switch entry {
+            case .bookmark(let bookmark):
+                bookmarkRow(bookmark, in: nil, folders: folders, order: order)
+            case .folder(let folder):
+                folderRow(folder, bookmarks: grouped[folder.id, default: []], folders: folders, order: order)
+            }
+        }
+    }
+
+    @ViewBuilder private var managementActions: some View {
+        managementButton("Add Bookmark", symbol: "bookmark") {
+            let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
+                                          identity: .init(uid: identityUID))
+            edit(bookmark, login: login.withoutInvitePrivilegeKey)
+        }
+        managementButton("New Group", symbol: "folder") { editFolderName(nil) }
+    }
+
+    private func folderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder],
                            order: BookmarkOrder) -> some View {
-        let expanded = Binding(
-            get: { expandedFolders.contains(folder.id) },
-            set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } }
-        )
-        #if os(iOS)
-        if managesOrder {
-            orderableRow(.folder(folder.id), order: order, expanded: expanded) {
-                HStack(spacing: 8) {
-                    Button { expanded.wrappedValue.toggle() } label: {
-                        folderLabel(folder)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+        Section {
+            if bookmarks.isEmpty {
+                Text("Empty group")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(iOS)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                        emptyGroupFrames[folder.id] = frame
                     }
-                    .buttonStyle(.plain)
-                    folderOptions(folder)
-                }
+                    .onDisappear { emptyGroupFrames[folder.id] = nil }
+                    #endif
             }
-            if expanded.wrappedValue {
-                if bookmarks.isEmpty {
-                    Text("Empty folder").foregroundStyle(.secondary).padding(.leading, 16)
-                }
-                bookmarkRows(bookmarks, in: folder.id, folders: folders)
-            }
-        } else {
-            disclosureFolderRow(folder, bookmarks: bookmarks, folders: folders, order: order, expanded: expanded)
-        }
-        #else
-        disclosureFolderRow(folder, bookmarks: bookmarks, folders: folders, order: order, expanded: expanded)
-        #endif
-    }
-
-    private func disclosureFolderRow(_ folder: BookmarkFolder, bookmarks: [ServerBookmark], folders: [BookmarkFolder],
-                                     order: BookmarkOrder, expanded: Binding<Bool>) -> some View {
-        DisclosureGroup(isExpanded: expanded) {
-            if bookmarks.isEmpty { Text("Empty folder").foregroundStyle(.secondary) }
             bookmarkRows(bookmarks, in: folder.id, folders: folders)
-        } label: {
-            orderableRow(.folder(folder.id), order: order) {
-                HStack {
-                    folderLabel(folder)
-                    Spacer()
-                    if showsRowOptions { folderOptions(folder) }
-                }
-            }
+        } header: {
+            folderHeader(folder, order: order)
         }
-        #if os(iOS)
-        .listRowSeparator(inSidebar ? .hidden : .automatic)
-        #endif
     }
 
-    @ViewBuilder private func folderLabel(_ folder: BookmarkFolder) -> some View {
-        #if os(iOS)
-        let title = dragPreview?.target == .folder(folder.id)
-            ? Text("Move into \(folder.name)") : Text(verbatim: folder.name)
-        mobileRowLabel(title, symbol: "folder").lineLimit(1)
-        #else
-        Label { Text(verbatim: folder.name) } icon: { Image(systemName: "folder") }
-        #endif
+    private func folderHeader(_ folder: BookmarkFolder, order: BookmarkOrder) -> some View {
+        orderableRow(.folder(folder.id), order: order) {
+            HStack(spacing: 8) {
+                Label {
+                    #if os(iOS)
+                    dragPreview?.target == .folder(folder.id)
+                        ? Text("Move into group \(folder.name)") : Text(verbatim: folder.name)
+                    #else
+                    Text(verbatim: folder.name)
+                    #endif
+                } icon: {
+                    Image(systemName: "folder")
+                }
+                .lineLimit(1)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                if showsManagementActions { folderOptions(folder) }
+            }
+            #if os(macOS)
+            .contextMenu { if !showsManagementActions { folderActions(folder) } }
+            #endif
+        }
+        .textCase(nil)
     }
 
     private func folderOptions(_ folder: BookmarkFolder) -> some View {
-        rowOptions("Folder options") {
-            Button("Rename Folder", systemImage: "pencil") { editFolderName(folder) }
-            Button("Copy Folder", systemImage: "plus.square.on.square") { copyFolder(folder) }
-            Button("Delete Folder", systemImage: "trash", role: .destructive) { folderToDelete = folder }
-        }
+        rowOptions("Group options") { folderActions(folder) }
+    }
+
+    @ViewBuilder private func folderActions(_ folder: BookmarkFolder) -> some View {
+        Button("Rename Group", systemImage: "pencil") { editFolderName(folder) }
+        Button("Delete Group", systemImage: "trash", role: .destructive) { folderToDelete = folder }
     }
 
     private func rowOptions<Actions: View>(_ title: LocalizedStringKey,
@@ -504,12 +508,15 @@ struct BookmarkSection: View {
     ) -> some View {
         if connect != nil || openEditor != nil {
             #if os(iOS)
-            let label = mobileRowLabel(Text(verbatim: bookmark.name), symbol: "server.rack")
+            let label = BookmarkRowLabel(bookmark: bookmark)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            orderableRow(.bookmark(bookmark.id), order: order, folderID: folderID, showsDisclosureSlot: !folders.isEmpty) {
+            orderableRow(.bookmark(bookmark.id), order: order, folderID: folderID) {
                 HStack(spacing: 8) {
                     if let connect {
                         Button { connect(bookmark) } label: { label.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                    } else if managesOrder {
+                        Button { editBookmark(bookmark) } label: { label.contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                     } else {
                         label
@@ -528,15 +535,7 @@ struct BookmarkSection: View {
             #else
             orderableRow(.bookmark(bookmark.id), order: order) {
                 Button { (connect ?? editBookmark)(bookmark) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "server.rack")
-                            .foregroundStyle(Color.accentColor)
-                            .frame(width: 36, height: 36)
-                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-                            .accessibilityHidden(true)
-                        Text(verbatim: bookmark.name)
-                        Spacer(minLength: 4)
-                    }
+                    BookmarkRowLabel(bookmark: bookmark)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -561,11 +560,7 @@ struct BookmarkSection: View {
                         }
                     }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(verbatim: bookmark.name)
-                        Text(verbatim: "\(bookmark.nickname) · \(bookmark.address)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    BookmarkRowLabel(bookmark: bookmark)
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -581,8 +576,6 @@ struct BookmarkSection: View {
     @ViewBuilder
     private func orderableRow<Content: View>(_ id: BookmarkRootEntry.ID, order: BookmarkOrder,
                                              folderID: BookmarkFolder.ID? = nil,
-                                             expanded: Binding<Bool>? = nil,
-                                             showsDisclosureSlot: Bool = false,
                                              @ViewBuilder content: () -> Content) -> some View {
         #if os(macOS)
         if managesOrder, order.ids.count > 1 {
@@ -617,18 +610,6 @@ struct BookmarkSection: View {
                     updateMobileDrop(from: id, folderID: folderID, point: point, ended: ended, order: order)
                 } adjust: { direction in
                     adjustBookmark(id, direction: direction, order: order)
-                }
-                if let expanded {
-                    Button { expanded.wrappedValue.toggle() } label: {
-                        Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.forward")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                            .frame(width: 26, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHidden(true)
-                } else if showsDisclosureSlot {
-                    Color.clear.frame(width: 26, height: 1).accessibilityHidden(true)
                 }
             }
             .padding(.leading, folderID == nil ? 0 : 16)
@@ -671,7 +652,7 @@ struct BookmarkSection: View {
                                   point: CGPoint?, ended: Bool, order: BookmarkOrder) {
         guard dragPreview?.source == id || (!ended && dragPreview == nil && point != nil) else { return }
         // Keep the hit areas fixed while the rows move out of the way.
-        var preview = dragPreview ?? BookmarkDragPreview(source: id, rows: dragRows)
+        var preview = dragPreview ?? BookmarkDragPreview(source: id, rows: dragRows, emptyGroups: emptyGroupFrames)
         let target = point.flatMap { mobileTarget(at: $0, preview: preview, folderID: folderID, order: order) }
         if ended || point == nil {
             withAnimation(.smooth(duration: 0.22)) {
@@ -703,6 +684,12 @@ struct BookmarkSection: View {
 
     private func mobileTarget(at point: CGPoint, preview: BookmarkDragPreview,
                               folderID: BookmarkFolder.ID?, order: BookmarkOrder) -> BookmarkDropTarget? {
+        if case .bookmark = preview.source,
+           let group = preview.emptyGroups.first(where: {
+               $0.key != folderID && $0.value.insetBy(dx: -16, dy: -12).contains(point)
+           }) {
+            return .folder(group.key)
+        }
         for (id, row) in preview.rows where row.frame.insetBy(dx: -16, dy: 0).contains(point) {
             guard id != preview.source else { return nil }
             let after = point.y >= row.frame.midY
@@ -727,10 +714,11 @@ struct BookmarkSection: View {
             return edgeDrop(last.key, after: true, source: preview.source, folderID: folderID)
         }
 
-        guard folderID != nil else { return nil }
-        let adjacent = rootRows.filter { $0.value.frame.minY - 16 <= point.y && point.y <= $0.value.frame.maxY + 16 }
-            .min { abs($0.value.frame.midY - point.y) < abs($1.value.frame.midY - point.y) }
-        return adjacent.map { .root($0.key, after: point.y >= $0.value.frame.midY) }
+        let adjacent = rootRows.filter {
+            $0.key != preview.source && $0.value.frame.minY - 24 <= point.y && point.y <= $0.value.frame.maxY + 24
+        }.min { abs($0.value.frame.midY - point.y) < abs($1.value.frame.midY - point.y) }
+        return adjacent.flatMap { edgeDrop($0.key, after: point.y >= $0.value.frame.midY,
+                                          source: preview.source, folderID: folderID) }
     }
 
     private func edgeDrop(_ anchor: BookmarkRootEntry.ID, after: Bool, source: BookmarkRootEntry.ID,
@@ -794,8 +782,9 @@ struct BookmarkSection: View {
         _ bookmark: ServerBookmark, in folderID: BookmarkFolder.ID?, folders: [BookmarkFolder]
     ) -> some View {
         Button("Edit Bookmark", systemImage: "pencil") { editBookmark(bookmark) }
+        Button("Copy Bookmark", systemImage: "plus.square.on.square") { copyBookmark(bookmark.id) }
         if !folders.isEmpty {
-            Menu("Move to Folder", systemImage: "folder") {
+            Menu("Move to Group", systemImage: "folder") {
                 if folderID != nil {
                     Button("Ungrouped") { updateFolders { $0.move(bookmark.id, to: nil) } }
                 }
@@ -809,46 +798,34 @@ struct BookmarkSection: View {
 
     private func moveBookmark(_ bookmark: ServerBookmark.ID, to folder: BookmarkFolder.ID) {
         updateFolders { $0.move(bookmark, to: folder) }
-        expandedFolders.insert(folder)
     }
 
-    private func copyFolder(_ folder: BookmarkFolder) {
+    private func copyBookmark(_ id: ServerBookmark.ID) {
         perform {
+            var entries = bookmarks
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            var copy = entries[index]
+            copy.id = UUID()
+            copy.name = String(localized: "\(copy.name) Copy")
+            entries.insert(copy, at: index + 1)
+
             var folders = BookmarkFolders.saved(from: folderData)
-            guard folders.entries.contains(where: { $0.id == folder.id }) else { return }
-            let originals = bookmarks
-            let grouped = folders.groupedBookmarks(originals)
-            let copy = BookmarkFolder(name: String(localized: "\(folder.name) Copy"))
-            folders.add(copy)
-            let store = BookmarkPasswordStore()
-            var passwords: [(ServerBookmark.ID, BookmarkPasswords)] = []
-            let copies = try grouped[folder.id, default: []].map { bookmark in
-                var duplicate = bookmark
-                duplicate.id = UUID()
-                if bookmark.hasPasswords == true {
-                    guard let saved = try store.load(bookmark.id) else { throw store.failure(errSecItemNotFound) }
-                    passwords.append((duplicate.id, saved))
-                }
-                folders.move(duplicate.id, to: copy.id)
-                return duplicate
+            let groups = folders.groupedBookmarks(bookmarks)
+            if let folder = folders.entries.first(where: { groups[$0.id]?.contains(where: { $0.id == id }) == true }) {
+                folders.move(copy.id, to: folder.id)
+            } else {
+                folders.placeInRoot(.bookmark(copy.id), nextTo: .bookmark(id), after: true,
+                                    ungrouped: groups[nil, default: []])
             }
-            folders.placeInRoot(.folder(copy.id), nextTo: .folder(folder.id), after: true,
-                                ungrouped: grouped[nil, default: []])
-            let copiedBookmarks = try JSONEncoder().encode(originals + copies)
+            let copiedBookmarks = try JSONEncoder().encode(entries)
             let copiedFolders = try JSONEncoder().encode(folders)
-            var savedIDs: [ServerBookmark.ID] = []
-            do {
-                for (id, passwords) in passwords {
-                    try store.save(passwords, for: id)
-                    savedIDs.append(id)
-                }
-            } catch {
-                for id in savedIDs { try? store.remove(id) }
-                throw error
+            if copy.hasPasswords == true {
+                let store = BookmarkPasswordStore()
+                guard let passwords = try store.load(id) else { throw store.failure(errSecItemNotFound) }
+                try store.save(passwords, for: copy.id)
             }
             data = copiedBookmarks
             folderData = copiedFolders
-            expandedFolders.insert(copy.id)
         }
     }
 
