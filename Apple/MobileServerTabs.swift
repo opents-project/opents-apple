@@ -300,6 +300,8 @@ struct MobileServerConnectionMenu: View {
         }
     }
 
+    private var connectionRowHeight: CGFloat { typeSize.isAccessibilitySize ? 82 : 50 }
+
     private var connectionPopover: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -309,16 +311,15 @@ struct MobileServerConnectionMenu: View {
                     }
                 }
             }
-            .frame(height: min(250, CGFloat(tabs.entries.count) * (typeSize.isAccessibilitySize ? 82 : 50)))
+            .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
             Divider()
             VStack(alignment: .leading, spacing: 4) {
                 connectionActions(tabs.selected, disconnectTitle: "Disconnect from Current", dismissPopover: true)
                     .frame(minHeight: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
         .frame(idealWidth: 300, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -350,7 +351,7 @@ struct MobileServerConnectionMenu: View {
                             .accessibilityLabel("\(tab.model.unreadChatCount) unread messages")
                     }
                 }
-                .frame(minHeight: 44)
+                .frame(height: connectionRowHeight, alignment: .center)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -358,6 +359,8 @@ struct MobileServerConnectionMenu: View {
             ConnectionAudioActions(audio: tab.model.audio, connectionName: connectionTitle(tab),
                                    reconnecting: tab.model.reconnecting)
         }
+        .frame(height: connectionRowHeight, alignment: .center)
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
