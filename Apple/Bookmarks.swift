@@ -626,7 +626,6 @@ struct BookmarkSection: View {
                     adjustBookmark(id, direction: direction, order: order)
                 }
             }
-            .padding(.leading, folderID == nil ? 0 : 16)
             .background {
                 Color.accentColor.opacity(mobileDragHighlight(id))
                     .padding(.horizontal, -Self.managementInsets.leading)
