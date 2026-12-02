@@ -282,7 +282,13 @@ struct MemberGroupAssignmentView: View {
         loading = true
         defer { loading = false }
         catalog = nil
-        let response = await target.session.listAssignableGroups(kind: kind, generation: target.member.generation)
+        let groups = await target.session.memberGroupAssignmentOptions(
+            kind: kind, clientId: target.member.clientID, databaseId: target.member.databaseID,
+            channel: target.channel, generation: target.member.generation
+        )
+        let response = GroupPermissionResponse(groups: groups, permissions: [], definitions: [],
+                                               defaultGroup: nil, members: [],
+                                               error: groups.isEmpty ? String(localized: "Permission denied") : nil)
         guard !Task.isCancelled else { return }
         guard target.liveMember(in: model) != nil else { dismiss(); return }
         catalog = response
@@ -302,6 +308,16 @@ struct MemberGroupAssignmentView: View {
         saveError = nil
         confirmationTimedOut = false
         let selection = target.member
+        let groups = await target.session.memberGroupAssignmentOptions(
+            kind: kind, clientId: selection.clientID, databaseId: selection.databaseID,
+            channel: target.channel, generation: selection.generation
+        )
+        guard target.liveMember(in: model) != nil else { saving = false; dismiss(); return }
+        guard groups.contains(where: { $0.id == change.group }) else {
+            saving = false
+            saveError = String(localized: "Permission denied")
+            return
+        }
         let response: GroupPermissionResponse
         if kind == .channel {
             response = await target.session.setMemberChannelGroup(group: change.group, clientId: selection.clientID,

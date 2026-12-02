@@ -67,6 +67,7 @@ struct ConnectedServerView: View {
     @State private var prioritySpeakerError: TalkPowerFailure?
     @State private var verifiedPrioritySpeakerPermission: PrioritySpeakerPermissionKey?
     @State private var checkingPrioritySpeakerPermission = false
+    @State private var verifiedGroupAssignment: GroupAssignmentAvailability?
     @State private var whisperTargets = WhisperTargetSelection()
     @State private var loadedWhisperAccount: ChatAccount?
     @State private var showingWhisperTargets = false
@@ -269,6 +270,9 @@ struct ConnectedServerView: View {
 
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
+            .task(id: groupAssignmentProbe) {
+                await refreshGroupAssignment(groupAssignmentProbe)
+            }
             #if os(macOS)
             .focusedSceneValue(\.macConnectionMenu, isSelectedConnection ? macConnectionMenu : nil)
             #else
@@ -1087,7 +1091,8 @@ struct ConnectedServerView: View {
 
     private func onSidebarMemberHover(_ target: MemberSelection) {
         guard let match = findMember(target),
-              prioritySpeakerPermissionKey(for: match.member, in: match.room) != nil else { return }
+              groupAssignmentKey(for: match.member, in: match.room) != nil ||
+                prioritySpeakerPermissionKey(for: match.member, in: match.room) != nil else { return }
         sidebarPrioritySpeakerMember = target
     }
     #endif
@@ -1216,23 +1221,29 @@ struct ConnectedServerView: View {
             }
             if member.databaseId != 0, let session = model.groupPermissionSession {
                 let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
-                Section("Moderation") {
-                    Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
-                        openMobileGroupAssignment(assignment, kind: .server)
+                let eligible = groupAssignmentAvailability(for: member, in: room)
+                if !member.isSelf || eligible != nil {
+                    Section("Moderation") {
+                        if eligible?.server.isEmpty == false {
+                            Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
+                                openMobileGroupAssignment(assignment, kind: .server)
+                            }
+                        }
+                        if eligible?.channel.isEmpty == false {
+                            Button("Set Channel Group", systemImage: "person.wave.2") {
+                                openMobileGroupAssignment(assignment, kind: .channel)
+                            }
+                        }
+                        memberReportAction(member, target: target)
                     }
-                    .disabled(checkingPrioritySpeakerPermission)
-                    Button("Set Channel Group", systemImage: "person.wave.2") {
-                        openMobileGroupAssignment(assignment, kind: .channel)
-                    }
-                    .disabled(checkingPrioritySpeakerPermission)
-                    memberReportAction(member, target: target)
                 }
             }
         }
     }
 
     private func openMobileGroupAssignment(_ target: MemberGroupAssignmentTarget, kind: GroupKind) {
-        guard isSelectedConnection, !checkingPrioritySpeakerPermission,
+        guard isSelectedConnection, let match = target.displayedMember(in: model),
+              groupAssignmentAvailability(for: match.member, in: match.room)?.options(kind).isEmpty == false,
               target.liveMember(in: model) != nil else { return }
         mobileGroupAssignment = MobileGroupAssignment(target: target, kind: kind)
     }
@@ -1257,11 +1268,18 @@ struct ConnectedServerView: View {
         }
         if member.databaseId != 0, let session = model.groupPermissionSession {
             let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
-            Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
-                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                memberGroupAssignment = assignment
+            if let eligible = groupAssignmentAvailability(for: member, in: room) {
+                if !eligible.server.isEmpty {
+                    Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
+                        guard isSelectedConnection, assignment.liveMember(in: model) != nil,
+                              groupAssignmentAvailability(for: member, in: room)?.server.isEmpty == false else { return }
+                        memberGroupAssignment = assignment
+                    }
+                }
+                if !eligible.channel.isEmpty {
+                    channelGroupMenu(for: member, target: assignment, eligible: eligible.channel)
+                }
             }
-            channelGroupMenu(for: member, target: assignment)
             Button("Effective permissions", systemImage: "checklist") {
                 guard tabSelected, assignment.liveMember(in: model) != nil else { return }
                 memberPermissionTarget = assignment
@@ -1318,9 +1336,10 @@ struct ConnectedServerView: View {
         moderationError = error
     }
 
-    private func channelGroupMenu(for member: RoomMember, target: MemberGroupAssignmentTarget) -> some View {
+    private func channelGroupMenu(for member: RoomMember, target: MemberGroupAssignmentTarget,
+                                  eligible: Set<UInt64>) -> some View {
         Menu("Set Channel Group", systemImage: "person.wave.2") {
-            let groups = model.channelGroups
+            let groups = model.channelGroups.filter { eligible.contains($0.id) }
             if let current = member.channelGroup, !groups.contains(where: { $0.id == current.id }) {
                 channelGroupItem(current, selected: true, target: target)
             } else if groups.isEmpty {
@@ -1355,6 +1374,14 @@ struct ConnectedServerView: View {
         changingChannelGroup = true
         defer { changingChannelGroup = false }
         let selection = target.member
+        let options = await target.session.memberGroupAssignmentOptions(kind: .channel, clientId: selection.clientID,
+                                                                         databaseId: selection.databaseID, channel: target.channel,
+                                                                         generation: selection.generation)
+        guard isSelectedConnection, target.liveMember(in: model) != nil else { return }
+        guard options.contains(where: { $0.id == change.group.id }) else {
+            channelGroupError = String(localized: "Permission denied")
+            return
+        }
         let response = await target.session.setMemberChannelGroup(group: change.group.id, clientId: selection.clientID,
                                                                    databaseId: selection.databaseID, channel: target.channel,
                                                                    generation: selection.generation)
@@ -2122,6 +2149,56 @@ struct ConnectedServerView: View {
             && model.generation == target.generation && model.currentChannel == target.channel
     }
 
+    private var groupAssignmentProbe: GroupAssignmentKey? {
+        #if os(macOS)
+        guard memberGroupAssignment == nil, let target = sidebarPrioritySpeakerTarget,
+              let match = findMember(target) else { return nil }
+        #else
+        guard mobileGroupAssignment == nil, let match = selectedMember else { return nil }
+        #endif
+        return groupAssignmentKey(for: match.member, in: match.room)
+    }
+
+    private func groupAssignmentKey(for member: RoomMember, in room: Room) -> GroupAssignmentKey? {
+        guard isSelectedConnection, let actor = selfMember, actor.databaseId != 0, member.databaseId != 0,
+              let session = model.groupPermissionSession, let actorChannel = model.currentChannel,
+              let uid = LocalContact.validUID(member.uid) else { return nil }
+        return GroupAssignmentKey(session: ObjectIdentifier(session), generation: model.generation,
+                                  channel: room.id, actorChannel: actorChannel, actor: .init(actor),
+                                  recipient: .init(member), recipientUID: uid)
+    }
+
+    private func groupAssignmentAvailability(for member: RoomMember, in room: Room) -> GroupAssignmentAvailability? {
+        guard let key = groupAssignmentKey(for: member, in: room), verifiedGroupAssignment?.key == key else { return nil }
+        return verifiedGroupAssignment
+    }
+
+    private func refreshGroupAssignment(_ key: GroupAssignmentKey?) async {
+        guard !Task.isCancelled, let key, let session = model.groupPermissionSession,
+              ObjectIdentifier(session) == key.session else {
+            if !Task.isCancelled { verifiedGroupAssignment = nil }
+            return
+        }
+        #if os(macOS)
+        do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+        #endif
+        while !Task.isCancelled, groupAssignmentProbe == key {
+            let server = await session.memberGroupAssignmentOptions(
+                kind: .server, clientId: key.recipient.clientID, databaseId: key.recipient.databaseID,
+                channel: key.channel, generation: key.generation
+            )
+            guard !Task.isCancelled, groupAssignmentProbe == key else { return }
+            let channel = await session.memberGroupAssignmentOptions(
+                kind: .channel, clientId: key.recipient.clientID, databaseId: key.recipient.databaseID,
+                channel: key.channel, generation: key.generation
+            )
+            guard !Task.isCancelled, groupAssignmentProbe == key else { return }
+            let snapshot = GroupAssignmentAvailability(key: key, server: Set(server.map(\.id)), channel: Set(channel.map(\.id)))
+            verifiedGroupAssignment = snapshot.server.isEmpty && snapshot.channel.isEmpty ? nil : snapshot
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
+
     private func prioritySpeakerPermissionKey(for member: RoomMember, in room: Room) -> PrioritySpeakerPermissionKey? {
         guard isSelectedConnection, !model.joining, room.id == model.currentChannel,
               let session = model.connectedSession, let actor = selfMember, actor.databaseId != 0,
@@ -2310,6 +2387,24 @@ private struct PrioritySpeakerPermissionKey: Equatable {
     let actor: Member
     let recipient: Member
     let recipientUID: String
+}
+
+private struct GroupAssignmentKey: Equatable {
+    let session: ObjectIdentifier
+    let generation: UInt64
+    let channel: UInt64
+    let actorChannel: UInt64
+    let actor: PrioritySpeakerPermissionKey.Member
+    let recipient: PrioritySpeakerPermissionKey.Member
+    let recipientUID: String
+}
+
+private struct GroupAssignmentAvailability {
+    let key: GroupAssignmentKey
+    let server: Set<UInt64>
+    let channel: Set<UInt64>
+
+    func options(_ kind: GroupKind) -> Set<UInt64> { kind == .server ? server : channel }
 }
 
 private struct AwayStatusTarget: Identifiable {
