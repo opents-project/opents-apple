@@ -155,20 +155,20 @@ struct ConnectionAudioActions: View {
     @ViewBuilder private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool,
                                      unavailableTitle: LocalizedStringKey, unavailableIcon: String,
                                      perform: @escaping () -> Void) -> some View {
-        #if os(iOS)
-        Button(action: perform) {
-            VoiceControlIcon(title: Text(available ? title : unavailableTitle),
-                             symbol: available ? icon : unavailableIcon,
-                             color: available && enabled ? .accentColor : .secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(connectionName.map { Text("Connection: \($0)") } ?? Text(""))
-        .disabled(!available)
-        #else
         if inMenu {
             Button(title, systemImage: icon, action: perform)
                 .disabled(!available)
         } else {
+            #if os(iOS)
+            Button(action: perform) {
+                VoiceControlIcon(title: Text(available ? title : unavailableTitle),
+                                 symbol: available ? icon : unavailableIcon,
+                                 color: available && enabled ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(connectionName.map { Text("Connection: \($0)") } ?? Text(""))
+            .disabled(!available)
+            #else
             Button(action: perform) {
                 VoiceControlIcon(title: Text(title), symbol: icon,
                                  color: available && enabled ? .accentColor : .secondary)
@@ -176,8 +176,8 @@ struct ConnectionAudioActions: View {
             .buttonStyle(.borderless)
             .help(Text(title))
             .disabled(!available)
+            #endif
         }
-        #endif
     }
 }
 

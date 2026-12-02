@@ -237,16 +237,27 @@ struct MobileServerConnectionMenu: View {
             if tabs.showsConnectionSwitcher {
                 Section("Connections") {
                     ForEach(tabs.entries) { tab in
-                        let label = tabs.label(for: tab)
                         Button {
                             tabs.select(tab)
                         } label: {
                             Label {
-                                let title = Text(verbatim: label.subtitle.map { "\(label.title) · \($0)" } ?? label.title)
+                                let title = Text(verbatim: connectionTitle(tab))
                                 let count = tab.model.unreadChatCount
                                 count > 0 ? Text("\(title) (\(count))") : title
                             } icon: {
                                 Image(systemName: tab.id == selected.id ? "checkmark" : "server.rack")
+                            }
+                        }
+                    }
+                }
+                let withAudio = tabs.entries.filter { $0.model.audio.voice != nil && !$0.model.reconnecting }
+                if !withAudio.isEmpty {
+                    Menu("Audio", systemImage: "slider.horizontal.3") {
+                        ForEach(withAudio) { tab in
+                            Menu {
+                                ConnectionAudioActions(audio: tab.model.audio, inMenu: true)
+                            } label: {
+                                Text(verbatim: connectionTitle(tab))
                             }
                         }
                     }
@@ -287,6 +298,11 @@ struct MobileServerConnectionMenu: View {
         }
         .accessibilityHint("Connections")
         .accessibilityIdentifier("mobile-connection-switcher")
+    }
+
+    private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
+        let label = tabs.label(for: tab)
+        return label.subtitle.map { "\(label.title) · \($0)" } ?? label.title
     }
 }
 

@@ -44,11 +44,12 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var speakerOverride = false
     private var sessionObservers: [NSObjectProtocol] = []
     private var interruptedSettings: (mic: Bool, play: Bool)?
-    private var ownsAudioSession = false
+    private static let sessionUsers = NSHashTable<VoiceAudio>(options: [.weakMemory, .objectPointerPersonality])
+    private var usesAudioSession: Bool { Self.sessionUsers.contains(self) }
     private var lastEngineRecovery: ContinuousClock.Instant?
     private var supportsSpeakerOverride: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     var canToggleSpeaker: Bool {
-        supportsSpeakerOverride && tabSelected && ownsAudioSession && engine != nil && !audioInterrupted
+        supportsSpeakerOverride && tabSelected && usesAudioSession && engine != nil && !audioInterrupted
             && AVAudioSession.sharedInstance().category == .playAndRecord
     }
 
@@ -87,7 +88,11 @@ final class VoiceAudio: ObservableObject {
         applyCaptureMode(.saved(for: serverKey))
         resumeMicrophone = !microphoneMuted && MicrophoneCapture.isAuthorized
         self.voice = voice
-        if tabSelected { activateTabAudio() }
+        #if os(iOS)
+        activateConnectionAudio()
+        #else
+        if tabSelected { activateConnectionAudio() }
+        #endif
     }
 
     func setThreshold(_ value: Double) {
@@ -126,33 +131,45 @@ final class VoiceAudio: ObservableObject {
             UserDefaults.standard.set(microphoneMuted, forKey: microphonePreferenceKey)
         }
         resumeMicrophone = on
+        #if os(iOS)
+        if interruptedSettings != nil {
+            interruptedSettings?.mic = on
+            if tabSelected { microphone = on }
+            return
+        }
+        #endif
         guard tabSelected else { return }
         if installedTap {
             microphone = on
             publishDevices()
             return
         }
-        #if os(iOS)
-        if interruptedSettings != nil {
-            interruptedSettings?.mic = on
-            microphone = on
-            return
-        }
-        #endif
         configure(mic: on, play: requestedOutput)
     }
 
     func toggleOutput() {
         guard voice != nil else { return }
-        guard tabSelected else {
-            requestedOutput.toggle()
-            return
-        }
         #if os(iOS)
         if interruptedSettings != nil {
             interruptedSettings?.play.toggle()
             output = interruptedSettings?.play ?? false
             requestedOutput = output
+            return
+        }
+        if !tabSelected {
+            requestedOutput.toggle()
+            if let player {
+                output = requestedOutput
+                player.volume = output ? 1 : 0
+                publishDevices()
+            } else if requestedOutput {
+                activateConnectionAudio()
+            }
+            return
+        }
+        #else
+        guard tabSelected else {
+            requestedOutput.toggle()
             return
         }
         #endif
@@ -201,18 +218,27 @@ final class VoiceAudio: ObservableObject {
         guard tabSelected != selected else { return }
         tabSelected = selected
         tabRevision &+= 1
+        #if os(iOS)
+        guard voice != nil else { return }
+        if !selected {
+            if interruptedSettings == nil { resumeMicrophone = microphone }
+            suspendManualCapture()
+            clearSpeakerOverride()
+            releaseWhisperForConnection()
+        }
+        if interruptedSettings == nil { activateConnectionAudio() }
+        #else
         if selected {
-            #if os(macOS)
             loadShortcutPreferences()
-            #endif
-            if voice != nil { activateTabAudio() }
+            if voice != nil { activateConnectionAudio() }
         } else {
             resumeMicrophone = microphone
-            deactivateTabAudio()
+            deactivateConnectionAudio()
         }
+        #endif
     }
 
-    private func activateTabAudio() {
+    private func activateConnectionAudio() {
         #if os(macOS)
         devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
@@ -220,10 +246,10 @@ final class VoiceAudio: ObservableObject {
         #elseif os(iOS)
         observeSession()
         #endif
-        configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput)
+        configure(mic: tabSelected && resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput)
     }
 
-    private func deactivateTabAudio() {
+    private func deactivateConnectionAudio() {
         #if os(macOS)
         deviceMonitor = nil
         #elseif os(iOS)
@@ -236,13 +262,8 @@ final class VoiceAudio: ObservableObject {
         stopEngine()
         releaseWhisperForConnection()
         #if os(iOS)
-        if ownsAudioSession {
-            let session = AVAudioSession.sharedInstance()
-            if speakerOverride { try? session.overrideOutputAudioPort(.none) }
-            ownsAudioSession = false
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        }
-        speakerOverride = false
+        clearSpeakerOverride()
+        leaveAudioSession()
         #endif
     }
 
@@ -645,7 +666,7 @@ final class VoiceAudio: ObservableObject {
 
     func disconnect(preservingPreferences: Bool = false) {
         microphoneRequest &+= 1
-        deactivateTabAudio()
+        deactivateConnectionAudio()
         resumeMicrophone = false
         voice = nil
         if !preservingPreferences {
@@ -658,25 +679,47 @@ final class VoiceAudio: ObservableObject {
     }
 
     #if os(iOS)
+    private func joinAudioSession(mic: Bool, processing: Bool) throws {
+        let alreadyActive = !Self.sessionUsers.allObjects.isEmpty
+        // Only the selected connection can change the input category or mode.
+        if tabSelected || !alreadyActive {
+            try MicrophoneCapture.activateSession(microphone: mic, processing: processing,
+                                                  alreadyActive: alreadyActive, defaultToSpeaker: !supportsSpeakerOverride)
+        }
+        Self.sessionUsers.add(self)
+    }
+
+    private func leaveAudioSession() {
+        guard usesAudioSession else { return }
+        Self.sessionUsers.remove(self)
+        if Self.sessionUsers.allObjects.isEmpty {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    private func clearSpeakerOverride() {
+        guard speakerOverride else { return }
+        if usesAudioSession { try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
+        speakerOverride = false
+    }
+
     private func observeSession() {
-        guard let observedVoice = voice else { return }
-        let revision = tabRevision
+        guard sessionObservers.isEmpty, let observedVoice = voice else { return }
         let center = NotificationCenter.default
         sessionObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
-                guard let self, self.tabSelected, self.tabRevision == revision,
-                      self.voice === observedVoice else { return }
+                guard let self, self.voice === observedVoice else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
                     guard self.interruptedSettings == nil else { return }
-                    self.interruptedSettings = (self.microphone, self.output)
-                    self.ownsAudioSession = false
+                    self.interruptedSettings = (self.resumeMicrophone, self.requestedOutput)
+                    Self.sessionUsers.remove(self)
                     self.speakerOverride = false
                     self.lastEngineRecovery = nil
                     self.stopEngine()
                     self.audioInterrupted = true
-                    self.microphone = self.interruptedSettings?.mic ?? false
+                    self.microphone = self.tabSelected && (self.interruptedSettings?.mic ?? false)
                     self.output = self.interruptedSettings?.play ?? false
                     self.message = String(localized: "Audio interrupted.")
                 } else if type == AVAudioSession.InterruptionType.ended.rawValue,
@@ -684,7 +727,8 @@ final class VoiceAudio: ObservableObject {
                     self.interruptedSettings = nil
                     self.audioInterrupted = false
                     if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
-                        self.configure(mic: settings.mic, play: settings.play)
+                        self.configure(mic: self.tabSelected && settings.mic && MicrophoneCapture.isAuthorized,
+                                       play: settings.play)
                     } else {
                         self.microphone = false
                         self.output = false
@@ -699,7 +743,7 @@ final class VoiceAudio: ObservableObject {
             guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
                   reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
             Task { @MainActor in
-                guard let self, self.tabSelected, self.tabRevision == revision, self.voice === observedVoice,
+                guard let self, self.tabSelected, self.voice === observedVoice,
                       self.interruptedSettings == nil, self.engine != nil else { return }
                 self.speakerOverride = false
                 self.lastEngineRecovery = nil
@@ -743,6 +787,8 @@ final class VoiceAudio: ObservableObject {
                 message = [inputFailure, message].compactMap { $0 }.joined(separator: "\n")
             } else {
                 stopEngine()
+                clearSpeakerOverride()
+                leaveAudioSession()
                 message = String(localized: "Playback unavailable: \(failure)")
             }
         }
@@ -779,7 +825,12 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func configure(mic: Bool, play: Bool, preferVoiceProcessing: Bool = true) {
+        #if os(iOS)
+        guard let voice else { return }
+        let mic = mic && tabSelected
+        #else
         guard tabSelected, let voice else { return }
+        #endif
         stopEngine()
         standardInput = false
         message = nil
@@ -794,6 +845,10 @@ final class VoiceAudio: ObservableObject {
         do { try startAudio(voice, mic: false, play: play, preferVoiceProcessing: false) }
         catch {
             stopEngine()
+            #if os(iOS)
+            clearSpeakerOverride()
+            leaveAudioSession()
+            #endif
             let failure = String(localized: "Playback unavailable: \(error.localizedDescription)")
             message = [message, failure].compactMap { $0 }.joined(separator: "\n")
         }
@@ -827,9 +882,7 @@ final class VoiceAudio: ObservableObject {
     private func start(_ voice: Voice, mic: Bool, play: Bool, processing: Bool,
                        bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
         #if os(iOS)
-        try MicrophoneCapture.activateSession(microphone: mic, processing: processing,
-                                              alreadyActive: ownsAudioSession, defaultToSpeaker: !supportsSpeakerOverride)
-        ownsAudioSession = true
+        try joinAudioSession(mic: mic, processing: processing)
         if speakerOverride {
             let session = AVAudioSession.sharedInstance()
             if !mic {
