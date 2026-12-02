@@ -316,8 +316,9 @@ struct MobileServerConnectionMenu: View {
                     .frame(minHeight: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .frame(idealWidth: 300, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -325,12 +326,12 @@ struct MobileServerConnectionMenu: View {
     private func popoverRow(_ tab: ServerTabs.Tab) -> some View {
         let selected = tab.id == tabs.selected.id
         let label = tabs.label(for: tab)
-        return HStack(spacing: 2) {
+        return HStack(alignment: .center, spacing: 2) {
             Button {
                 showingConnections = false
                 tabs.select(tab)
             } label: {
-                HStack(spacing: 7) {
+                HStack(alignment: .center, spacing: 7) {
                     Image(systemName: selected ? "checkmark" : "server.rack")
                         .frame(width: 16)
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
@@ -357,7 +358,6 @@ struct MobileServerConnectionMenu: View {
             ConnectionAudioActions(audio: tab.model.audio, connectionName: connectionTitle(tab),
                                    reconnecting: tab.model.reconnecting)
         }
-        .padding(.horizontal, 12)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
