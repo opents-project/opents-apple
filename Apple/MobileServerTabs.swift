@@ -204,11 +204,29 @@ private func mobileConnectionTitle(tabs: ServerTabs) -> some ToolbarContent {
 struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
     var iconOnly = false
+    @State private var showingConnections = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let selected = tabs.selected
-        let title = tabs.label(for: selected).title
-        let phoneTitle = UIDevice.current.userInterfaceIdiom == .phone && !iconOnly
+        let phone = UIDevice.current.userInterfaceIdiom == .phone || iconOnly
+        Group {
+            if phone && tabs.showsConnectionSwitcher {
+                Button { showingConnections = true } label: { triggerLabel }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showingConnections) {
+                        connectionPopover
+                            .presentationCompactAdaptation(.popover)
+                    }
+            } else {
+                nativeMenu(selected: selected, phone: phone)
+            }
+        }
+        .accessibilityHint("Connections")
+        .accessibilityIdentifier("mobile-connection-switcher")
+    }
+
+    private func nativeMenu(selected: ServerTabs.Tab, phone: Bool) -> some View {
         Menu {
             if tabs.showsConnectionSwitcher {
                 Section("Connections") {
@@ -239,12 +257,12 @@ struct MobileServerConnectionMenu: View {
                     }
                 }
             }
-            if phoneTitle && !tabs.showsConnectionSwitcher {
+            if phone && !tabs.showsConnectionSwitcher {
                 connectionActions(selected, disconnectTitle: "Disconnect")
             } else {
                 Section {
                     connectionActions(selected, disconnectTitle: "Disconnect from Current")
-                    if !phoneTitle && tabs.showsConnectionSwitcher {
+                    if !phone && tabs.showsConnectionSwitcher {
                         Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
                             .disabled(!tabs.hasActiveConnection)
                     }
@@ -252,29 +270,96 @@ struct MobileServerConnectionMenu: View {
                     Text("Connections")
                 }
             }
-        } label: {
-            if iconOnly {
-                Label("Connections", systemImage: "server.rack")
-                    .accessibilityValue(Text(verbatim: title))
-            } else {
-                HStack(spacing: 5) {
-                    Text(verbatim: title).font(.headline).lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .accessibilityHidden(true)
+        } label: { triggerLabel }
+    }
+
+    @ViewBuilder private var triggerLabel: some View {
+        let title = tabs.label(for: tabs.selected).title
+        if iconOnly {
+            Label("Connections", systemImage: "server.rack")
+                .labelStyle(.iconOnly)
+                .accessibilityValue(Text(verbatim: title))
+        } else {
+            HStack(spacing: 5) {
+                Text(verbatim: title).font(.headline).lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.primary)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private var connectionPopover: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(tabs.entries) { tab in
+                        popoverRow(tab)
+                    }
                 }
-                .foregroundStyle(.primary)
+            }
+            .frame(height: min(250, CGFloat(tabs.entries.count) * (typeSize.isAccessibilitySize ? 82 : 50)))
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                connectionActions(tabs.selected, disconnectTitle: "Disconnect from Current", dismissPopover: true)
+                    .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+        }
+        .frame(idealWidth: 300, maxWidth: 340)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func popoverRow(_ tab: ServerTabs.Tab) -> some View {
+        let selected = tab.id == tabs.selected.id
+        let label = tabs.label(for: tab)
+        return HStack(spacing: 2) {
+            Button {
+                showingConnections = false
+                tabs.select(tab)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: selected ? "checkmark" : "server.rack")
+                        .frame(width: 16)
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: label.title).fontWeight(selected ? .semibold : .regular)
+                        if let subtitle = label.subtitle ?? tab.model.currentRoom?.name {
+                            Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if tab.model.unreadChat {
+                        Text(tab.model.unreadChatCount.formatted()).font(.caption.monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityLabel("\(tab.model.unreadChatCount) unread messages")
+                    }
+                }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            ConnectionAudioActions(audio: tab.model.audio, connectionName: connectionTitle(tab),
+                                   reconnecting: tab.model.reconnecting)
         }
-        .accessibilityHint("Connections")
-        .accessibilityIdentifier("mobile-connection-switcher")
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
-                                               disconnectTitle: LocalizedStringKey) -> some View {
-        Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
+                                               disconnectTitle: LocalizedStringKey,
+                                               dismissPopover: Bool = false) -> some View {
+        Button("New Connection", systemImage: "plus") {
+            if dismissPopover { showingConnections = false }
+            tabs.requestConnection()
+        }
         Button(disconnectTitle, systemImage: "bolt.horizontal.circle", role: .destructive) {
+            if dismissPopover { showingConnections = false }
             tabs.disconnect(selected.model)
         }
         .disabled(!selected.model.active)
