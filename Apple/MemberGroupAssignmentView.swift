@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct MemberGroupAssignmentTarget: Identifiable {
     let id = UUID()
     let member: MemberSelection
@@ -26,6 +25,7 @@ struct MemberGroupAssignmentTarget: Identifiable {
 struct MemberGroupAssignmentView: View {
     @ObservedObject var model: ServerModel
     let target: MemberGroupAssignmentTarget
+    var kind: GroupKind = .server
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: GroupPermissionResponse?
     @State private var loading = false
@@ -45,8 +45,11 @@ struct MemberGroupAssignmentView: View {
         let name: String
         let assigned: Bool
 
-        func isApplied(to member: RoomMember) -> Bool {
-            member.serverGroups.contains { $0.id == group } == assigned
+        func isApplied(to member: RoomMember, kind: GroupKind) -> Bool {
+            switch kind {
+            case .server: member.serverGroups.contains { $0.id == group } == assigned
+            case .channel: member.channelGroup?.id == group
+            }
         }
     }
 
@@ -54,21 +57,11 @@ struct MemberGroupAssignmentView: View {
 
     private var confirmationArrived: Bool {
         guard let awaitingConfirmation, let displayedMember else { return false }
-        return awaitingConfirmation.isApplied(to: displayedMember.member)
+        return awaitingConfirmation.isApplied(to: displayedMember.member, kind: kind)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let displayedMember {
-                let options = groupOptions(for: displayedMember.member)
-                header(member: displayedMember.member)
-                Divider()
-                groupList(options, member: displayedMember.member)
-                Divider()
-                footer
-            }
-        }
-        .frame(width: 440)
+        content
         .interactiveDismissDisabled(saving)
         .onChange(of: displayedMember == nil, initial: true) { _, missing in
             if missing { dismiss() }
@@ -81,7 +74,15 @@ struct MemberGroupAssignmentView: View {
         }), presenting: saveError) { _ in
             Button("OK", role: .cancel) { }
         } message: { error in
+            #if os(iOS)
+            if error.hasPrefix("PermissionsClientInsufficient") {
+                Text("Permission denied")
+            } else {
+                Text(verbatim: error)
+            }
+            #else
             Text(verbatim: error)
+            #endif
         }
         .alert("Change Your Groups?", isPresented: Binding(get: { ownGroupChange != nil }, set: { visible in
             if !visible { ownGroupChange = nil }
@@ -92,7 +93,9 @@ struct MemberGroupAssignmentView: View {
                 Task { await submit(change, confirmed: true) }
             }
         } message: { change in
-            if change.assigned {
+            if kind == .channel {
+                Text("Switch your channel group to \(change.name)? This may change your permissions in this channel.")
+            } else if change.assigned {
                 Text("Add yourself to \(change.name)? This may change your permissions on this server.")
             } else {
                 Text("Remove yourself from \(change.name)? This may change your permissions on this server.")
@@ -107,9 +110,53 @@ struct MemberGroupAssignmentView: View {
         }
     }
 
+    private var title: LocalizedStringKey { kind == .server ? "Set Server Group" : "Set Channel Group" }
+
+    @ViewBuilder private var content: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            if let displayedMember {
+                let options = groupOptions(for: displayedMember.member)
+                header(member: displayedMember.member)
+                Divider()
+                groupList(options, member: displayedMember.member)
+                Divider()
+                footer
+            }
+        }
+        .frame(width: 440)
+        #else
+        NavigationStack {
+            List {
+                if let displayedMember {
+                    let options = groupOptions(for: displayedMember.member)
+                    Section {
+                        groupRows(options, member: displayedMember.member)
+                        groupStatus
+                        if catalog?.error != nil {
+                            Button("Retry") { Task { await loadGroups() } }.disabled(loading)
+                        }
+                    } header: {
+                        Text(verbatim: displayedMember.member.name)
+                    }
+                    if kind == .channel {
+                        Section {
+                            LabeledContent("Channel", value: displayedMember.room.name)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { doneButton } }
+        }
+        #endif
+    }
+
+    #if os(macOS)
     private func header(member: RoomMember) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Set Server Group").font(.headline)
+            Text(title).font(.headline)
             Text(verbatim: member.name).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,32 +186,45 @@ struct MemberGroupAssignmentView: View {
     private var footer: some View {
         let loadError = catalog?.error
         return HStack(spacing: 12) {
-            Group {
-                if let error = loadError {
-                    failure(error)
-                } else if saving || loading {
-                    ProgressView().controlSize(.small)
-                } else if awaitingConfirmation != nil {
-                    if confirmationTimedOut {
-                        Text("The server accepted the change. The membership update is still pending.")
-                    } else {
-                        Text("Waiting for the server to confirm group membership…")
-                    }
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            groupStatus.frame(maxWidth: .infinity, alignment: .leading)
             if loadError != nil {
                 Button("Retry") { Task { await loadGroups() } }
                     .disabled(loading)
             }
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.defaultAction)
-                .disabled(saving)
+            doneButton.keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+    #endif
+
+    @ViewBuilder private func groupRows(_ options: [GroupOption], member: RoomMember) -> some View {
+        if options.isEmpty, let catalog, catalog.error == nil {
+            Text("No assignable groups.").foregroundStyle(.secondary)
+        }
+        ForEach(options, id: \.group.id) { option in groupRow(option, for: member) }
+    }
+
+    private var doneButton: some View {
+        Button("Done") { dismiss() }.disabled(saving)
+    }
+
+    private var groupStatus: some View {
+        Group {
+            if let error = catalog?.error {
+                failure(error)
+            } else if saving || loading {
+                ProgressView().controlSize(.small)
+            } else if awaitingConfirmation != nil {
+                if confirmationTimedOut {
+                    Text("The server accepted the change. The membership update is still pending.")
+                } else {
+                    Text("Waiting for the server to confirm group membership…")
+                }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private func failure(_ description: String) -> some View {
@@ -181,21 +241,39 @@ struct MemberGroupAssignmentView: View {
         let available = catalog?.error == nil ? catalog?.groups ?? [] : []
         let availableIDs = Set(available.map(\.id))
         let options = available.map { GroupOption(group: $0, listed: true) }
-        let readOnly = member.serverGroups.filter { !availableIDs.contains($0.id) }.map { GroupOption(group: $0, listed: false) }
+        let assigned = kind == .server ? member.serverGroups : member.channelGroup.map { [$0] } ?? []
+        let readOnly = assigned.filter { !availableIDs.contains($0.id) }.map { GroupOption(group: $0, listed: false) }
         return (options + readOnly).sorted { $0.group.id < $1.group.id }
     }
 
-    private func groupRow(_ option: GroupOption, for member: RoomMember) -> some View {
+    @ViewBuilder private func groupRow(_ option: GroupOption, for member: RoomMember) -> some View {
         let group = option.group
-        let assigned = member.serverGroups.contains { $0.id == group.id }
         let canChange = option.listed && !saving && !loading && awaitingConfirmation == nil
-        return Toggle(isOn: Binding(get: { assigned }, set: { included in
-            Task { await submit(Change(group: group.id, name: group.name, assigned: included)) }
-        })) {
-            Text(verbatim: group.name)
+        if kind == .channel {
+            let selected = member.channelGroup?.id == group.id
+            Button {
+                Task { await submit(Change(group: group.id, name: group.name, assigned: true)) }
+            } label: {
+                HStack {
+                    Text(verbatim: group.name)
+                    Spacer()
+                    if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                }
+            }
+            .disabled(!canChange || selected)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            let assigned = member.serverGroups.contains { $0.id == group.id }
+            Toggle(isOn: Binding(get: { assigned }, set: { included in
+                Task { await submit(Change(group: group.id, name: group.name, assigned: included)) }
+            })) {
+                Text(verbatim: group.name)
+            }
+            #if os(macOS)
+            .toggleStyle(.checkbox)
+            #endif
+            .disabled(!canChange)
         }
-        .toggleStyle(.checkbox)
-        .disabled(!canChange)
     }
 
     @MainActor private func loadGroups() async {
@@ -204,7 +282,7 @@ struct MemberGroupAssignmentView: View {
         loading = true
         defer { loading = false }
         catalog = nil
-        let response = await target.session.listAssignableGroups(kind: .server, generation: target.member.generation)
+        let response = await target.session.listAssignableGroups(kind: kind, generation: target.member.generation)
         guard !Task.isCancelled else { return }
         guard target.liveMember(in: model) != nil else { dismiss(); return }
         catalog = response
@@ -215,7 +293,7 @@ struct MemberGroupAssignmentView: View {
               let catalog, catalog.error == nil,
               catalog.groups.contains(where: { $0.id == change.group }) else { return }
         guard let member = target.liveMember(in: model) else { dismiss(); return }
-        guard !change.isApplied(to: member) else { return }
+        guard !change.isApplied(to: member, kind: kind) else { return }
         if member.isSelf, !confirmed {
             ownGroupChange = change
             return
@@ -224,15 +302,21 @@ struct MemberGroupAssignmentView: View {
         saveError = nil
         confirmationTimedOut = false
         let selection = target.member
-        let response = await target.session.setMemberServerGroup(group: change.group, clientId: selection.clientID,
-                                                                 databaseId: selection.databaseID, member: change.assigned,
+        let response: GroupPermissionResponse
+        if kind == .channel {
+            response = await target.session.setMemberChannelGroup(group: change.group, clientId: selection.clientID,
+                                                                 databaseId: selection.databaseID, channel: target.channel,
                                                                  generation: selection.generation)
+        } else {
+            response = await target.session.setMemberServerGroup(group: change.group, clientId: selection.clientID,
+                                                                databaseId: selection.databaseID, member: change.assigned,
+                                                                generation: selection.generation)
+        }
         saving = false
         guard target.liveMember(in: model) != nil else { dismiss(); return }
         saveError = response.error
-        if response.error == nil, let displayedMember, !change.isApplied(to: displayedMember.member) {
+        if response.error == nil, let displayedMember, !change.isApplied(to: displayedMember.member, kind: kind) {
             awaitingConfirmation = change
         }
     }
 }
-#endif

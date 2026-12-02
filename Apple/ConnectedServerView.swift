@@ -38,6 +38,7 @@ struct ConnectedServerView: View {
     @State private var showingIdentity = false
     #if os(iOS)
     @State private var showingBookmarkManager = false
+    @State private var mobileGroupAssignment: MobileGroupAssignment?
     #endif
     @State private var savingConnectionBookmark: BookmarkEdit?
     @State private var showingContacts = false
@@ -141,6 +142,12 @@ struct ConnectedServerView: View {
     private struct ChannelGroupChange {
         let target: MemberGroupAssignmentTarget
         let group: ListedGroup
+    }
+    #else
+    private struct MobileGroupAssignment: Identifiable {
+        let target: MemberGroupAssignmentTarget
+        let kind: GroupKind
+        var id: UUID { target.id }
     }
     #endif
 
@@ -275,6 +282,12 @@ struct ConnectedServerView: View {
             }
         #if os(iOS)
             .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
+            .sheet(item: $mobileGroupAssignment) { assignment in
+                MemberGroupAssignmentView(model: model, target: assignment.target, kind: assignment.kind)
+            }
+            .onChange(of: isSelectedConnection) { _, selected in
+                if !selected { mobileGroupAssignment = nil }
+            }
         #endif
     }
 
@@ -1201,10 +1214,27 @@ struct ConnectedServerView: View {
                     prioritySpeakerAction(member, in: room)
                 }
             }
-            if !member.isSelf, member.databaseId != 0, model.connectedSession != nil {
-                Section("Moderation") { memberReportAction(member, target: target) }
+            if member.databaseId != 0, let session = model.groupPermissionSession {
+                let assignment = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
+                Section("Moderation") {
+                    Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
+                        openMobileGroupAssignment(assignment, kind: .server)
+                    }
+                    .disabled(checkingPrioritySpeakerPermission)
+                    Button("Set Channel Group", systemImage: "person.wave.2") {
+                        openMobileGroupAssignment(assignment, kind: .channel)
+                    }
+                    .disabled(checkingPrioritySpeakerPermission)
+                    memberReportAction(member, target: target)
+                }
             }
         }
+    }
+
+    private func openMobileGroupAssignment(_ target: MemberGroupAssignmentTarget, kind: GroupKind) {
+        guard isSelectedConnection, !checkingPrioritySpeakerPermission,
+              target.liveMember(in: model) != nil else { return }
+        mobileGroupAssignment = MobileGroupAssignment(target: target, kind: kind)
     }
     #else
     @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
@@ -1681,7 +1711,8 @@ struct ConnectedServerView: View {
             let inheritedSource = inheritedGroupSource(for: result.member, in: result.room)
             let canRequestDetails = tabSelected && model.groupPermissionSession != nil && target.databaseID != 0
             #if os(iOS)
-            let prioritySpeakerPermission = prioritySpeakerPermissionKey(for: result.member, in: result.room)
+            let prioritySpeakerPermission = mobileGroupAssignment == nil
+                ? prioritySpeakerPermissionKey(for: result.member, in: result.room) : nil
             #endif
             let avatarControls = (isSelectedConnection && result.member.isSelf) ? model.connectedSession.map {
                 AvatarControls(session: $0, generation: model.generation, hasAvatar: result.member.avatarRevision != nil)
