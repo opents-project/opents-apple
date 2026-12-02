@@ -156,6 +156,7 @@ final class ServerModel: ObservableObject {
 
     private var diagnosticConnection: Int?
     private var notificationConnectionID = UUID()
+    private(set) var submittedNickname = ""
 
     func connect() {
         guard !active else { return }
@@ -179,6 +180,7 @@ final class ServerModel: ObservableObject {
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingInvitePrivilegeKey = login.takeInvitePrivilegeKey(for: destination)
         let initialNickname = nickname
+        submittedNickname = initialNickname
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let connection = Session.withBlockedSenders(
             address: destination, nickname: initialNickname, identity: identity,

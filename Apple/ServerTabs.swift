@@ -540,7 +540,8 @@ struct ServerConnectionSheet: View {
     @State private var formError: String?
 
     private var canConnect: Bool {
-        !ServerInvite.matches(draft.address) && ![draft.address, draft.nickname].contains {
+        !ServerInvite.matches(draft.address) && !ConnectionNickname.isTooShort(draft.nickname) &&
+        ![draft.address, draft.nickname].contains {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -610,10 +611,17 @@ struct ServerConnectionSheet: View {
             ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $draft.login,
                                    title: "Address or invite link", label: "Server address")
                 .accessibilityIdentifier("phone-connection-address")
-            LabeledContent("Nickname") {
+            LabeledContent {
                 TextField("Nickname", text: $draft.nickname, prompt: Text("Your nickname"))
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Nickname")
+                    if ConnectionNickname.isTooShort(draft.nickname) {
+                        Text("Nickname too short").font(.caption).foregroundStyle(.red)
+                    }
+                }
             }
         }
         Section {
@@ -766,7 +774,7 @@ private struct ConnectionAttemptView: View {
     private func summary(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 8) {
             if let failure = model.error {
-                let summary = ConnectionFailureSummary(failure)
+                let summary = ConnectionFailureSummary(failure, nickname: model.submittedNickname)
                 Text(summary.title).font(.headline).accessibilityAddTraits(.isHeader)
                 if let message = summary.message {
                     Text(message).foregroundStyle(.secondary)
@@ -814,11 +822,17 @@ struct ConnectionFailureDetails: View {
     }
 }
 
+enum ConnectionNickname {
+    static func isTooShort(_ nickname: String) -> Bool {
+        (1...2).contains(nickname.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count)
+    }
+}
+
 struct ConnectionFailureSummary {
     let title: LocalizedStringKey
     let message: LocalizedStringKey?
 
-    init(_ failure: String) {
+    init(_ failure: String, nickname: String) {
         let code = failure.lowercased().filter(\.isLetter)
         if failure.hasPrefix("Failed to resolve address: Invalid IP") ||
             failure.hasPrefix("Failed to resolve address: Failed to parse port:") {
@@ -836,6 +850,9 @@ struct ConnectionFailureSummary {
         } else if code.contains("clientnicknameinuse") {
             title = "Nickname already in use"
             message = "Edit the connection and choose a different nickname."
+        } else if failure == "Server refused connection: ParameterInvalidSize", ConnectionNickname.isTooShort(nickname) {
+            title = "Nickname too short"
+            message = "Edit the connection and enter a longer nickname."
         } else if code.contains("servermaxclientsreached") {
             title = "Server is full"
             message = "Try again when a slot becomes available."

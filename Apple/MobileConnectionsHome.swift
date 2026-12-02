@@ -62,7 +62,7 @@ struct MobileConnectionsHome: View {
         List {
             if let error = model.error {
                 Section {
-                    let summary = ConnectionFailureSummary(error)
+                    let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(summary.title).font(.headline)
                         if let message = summary.message { Text(message).foregroundStyle(.secondary) }

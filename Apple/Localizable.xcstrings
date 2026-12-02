@@ -122,6 +122,28 @@
         }
       }
     },
+    "Nickname too short": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昵称太短"
+          }
+        }
+      }
+    },
+    "Edit the connection and enter a longer nickname.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请编辑连接，输入更长的昵称。"
+          }
+        }
+      }
+    },
     "Server is full": {
       "extractionState": "manual",
       "localizations": {
