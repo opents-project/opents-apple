@@ -323,6 +323,24 @@ private struct MemberRow: View {
                     .font(.caption2).foregroundStyle(.red)
                     .accessibilityLabel("Recording")
             }
+            Spacer(minLength: 0)
+            trailingStatus
+        }
+        .lineLimit(1)
+    }
+
+    private var trailingStatus: some View {
+        let serverGroups = member.serverGroups.filter { $0.iconId != 0 }
+        return HStack(spacing: 3) {
+            if member.isSelf {
+                Text("You").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
+            }
+            if !serverGroups.isEmpty {
+                MemberGroupBadge(groups: serverGroups, scope: "Server groups", letter: "S", color: .blue)
+            }
+            if let channelGroup = member.channelGroup, channelGroup.iconId != 0 {
+                MemberGroupBadge(groups: [channelGroup], scope: "Channel group", letter: "C", color: .purple)
+            }
             if let request = member.talkPowerRequest {
                 Label("Talk Power Requested", systemImage: "hand.raised.fill")
                     .labelStyle(.iconOnly)
@@ -338,24 +356,6 @@ private struct MemberRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
                     .help("Talk Power Granted")
-            }
-            Spacer(minLength: 0)
-            groupBadges
-        }
-        .lineLimit(1)
-    }
-
-    private var groupBadges: some View {
-        let serverGroups = member.serverGroups.filter { $0.iconId != 0 }
-        return HStack(spacing: 3) {
-            if member.isSelf {
-                Text("You").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
-            }
-            if !serverGroups.isEmpty {
-                MemberGroupBadge(groups: serverGroups, scope: "Server groups", letter: "S", color: .blue)
-            }
-            if let channelGroup = member.channelGroup, channelGroup.iconId != 0 {
-                MemberGroupBadge(groups: [channelGroup], scope: "Channel group", letter: "C", color: .purple)
             }
             if member.prioritySpeaker {
                 Label("Priority Speaker", systemImage: "megaphone.fill")
