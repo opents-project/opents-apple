@@ -912,6 +912,12 @@ struct ConnectedServerView: View {
             .environment(\.mobileChannelViewport, channelViewport)
             #endif
             .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: sidebarPrimaryAction)
+            #if os(macOS)
+            .task(id: sidebarPrioritySpeakerPermission) {
+                guard case .member(let target)? = selection else { return }
+                await verifyPrioritySpeakerPermission(sidebarPrioritySpeakerPermission, for: target)
+            }
+            #endif
             .task(id: scrollRequest) {
                 #if os(iOS)
                 let anchor = channelViewport.anchor
@@ -1033,6 +1039,13 @@ struct ConnectedServerView: View {
         #endif
     }
 
+    #if os(macOS)
+    private var sidebarPrioritySpeakerPermission: PrioritySpeakerPermissionKey? {
+        guard let selectedMember else { return nil }
+        return prioritySpeakerPermissionKey(for: selectedMember.member, in: selectedMember.room)
+    }
+    #endif
+
     @ViewBuilder private func sidebarContextMenu(_ items: Set<SidebarSelection>) -> some View {
         if items.isEmpty {
             channelTreeActions
@@ -1051,7 +1064,7 @@ struct ConnectedServerView: View {
                 if let match = findMember(target) {
                     Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
                     #if os(macOS)
-                    memberActions(for: match.member, in: match.room, target: target, includesMessage: true)
+                    memberActions(for: match.member, in: match.room, target: target, inContextMenu: true)
                     #else
                     if !match.member.isSelf, match.member.uid != nil { privateMessageButton(target) }
                     memberPokeAction(match.member, target: target)
@@ -1162,14 +1175,14 @@ struct ConnectedServerView: View {
     }
     #else
     @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
-                                            includesMessage: Bool) -> some View {
-        if includesMessage, !member.isSelf, member.uid != nil { privateMessageButton(target) }
+                                            inContextMenu: Bool) -> some View {
+        if inContextMenu, !member.isSelf, member.uid != nil { privateMessageButton(target) }
         memberPokeAction(member, target: target)
         memberOfflineMessageAction(member, target: target)
         memberPlaybackAction(member, target: target)
         contactActions(for: member, target: target)
         memberTalkPowerAction(member, in: room)
-        prioritySpeakerAction(member, in: room)
+        if inContextMenu { prioritySpeakerAction(member, in: room) }
         memberReportAction(member, target: target)
         if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
             let target = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
@@ -1581,7 +1594,9 @@ struct ConnectedServerView: View {
         if case .member(let target)? = selection, let result = findMember(target) {
             let inheritedSource = inheritedGroupSource(for: result.member, in: result.room)
             let canRequestDetails = tabSelected && model.groupPermissionSession != nil && target.databaseID != 0
+            #if os(iOS)
             let prioritySpeakerPermission = prioritySpeakerPermissionKey(for: result.member, in: result.room)
+            #endif
             let avatarControls = (isSelectedConnection && result.member.isSelf) ? model.connectedSession.map {
                 AvatarControls(session: $0, generation: model.generation, hasAvatar: result.member.avatarRevision != nil)
             } : nil
@@ -1593,24 +1608,24 @@ struct ConnectedServerView: View {
                 if isSelectedConnection && !result.member.isSelf {
                     if result.member.uid != nil { privateMessageButton(target) }
                     Menu {
-                        memberActions(for: result.member, in: result.room, target: target, includesMessage: false)
+                        memberActions(for: result.member, in: result.room, target: target, inContextMenu: false)
                     } label: {
                         Label("Member actions", systemImage: "ellipsis.circle")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                } else if let prioritySpeakerPermission, prioritySpeakerPermission == verifiedPrioritySpeakerPermission {
-                    prioritySpeakerAction(result.member, in: result.room)
                 }
                 #endif
             }
                 .id(target)
+                #if os(iOS)
                 .task(id: prioritySpeakerPermission) {
                     await verifyPrioritySpeakerPermission(prioritySpeakerPermission, for: target)
                 }
                 .onDisappear {
                     if verifiedPrioritySpeakerPermission == prioritySpeakerPermission { verifiedPrioritySpeakerPermission = nil }
                 }
+                #endif
                 .task(id: canRequestDetails ? target : nil) {
                     guard canRequestDetails, !Task.isCancelled, selection == .member(target),
                           findMember(target) != nil, let session = model.groupPermissionSession else { return }
