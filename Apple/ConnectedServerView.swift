@@ -591,6 +591,11 @@ struct ConnectedServerView: View {
                 MemberPlaybackSettings(member: member, voice: voice)
             }
         }
+        #if os(iOS)
+        .modifier(MemberPokeDialog(target: $pokeTarget, isCurrent: isCurrentPokeTarget) { target in
+            findMember(target.member)?.member.uid == target.uid
+        })
+        #else
         .sheet(item: $pokeTarget) { target in
             MemberPokeView(target: target) {
                 isCurrentPokeTarget(target)
@@ -598,6 +603,7 @@ struct ConnectedServerView: View {
                 findMember(target.member)?.member.uid == target.uid
             }
         }
+        #endif
         .onChange(of: playbackTarget.flatMap { findMember($0)?.member.clientId }) { _, client in
             if client == nil { playbackTarget = nil }
         }
@@ -939,7 +945,7 @@ struct ConnectedServerView: View {
             if let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
                 let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
                 Button("Poke", systemImage: "hand.tap") {
-                    guard isSelectedConnection, model.connectedSession === session,
+                    guard pokeTarget == nil, isSelectedConnection, model.connectedSession === session,
                           findMember(target)?.member.uid == uid else { return }
                     pokeTarget = recipient
                 }
