@@ -1,7 +1,9 @@
 //! Permission and moderation commands share one ordered request stream. The command's
 //! acknowledgement ends responses that arrive as separate list notifications.
 use super::{GroupKind, ListedGroup, PermissionOverviewResponse, Session};
-use crate::permissions::{DirectPermissionTarget, OverviewRows, WireAssignment};
+use crate::permissions::{
+    DirectPermissionTarget, OverviewRows, PermissionOverview, WireAssignment,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -768,21 +770,9 @@ impl Session {
         channel: u64,
         generation: u64,
     ) -> PermissionOverviewResponse {
-        let response = self
-            .permission_request(
-                GroupKind::Server,
-                0,
-                generation,
-                Action::Overview {
-                    target: MemberTarget::new(client_id, database_id),
-                    channel: ChannelId(channel),
-                },
-            )
+        let mut response = self
+            .read_permission_overview(client_id, database_id, channel, generation)
             .await;
-        let mut response = response.overview.unwrap_or(PermissionOverviewResponse {
-            error: response.group.error,
-            ..Default::default()
-        });
         if let Some(data) = response
             .overview
             .as_mut()
@@ -816,6 +806,18 @@ impl Session {
             }
         }
         response
+    }
+
+    pub async fn can_change_priority_speaker(
+        &self,
+        client_id: u16,
+        database_id: u64,
+        channel: u64,
+        generation: u64,
+    ) -> bool {
+        self.priority_speaker_permission(client_id, database_id, channel, generation)
+            .await
+            .is_some()
     }
 
     pub async fn permission_catalog(&self, generation: u64) -> GroupPermissionResponse {
@@ -974,6 +976,98 @@ impl Session {
 }
 
 impl Session {
+    async fn read_permission_overview(
+        &self,
+        client_id: u16,
+        database_id: u64,
+        channel: u64,
+        generation: u64,
+    ) -> PermissionOverviewResponse {
+        let response = self
+            .permission_request(
+                GroupKind::Server,
+                0,
+                generation,
+                Action::Overview {
+                    target: MemberTarget::new(client_id, database_id),
+                    channel: ChannelId(channel),
+                },
+            )
+            .await;
+        response.overview.unwrap_or(PermissionOverviewResponse {
+            error: response.group.error,
+            ..Default::default()
+        })
+    }
+
+    async fn priority_speaker_permission(
+        &self,
+        client_id: u16,
+        database_id: u64,
+        channel: u64,
+        generation: u64,
+    ) -> Option<()> {
+        let context = || {
+            let snapshot = self.snapshot();
+            if snapshot.reconnecting
+                || snapshot.audio_generation != generation
+                || snapshot.current_channel != Some(channel)
+                || database_id == 0
+            {
+                return None;
+            }
+            let room = snapshot.rooms.iter().find(|room| room.id == channel)?;
+            let actor = room.member_details.iter().find(|member| member.is_self)?;
+            let target = room.member_details.iter().find(|member| {
+                member.client_id == client_id && member.database_id == database_id
+            })?;
+            let target_uid = target.uid.clone().filter(|uid| !uid.is_empty())?;
+            (actor.database_id != 0).then_some((actor.client_id, actor.database_id, target_uid))
+        };
+
+        let (actor_id, actor_database_id, target_uid) = context()?;
+        let actor = self
+            .read_permission_overview(actor_id, actor_database_id, channel, generation)
+            .await
+            .overview?;
+        let catalog = self.permission_catalog(generation).await;
+        if catalog.error.is_some() {
+            return None;
+        }
+        let mut actor = actor;
+        actor.resolve(&catalog.definitions);
+        let ids = PrioritySpeakerPermissionIds::from_catalog(&catalog.definitions)?;
+        if !ids.has_grant(&actor)? {
+            return None;
+        }
+
+        let mut other_target;
+        let target = if client_id == actor_id {
+            &actor
+        } else {
+            other_target = self
+                .read_permission_overview(client_id, database_id, channel, generation)
+                .await
+                .overview?;
+            other_target.resolve(&catalog.definitions);
+            &other_target
+        };
+        let channel_permissions = self
+            .list_direct_permissions(
+                DirectPermissionTarget::Channel {
+                    channel_id: channel,
+                },
+                generation,
+            )
+            .await;
+        if channel_permissions.error.is_some() {
+            return None;
+        }
+        (ids.can_modify(&actor, target, &channel_permissions.permissions)?
+            && context() == Some((actor_id, actor_database_id, target_uid)))
+        .then_some(())
+    }
+
     async fn group_request(
         &self,
         kind: GroupKind,
@@ -1011,6 +1105,84 @@ impl Session {
         received
             .await
             .unwrap_or_else(|_| GroupPermissionResponse::failed("Connection closed").into())
+    }
+}
+
+// TS3 permissiondoc.txt describes priority speaker as a tier 5 assignment. The
+// server checks both the actor's grant and the target member/channel hierarchy.
+struct PrioritySpeakerPermissionIds {
+    ignore_grant: u32,
+    permission_power: u32,
+    priority_speaker_grant: u32,
+    client_power: u32,
+    needed_client_power: u32,
+    channel_power: u32,
+    needed_channel_power: u32,
+}
+
+impl PrioritySpeakerPermissionIds {
+    fn from_catalog(catalog: &[PermissionDefinition]) -> Option<Self> {
+        let id = |name: &str| {
+            let mut matches = catalog.iter().filter(|permission| permission.name == name);
+            let id = matches.next()?.id;
+            (id != 0
+                && matches.next().is_none()
+                && catalog
+                    .iter()
+                    .filter(|permission| permission.id == id)
+                    .count()
+                    == 1)
+                .then_some(id)
+        };
+        Some(Self {
+            ignore_grant: id("b_permission_modify_power_ignore")?,
+            permission_power: id("i_permission_modify_power")?,
+            priority_speaker_grant: id("i_needed_modify_power_client_is_priority_speaker")?,
+            client_power: id("i_client_permission_modify_power")?,
+            needed_client_power: id("i_client_needed_permission_modify_power")?,
+            channel_power: id("i_channel_permission_modify_power")?,
+            needed_channel_power: id("i_channel_needed_permission_modify_power")?,
+        })
+    }
+
+    fn effective(overview: &PermissionOverview, id: u32) -> Option<i32> {
+        // An absent permission in a successful unfiltered overview defaults to zero.
+        // A present but unresolved permission has an unknown value.
+        overview
+            .permissions
+            .iter()
+            .find(|permission| permission.id == id)
+            .map_or(Some(0), |permission| permission.effective_value)
+    }
+
+    fn has_grant(&self, actor: &PermissionOverview) -> Option<bool> {
+        if Self::effective(actor, self.ignore_grant)? > 0 {
+            return Some(true);
+        }
+        let grant = Self::effective(actor, self.priority_speaker_grant)?;
+        Some(grant != 0 && Self::effective(actor, self.permission_power)? >= grant)
+    }
+
+    fn can_modify(
+        &self,
+        actor: &PermissionOverview,
+        target: &PermissionOverview,
+        channel: &[GroupPermission],
+    ) -> Option<bool> {
+        let mut needed_channel = channel
+            .iter()
+            .filter(|permission| permission.id == self.needed_channel_power);
+        let needed_channel_power = needed_channel
+            .next()
+            .map_or(0, |permission| permission.value);
+        if needed_channel.next().is_some() {
+            return None;
+        }
+        Some(
+            Self::effective(actor, self.client_power)?
+                >= Self::effective(target, self.needed_client_power)?
+                && Self::effective(actor, self.channel_power)? >= needed_channel_power,
+        )
     }
 }
 
@@ -2322,7 +2494,76 @@ fn moderation_error(error: tsclientlib::CommandError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permissions::EffectivePermission;
     use tsproto_packets::packets::{Direction, InHeader, PacketType};
+
+    fn overview(values: &[(u32, Option<i32>)]) -> PermissionOverview {
+        PermissionOverview {
+            client_db_id: 1,
+            channel_id: 2,
+            permissions: values
+                .iter()
+                .map(|&(id, effective_value)| EffectivePermission {
+                    id,
+                    name: None,
+                    effective_value,
+                    assignments: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    const PRIORITY_SPEAKER_IDS: PrioritySpeakerPermissionIds = PrioritySpeakerPermissionIds {
+        ignore_grant: 1,
+        permission_power: 2,
+        priority_speaker_grant: 3,
+        client_power: 4,
+        needed_client_power: 5,
+        channel_power: 6,
+        needed_channel_power: 7,
+    };
+
+    #[test]
+    fn priority_speaker_requires_a_nonzero_grant_covered_by_modify_power() {
+        let ids = PRIORITY_SPEAKER_IDS;
+        let cases = [
+            (overview(&[(2, Some(75))]), Some(false)),
+            (overview(&[(2, Some(74)), (3, Some(75))]), Some(false)),
+            (overview(&[(2, Some(75)), (3, Some(75))]), Some(true)),
+            (overview(&[(2, Some(75)), (3, None)]), None),
+            (overview(&[(1, Some(1)), (3, None)]), Some(true)),
+        ];
+        for (actor, expected) in cases {
+            assert_eq!(ids.has_grant(&actor), expected);
+        }
+    }
+
+    #[test]
+    fn priority_speaker_checks_member_and_channel_modify_power() {
+        let ids = PRIORITY_SPEAKER_IDS;
+        let actor = overview(&[(4, Some(25)), (6, Some(50))]);
+        let target = overview(&[(5, Some(25))]);
+        let channel = |value| {
+            [GroupPermission {
+                id: 7,
+                name: None,
+                value,
+                negated: false,
+                skip: false,
+            }]
+        };
+        assert_eq!(ids.can_modify(&actor, &target, &channel(50)), Some(true));
+        assert_eq!(ids.can_modify(&actor, &target, &channel(51)), Some(false));
+        assert_eq!(
+            ids.can_modify(&actor, &overview(&[(5, Some(26))]), &[]),
+            Some(false)
+        );
+        assert_eq!(ids.can_modify(&actor, &overview(&[(5, None)]), &[]), None);
+        assert_eq!(
+            ids.can_modify(&overview(&[]), &overview(&[]), &[]),
+            Some(true)
+        );
+    }
 
     #[test]
     fn server_ban_list_accepts_empty_and_regex_ip_criteria() {

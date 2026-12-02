@@ -331,6 +331,28 @@ async fn whisper_priority_and_recording_interoperate() {
     .await;
 
     let target = member(&witness_initial, &witness_initial.identity_uid).unwrap();
+    assert!(
+        speaker
+            .can_change_priority_speaker(
+                target.client_id,
+                target.database_id,
+                lobby,
+                speaker_initial.audio_generation,
+            )
+            .await,
+        "the default Server Admin can change a guest's priority speaker status in a channel without direct permissions"
+    );
+    assert!(
+        !recipient
+            .can_change_priority_speaker(
+                target.client_id,
+                target.database_id,
+                lobby,
+                recipient_initial.audio_generation,
+            )
+            .await,
+        "a guest does not qualify for the priority speaker action"
+    );
     let change = |enabled: bool| TalkPowerChange::PrioritySpeaker {
         client_id: target.client_id,
         database_id: target.database_id,
