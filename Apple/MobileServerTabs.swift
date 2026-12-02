@@ -212,7 +212,16 @@ struct MobileServerConnectionMenu: View {
         let phone = UIDevice.current.userInterfaceIdiom == .phone || iconOnly
         Group {
             if phone && tabs.showsConnectionSwitcher {
-                Button { showingConnections = true } label: { triggerLabel }
+                Button { showingConnections = true } label: {
+                    if iconOnly {
+                        triggerLabel
+                    } else {
+                        triggerLabel
+                            .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel(Text(verbatim: tabs.label(for: selected).title))
+                    }
+                }
                     .buttonStyle(.plain)
                     .popover(isPresented: $showingConnections) {
                         connectionPopover
