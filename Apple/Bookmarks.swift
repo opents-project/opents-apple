@@ -178,6 +178,12 @@ private enum BookmarkDropTarget: Equatable {
     case folder(BookmarkFolder.ID)
 }
 
+private struct BookmarkDragPreview {
+    let source: BookmarkRootEntry.ID
+    let frames: [BookmarkRootEntry.ID: CGRect]
+    var target: BookmarkDropTarget?
+}
+
 private struct BookmarkReorderHandle: View {
     let drag: (CGPoint?, Bool) -> Void
     let adjust: (AccessibilityAdjustmentDirection) -> Void
@@ -273,7 +279,7 @@ struct BookmarkSection: View {
     private var managesOrder: Bool { connect == nil && openEditor != nil }
     @State private var orderFrames: [BookmarkRootEntry.ID: CGRect] = [:]
     #if os(iOS)
-    @State private var mobileDropTarget: BookmarkDropTarget?
+    @State private var dragPreview: BookmarkDragPreview?
     #elseif os(macOS)
     @State private var dropPosition: BookmarkDropPosition?
     #endif
@@ -344,7 +350,7 @@ struct BookmarkSection: View {
             reorderRoot(root, from: source, to: destination)
         }
         return Section {
-            ForEach(root) { entry in
+            ForEach(displayedOrder(root, order: order)) { entry in
                 switch entry {
                 case .bookmark(let bookmark):
                     bookmarkRow(bookmark, in: nil, folders: folders, order: order)
@@ -377,7 +383,7 @@ struct BookmarkSection: View {
             orderableRow(.folder(folder.id), order: order) {
                 HStack {
                     #if os(iOS)
-                    let title = mobileDropTarget == .folder(folder.id)
+                    let title = dragPreview?.target == .folder(folder.id)
                         ? Text("Move into \(folder.name)") : Text(verbatim: folder.name)
                     mobileRowLabel(title, symbol: "folder").lineLimit(1)
                     #else
@@ -442,7 +448,7 @@ struct BookmarkSection: View {
         let order = BookmarkOrder(ids: members.map { .bookmark($0.id) }) { source, destination in
             reorderBookmarks(members, from: source, to: destination)
         }
-        return ForEach(members) { bookmark in
+        return ForEach(displayedOrder(members, order: order)) { bookmark in
             bookmarkRow(bookmark, in: folderID, folders: folders, order: order)
         }
     }
@@ -558,7 +564,6 @@ struct BookmarkSection: View {
         }
         #else
         if managesOrder {
-            let reorderAfter = mobileDropTarget == .reorder(id, after: true)
             HStack(spacing: 4) {
                 content()
                 BookmarkReorderHandle { point, ended in
@@ -568,13 +573,10 @@ struct BookmarkSection: View {
                 }
             }
             .background {
-                if case .folder(let folder) = id, mobileDropTarget == .folder(folder) {
+                if case .folder(let folder) = id, dragPreview?.target == .folder(folder) {
                     RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.16))
-                }
-            }
-            .overlay(alignment: reorderAfter ? .bottom : .top) {
-                if reorderAfter || mobileDropTarget == .reorder(id, after: false) {
-                    Rectangle().fill(Color.accentColor).frame(height: 2).allowsHitTesting(false)
+                } else if dragPreview?.source == id {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08))
                 }
             }
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in orderFrames[id] = frame }
@@ -585,26 +587,51 @@ struct BookmarkSection: View {
         #endif
     }
 
+    private func displayedOrder<Entry>(_ entries: [Entry], order: BookmarkOrder) -> [Entry] {
+        #if os(iOS)
+        if let preview = dragPreview,
+           let move = reorderOffsets(from: preview.source, to: preview.target, order: order) {
+            var displayed = entries
+            displayed.move(fromOffsets: move.source, toOffset: move.destination)
+            return displayed
+        }
+        #endif
+        return entries
+    }
+
     #if os(iOS)
     private func updateMobileDrop(from id: BookmarkRootEntry.ID, folderID: BookmarkFolder.ID?,
                                   point: CGPoint?, ended: Bool, order: BookmarkOrder) {
-        let target = point.flatMap { mobileTarget(at: $0, from: id, folderID: folderID, order: order) }
-        mobileDropTarget = ended ? nil : target
-        guard ended, let target else { return }
-        switch target {
-        case .folder(let folder):
-            if case .bookmark(let bookmark) = id { moveBookmark(bookmark, to: folder) }
-        case .reorder(let target, let after):
-            if let source = order.ids.firstIndex(of: id), let destination = order.ids.firstIndex(of: target) {
-                order.move(IndexSet(integer: source), destination + (after ? 1 : 0))
+        guard dragPreview?.source == id || (!ended && dragPreview == nil && point != nil) else { return }
+        // Keep the hit areas fixed while the rows move out of the way.
+        var preview = dragPreview ?? BookmarkDragPreview(source: id, frames: orderFrames)
+        let target = point.flatMap { mobileTarget(at: $0, preview: preview, folderID: folderID, order: order) }
+        if ended || point == nil {
+            withAnimation(.smooth(duration: 0.22)) {
+                dragPreview = nil
+                if ended, case .folder(let folder) = target, case .bookmark(let bookmark) = id {
+                    moveBookmark(bookmark, to: folder)
+                } else if ended, let move = reorderOffsets(from: id, to: target, order: order) {
+                    order.move(move.source, move.destination)
+                }
             }
+        } else if dragPreview == nil || preview.target != target {
+            preview.target = target
+            withAnimation(.smooth(duration: 0.22)) { dragPreview = preview }
         }
     }
 
-    private func mobileTarget(at point: CGPoint, from id: BookmarkRootEntry.ID,
+    private func reorderOffsets(from source: BookmarkRootEntry.ID, to target: BookmarkDropTarget?,
+                                order: BookmarkOrder) -> (source: IndexSet, destination: Int)? {
+        guard case .reorder(let row, let after) = target,
+              let start = order.ids.firstIndex(of: source), let end = order.ids.firstIndex(of: row) else { return nil }
+        return (IndexSet(integer: start), end + (after ? 1 : 0))
+    }
+
+    private func mobileTarget(at point: CGPoint, preview: BookmarkDragPreview,
                               folderID: BookmarkFolder.ID?, order: BookmarkOrder) -> BookmarkDropTarget? {
-        for (row, frame) in orderFrames where row != id && frame.insetBy(dx: -16, dy: 0).contains(point) {
-            if case .bookmark = id, case .folder(let folder) = row, folder != folderID,
+        for (row, frame) in preview.frames where row != preview.source && frame.insetBy(dx: -16, dy: 0).contains(point) {
+            if case .bookmark = preview.source, case .folder(let folder) = row, folder != folderID,
                abs(point.y - frame.midY) < frame.height / 4 {
                 return .folder(folder)
             }
