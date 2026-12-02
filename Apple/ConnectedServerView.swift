@@ -982,26 +982,32 @@ struct ConnectedServerView: View {
 
     @ViewBuilder private func contactActions(for member: RoomMember, target: MemberSelection) -> some View {
         if !member.isSelf, let uid = LocalContact.validUID(member.uid) {
-            let kind = contacts.entries[uid]?.kind
-            Menu("Local contacts", systemImage: "person.2") {
-                if kind == .blocked {
-                    Button("Unblock locally", systemImage: "person.crop.circle") {
-                        changeContact(nil, uid: uid, target: target)
-                    }
-                } else {
-                    if kind == .friend {
-                        Button("Remove friend", systemImage: "person.badge.minus") {
-                            changeContact(nil, uid: uid, target: target)
-                        }
-                    } else {
-                        Button("Add friend", systemImage: "person.badge.plus") {
-                            changeContact(.friend, uid: uid, target: target)
-                        }
-                    }
-                    Button("Block locally", systemImage: "person.crop.circle.badge.xmark") {
-                        changeContact(.blocked, uid: uid, target: target)
-                    }
+            #if os(macOS)
+            Menu("Local contacts", systemImage: "person.2") { contactButtons(uid: uid, target: target) }
+            #else
+            Section("Local contacts") { contactButtons(uid: uid, target: target) }
+            #endif
+        }
+    }
+
+    @ViewBuilder private func contactButtons(uid: String, target: MemberSelection) -> some View {
+        let kind = contacts.entries[uid]?.kind
+        if kind == .blocked {
+            Button("Unblock locally", systemImage: "person.crop.circle") {
+                changeContact(nil, uid: uid, target: target)
+            }
+        } else {
+            if kind == .friend {
+                Button("Remove friend", systemImage: "person.badge.minus") {
+                    changeContact(nil, uid: uid, target: target)
                 }
+            } else {
+                Button("Add friend", systemImage: "person.badge.plus") {
+                    changeContact(.friend, uid: uid, target: target)
+                }
+            }
+            Button("Block locally", systemImage: "person.crop.circle.badge.xmark") {
+                changeContact(.blocked, uid: uid, target: target)
             }
         }
     }
@@ -1033,18 +1039,41 @@ struct ConnectedServerView: View {
         } else if items.count == 1, let item = items.first {
             switch item {
             case .channel(let id):
-                if let room = model.room(id) { channelRowActions(room) }
+                if let room = model.room(id) {
+                    #if os(macOS)
+                    channelRowActions(room)
+                    #else
+                    Button("Details", systemImage: "info.circle") { openSidebarDetails(.channel(id)) }
+                    channelJoinAction(room)
+                    #endif
+                }
             case .member(let target):
                 if let match = findMember(target) {
-                    Button("Details", systemImage: "person.crop.circle") {
-                        guard isSelectedConnection, findMember(target) != nil else { return }
-                        selection = .member(target)
-                        compactColumn = .detail
-                    }
-                    memberActions(for: match.member, in: match.room, target: target)
+                    Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
+                    #if os(macOS)
+                    memberActions(for: match.member, in: match.room, target: target, includesMessage: true)
+                    #else
+                    if !match.member.isSelf, match.member.uid != nil { privateMessageButton(target) }
+                    memberPokeAction(match.member, target: target)
+                    #endif
                 }
             }
         }
+    }
+
+    private func openSidebarDetails(_ target: SidebarSelection) {
+        guard isSelectedConnection else { return }
+        switch target {
+        case .channel(let id):
+            guard model.room(id) != nil else { return }
+        case .member(let member):
+            guard findMember(member) != nil else { return }
+        }
+        #if os(iOS)
+        showingChat = false
+        #endif
+        selection = target
+        compactColumn = .detail
     }
 
     private func privateMessageButton(_ target: MemberSelection) -> some View {
@@ -1053,36 +1082,41 @@ struct ConnectedServerView: View {
         }
     }
 
-    @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
-                                            includesMessage: Bool = true) -> some View {
-        if !member.isSelf, member.uid != nil {
-            if includesMessage { privateMessageButton(target) }
-            if let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
-                let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
-                Button("Poke", systemImage: "hand.tap") {
-                    guard pokeTarget == nil, isSelectedConnection, model.connectedSession === session,
-                          findMember(target)?.member.uid == uid else { return }
-                    pokeTarget = recipient
-                }
-            }
-            if let uid = LocalContact.validUID(member.uid), let session = model.connectedSession {
-                Button("Write Offline Message", systemImage: "envelope.badge") {
-                    guard isSelectedConnection, model.connectedSession === session,
-                          let current = findMember(target)?.member, !current.isSelf,
-                          current.uid == uid else { return }
-                    offlineMessagesTarget = .init(session: session, generation: target.generation, account: model.chatAccount,
-                                                  recipient: .init(uid: uid, name: current.name))
-                }
+    @ViewBuilder private func memberPokeAction(_ member: RoomMember, target: MemberSelection) -> some View {
+        if !member.isSelf, let uid = member.uid, !uid.isEmpty, let session = model.connectedSession {
+            let recipient = MemberPokeTarget(member: target, uid: uid, name: member.name, session: session)
+            Button("Poke", systemImage: "hand.tap") {
+                guard pokeTarget == nil, isSelectedConnection, model.connectedSession === session,
+                      findMember(target)?.member.uid == uid else { return }
+                pokeTarget = recipient
             }
         }
-        if !member.isSelf, member.databaseId != 0, model.audio.voice != nil {
+    }
+
+    @ViewBuilder private func memberOfflineMessageAction(_ member: RoomMember, target: MemberSelection) -> some View {
+        if !member.isSelf, let uid = LocalContact.validUID(member.uid), let session = model.connectedSession {
+            Button("Write Offline Message", systemImage: "envelope.badge") {
+                guard isSelectedConnection, model.connectedSession === session,
+                      let current = findMember(target)?.member, !current.isSelf, current.uid == uid else { return }
+                offlineMessagesTarget = .init(session: session, generation: target.generation, account: model.chatAccount,
+                                              recipient: .init(uid: uid, name: current.name))
+            }
+        }
+    }
+
+    @ViewBuilder private func memberPlaybackAction(_ member: RoomMember, target: MemberSelection) -> some View {
+        if canAdjustMemberPlayback(member) {
             Button("Playback settings", systemImage: "slider.horizontal.3") {
                 if findMember(target) != nil { playbackTarget = target }
             }
         }
-        contactActions(for: member, target: target)
-        memberTalkPowerAction(member, in: room)
-        prioritySpeakerAction(member, in: room)
+    }
+
+    private func canAdjustMemberPlayback(_ member: RoomMember) -> Bool {
+        !member.isSelf && member.databaseId != 0 && model.audio.voice != nil
+    }
+
+    @ViewBuilder private func memberReportAction(_ member: RoomMember, target: MemberSelection) -> some View {
         if !member.isSelf, member.databaseId != 0, let session = model.connectedSession {
             Button("Report Member", systemImage: "flag") {
                 guard isSelectedConnection, model.connectedSession === session,
@@ -1090,7 +1124,53 @@ struct ConnectedServerView: View {
                 memberComplaintTarget = .init(member: target, session: session, name: current.name)
             }
         }
-        #if os(macOS)
+    }
+
+    #if os(iOS)
+    @ViewBuilder private func mobileMemberActions(for member: RoomMember, in room: Room, target: MemberSelection,
+                                                   avatarControls: AvatarControls?) -> some View {
+        if isSelectedConnection {
+            if member.isSelf {
+                Section("Profile") {
+                    avatarControls
+                    Button("Change Nickname", systemImage: "pencil", action: editNickname).disabled(!canEditSelf)
+                    awayStatusButton()
+                }
+            } else {
+                if member.uid != nil {
+                    Section("Communication") {
+                        privateMessageButton(target)
+                        memberPokeAction(member, target: target)
+                        memberOfflineMessageAction(member, target: target)
+                    }
+                }
+                contactActions(for: member, target: target)
+            }
+            if canAdjustMemberPlayback(member) || canChangeMemberTalkPower(member, in: room)
+                || canModifyPrioritySpeaker(member, in: room) || (member.isSelf && canRequestSelfTalkPower) {
+                Section("Audio") {
+                    memberPlaybackAction(member, target: target)
+                    if member.isSelf { selfTalkPowerAction }
+                    memberTalkPowerAction(member, in: room)
+                    prioritySpeakerAction(member, in: room)
+                }
+            }
+            if !member.isSelf, member.databaseId != 0, model.connectedSession != nil {
+                Section("Moderation") { memberReportAction(member, target: target) }
+            }
+        }
+    }
+    #else
+    @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
+                                            includesMessage: Bool) -> some View {
+        if includesMessage, !member.isSelf, member.uid != nil { privateMessageButton(target) }
+        memberPokeAction(member, target: target)
+        memberOfflineMessageAction(member, target: target)
+        memberPlaybackAction(member, target: target)
+        contactActions(for: member, target: target)
+        memberTalkPowerAction(member, in: room)
+        prioritySpeakerAction(member, in: room)
+        memberReportAction(member, target: target)
         if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
             let target = MemberGroupAssignmentTarget(member: target, session: session, channel: room.id)
             Divider()
@@ -1126,10 +1206,8 @@ struct ConnectedServerView: View {
                 }
             }
         }
-        #endif
     }
 
-    #if os(macOS)
     private func moderationButton(_ operation: MemberModeration, target: MemberGroupAssignmentTarget, name: String) -> some View {
         let action = MemberModerationTarget(operation: operation, target: target, name: name)
         return Button(action.title, role: .destructive) {
@@ -1242,88 +1320,107 @@ struct ConnectedServerView: View {
     }
 
     @ViewBuilder private func channelSubscriptionMenu(_ room: Room) -> some View {
-        let hasSubchannels = model.hasSubchannels(room.id)
-        let isCurrent = room.id == model.currentChannel
+        if room.id != model.currentChannel || model.hasSubchannels(room.id) {
+            #if os(macOS)
+            Menu("Channel Subscriptions", systemImage: "eye") { channelSubscriptionActions(room) }
+                .disabled(model.reconnecting || model.changingSubscription)
+            #else
+            Section("Channel Subscriptions") { channelSubscriptionActions(room) }
+            #endif
+        }
+    }
+
+    @ViewBuilder private func channelSubscriptionActions(_ room: Room) -> some View {
         let generation = model.generation
-        if !isCurrent || hasSubchannels {
-            Menu {
-                if !isCurrent {
-                    if room.subscribed {
-                        Button("Unsubscribe", systemImage: "eye.slash") {
-                            model.changeChannelSubscription(room.id, subtree: false, subscribed: false, generation: generation)
-                        }
-                    } else {
-                        Button("Subscribe", systemImage: "eye") {
-                            model.changeChannelSubscription(room.id, subtree: false, subscribed: true, generation: generation)
-                        }
-                    }
-                }
-                if hasSubchannels {
-                    Button("Subscribe to Channel and Subchannels", systemImage: "eye") {
-                        model.changeChannelSubscription(room.id, subtree: true, subscribed: true, generation: generation)
-                    }
-                    Button("Unsubscribe from Channel and Subchannels", systemImage: "eye.slash") {
-                        model.changeChannelSubscription(room.id, subtree: true, subscribed: false, generation: generation)
-                    }
-                }
-            } label: {
-                Label("Channel Subscriptions", systemImage: "eye")
+        if room.id != model.currentChannel {
+            let title: LocalizedStringKey = room.subscribed ? "Unsubscribe" : "Subscribe"
+            Button(title, systemImage: room.subscribed ? "eye.slash" : "eye") {
+                model.changeChannelSubscription(room.id, subtree: false, subscribed: !room.subscribed, generation: generation)
+            }
+            .disabled(model.reconnecting || model.changingSubscription)
+        }
+        if model.hasSubchannels(room.id) {
+            Button("Subscribe to Channel and Subchannels", systemImage: "eye") {
+                model.changeChannelSubscription(room.id, subtree: true, subscribed: true, generation: generation)
+            }
+            .disabled(model.reconnecting || model.changingSubscription)
+            Button("Unsubscribe from Channel and Subchannels", systemImage: "eye.slash") {
+                model.changeChannelSubscription(room.id, subtree: true, subscribed: false, generation: generation)
             }
             .disabled(model.reconnecting || model.changingSubscription)
         }
     }
 
-    private func channelRowActions(_ room: Room) -> some View {
-        let generation = model.generation
-        func liveRoom() -> Room? {
-            guard !model.reconnecting, model.generation == generation else { return nil }
-            return model.room(room.id)
-        }
-        return Group {
-            if room.id != model.currentChannel {
-                Button("Join Channel", systemImage: "arrow.right.circle") {
-                    if let room = liveRoom() { requestJoin(room) }
-                }
-                .disabled(model.joining || model.reconnecting)
+    private func liveChannel(_ id: UInt64, generation: UInt64) -> Room? {
+        guard !model.reconnecting, model.generation == generation else { return nil }
+        return model.room(id)
+    }
+
+    @ViewBuilder private func channelJoinAction(_ room: Room) -> some View {
+        if room.id != model.currentChannel {
+            let generation = model.generation
+            Button("Join Channel", systemImage: "arrow.right.circle") {
+                if let current = liveChannel(room.id, generation: generation) { requestJoin(current) }
             }
-            channelSubscriptionMenu(room)
-            Button("Edit channel", systemImage: "pencil") {
-                guard let room = liveRoom() else { return }
-                editorTarget = ChannelEditorTarget(parent: room.parent, room: room, generation: generation)
-            }
-            .disabled(model.reconnecting)
-            Button("Create subchannel", systemImage: "plus.rectangle.on.folder") {
-                guard let room = liveRoom() else { return }
-                editorTarget = ChannelEditorTarget(parent: room.id, room: nil, generation: generation)
-            }
-            .disabled(model.reconnecting)
-            Button("Move channel", systemImage: "folder.badge.arrow.forward") {
-                guard let room = liveRoom() else { return }
-                channelPlacement = ChannelActionTarget(room: room, generation: generation)
-            }
-            .disabled(model.reconnecting)
-            if !model.reconnecting {
-                ServerInviteCopyButton(address: model.address, channelID: room.id)
-            }
-            Button("Open channel files", systemImage: "folder") {
-                if let room = liveRoom() { openChannelFiles(room) }
-            }
-            .disabled(model.reconnecting || model.fileSession == nil)
-            #if os(macOS)
-            Button("Channel Permissions", systemImage: "checklist") {
-                guard isSelectedConnection, let room = liveRoom(), let session = model.connectedSession else { return }
-                directPermissionTarget = .init(session: session, generation: generation,
-                                               subject: .channel(channelId: room.id), name: room.name)
-            }
-            .disabled(model.reconnecting || model.connectedSession == nil)
-            #endif
-            Button("Delete channel", systemImage: "trash", role: .destructive) {
-                guard let room = liveRoom() else { return }
-                channelDeletion = ChannelActionTarget(room: room, generation: generation)
-            }
-            .disabled(model.reconnecting)
+            .disabled(model.joining || model.reconnecting)
         }
     }
+
+    private func channelFilesAction(_ room: Room) -> some View {
+        let generation = model.generation
+        return Button("Open channel files", systemImage: "folder") {
+            if let current = liveChannel(room.id, generation: generation) { openChannelFiles(current) }
+        }
+        .disabled(model.reconnecting || model.fileSession == nil)
+    }
+
+    @ViewBuilder private func channelManagementActions(_ room: Room, includesDeletion: Bool = true) -> some View {
+        let generation = model.generation
+        Button("Edit channel", systemImage: "pencil") {
+            guard let current = liveChannel(room.id, generation: generation) else { return }
+            editorTarget = ChannelEditorTarget(parent: current.parent, room: current, generation: generation)
+        }
+        .disabled(model.reconnecting)
+        Button("Create subchannel", systemImage: "plus.rectangle.on.folder") {
+            guard let current = liveChannel(room.id, generation: generation) else { return }
+            editorTarget = ChannelEditorTarget(parent: current.id, room: nil, generation: generation)
+        }
+        .disabled(model.reconnecting)
+        Button("Move channel", systemImage: "folder.badge.arrow.forward") {
+            guard let current = liveChannel(room.id, generation: generation) else { return }
+            channelPlacement = ChannelActionTarget(room: current, generation: generation)
+        }
+        .disabled(model.reconnecting)
+        if includesDeletion { channelDeleteAction(room) }
+    }
+
+    private func channelDeleteAction(_ room: Room) -> some View {
+        let generation = model.generation
+        return Button("Delete channel", systemImage: "trash", role: .destructive) {
+            guard let current = liveChannel(room.id, generation: generation) else { return }
+            channelDeletion = ChannelActionTarget(room: current, generation: generation)
+        }
+        .disabled(model.reconnecting)
+    }
+
+    #if os(macOS)
+    @ViewBuilder private func channelRowActions(_ room: Room) -> some View {
+        let generation = model.generation
+        channelJoinAction(room)
+        channelSubscriptionMenu(room)
+        channelManagementActions(room, includesDeletion: false)
+        if !model.reconnecting { ServerInviteCopyButton(address: model.address, channelID: room.id) }
+        channelFilesAction(room)
+        Button("Channel Permissions", systemImage: "checklist") {
+            guard isSelectedConnection, let current = liveChannel(room.id, generation: generation),
+                  let session = model.connectedSession else { return }
+            directPermissionTarget = .init(session: session, generation: generation,
+                                           subject: .channel(channelId: current.id), name: current.name)
+        }
+        .disabled(model.reconnecting || model.connectedSession == nil)
+        channelDeleteAction(room)
+    }
+    #endif
 
     private var inviteChannel: Room? {
         if case .channel(let id)? = selection, let room = model.room(id) { return room }
@@ -1490,6 +1587,9 @@ struct ConnectedServerView: View {
             } : nil
             ServerMemberDetails(member: result.member, channel: result.room.name, inheritedGroupSource: inheritedSource,
                                 avatarControls: avatarControls) {
+                #if os(iOS)
+                mobileMemberActions(for: result.member, in: result.room, target: target, avatarControls: avatarControls)
+                #else
                 if isSelectedConnection && !result.member.isSelf {
                     if result.member.uid != nil { privateMessageButton(target) }
                     Menu {
@@ -1502,6 +1602,7 @@ struct ConnectedServerView: View {
                 } else if let prioritySpeakerPermission, prioritySpeakerPermission == verifiedPrioritySpeakerPermission {
                     prioritySpeakerAction(result.member, in: result.room)
                 }
+                #endif
             }
                 .id(target)
                 .task(id: prioritySpeakerPermission) {
@@ -1518,18 +1619,35 @@ struct ConnectedServerView: View {
                 }
         } else if let room = selectedRoom {
             Form {
+                #if os(iOS)
+                Section("Channel actions") {
+                    if model.currentChannel == room.id {
+                        Label("Current Channel", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        channelJoinAction(room)
+                    }
+                    channelFilesAction(room)
+                    if !model.reconnecting { ServerInviteCopyButton(address: model.address, channelID: room.id) }
+                }
+                channelSubscriptionMenu(room)
+                Section("Channel Management") { channelManagementActions(room) }
+                #else
                 if model.currentChannel == room.id {
                     Label("Current Channel", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
                 } else {
                     Button("Join Channel") { requestJoin(room) }.disabled(model.joining || model.reconnecting)
                 }
                 channelSubscriptionMenu(room)
+                #endif
                 if let topic = room.topic, !topic.isEmpty {
                     Section("Channel topic") { Text(verbatim: topic).textSelection(.enabled) }
                 }
                 ChannelDescription(model: model, room: room).id(room.id)
+                #if os(macOS)
                 Button("Channel files", systemImage: "folder") { openChannelFiles(room) }
                     .disabled(model.reconnecting || model.fileSession == nil)
+                #endif
                 DisclosureGroup("Channel info") {
                     LabeledContent("Audio codec", value: room.codec.replacingOccurrences(of: "Opus", with: "Opus "))
                     if !room.audioSupported { Label("Audio unavailable for this codec", systemImage: "speaker.slash") }
@@ -1827,11 +1945,27 @@ struct ConnectedServerView: View {
         }
     }
 
+    private func canChangeMemberTalkPower(_ member: RoomMember, in room: Room) -> Bool {
+        !member.isSelf && member.databaseId != 0 && room.id == model.currentChannel
+            && model.connectedSession != nil && (member.uid?.isEmpty == false)
+            && (member.talkPowerGranted || member.talkPowerRequest != nil
+                || !member.hasTalkPower(required: room.neededTalkPower))
+    }
+
+    #if os(iOS)
+    private var canRequestSelfTalkPower: Bool {
+        guard let member = selfMember, let room = model.currentRoom, model.connectedSession != nil else { return false }
+        return member.talkPowerRequest != nil || !member.hasTalkPower(required: room.neededTalkPower)
+    }
+
+    private func canModifyPrioritySpeaker(_ member: RoomMember, in room: Room) -> Bool {
+        guard let key = prioritySpeakerPermissionKey(for: member, in: room) else { return false }
+        return key == verifiedPrioritySpeakerPermission
+    }
+    #endif
+
     @ViewBuilder private func memberTalkPowerAction(_ member: RoomMember, in room: Room) -> some View {
-        if !member.isSelf, member.databaseId != 0, let uid = member.uid, !uid.isEmpty,
-           room.id == model.currentChannel, let session = model.connectedSession,
-           member.talkPowerGranted || member.talkPowerRequest != nil ||
-                !member.hasTalkPower(required: room.neededTalkPower) {
+        if canChangeMemberTalkPower(member, in: room), let uid = member.uid, let session = model.connectedSession {
             let target = TalkPowerTarget(session: session, generation: model.generation, channel: room.id)
             let granted = !member.talkPowerGranted
             let title: LocalizedStringKey = granted ? "Grant Talk Power" : "Revoke Talk Power"

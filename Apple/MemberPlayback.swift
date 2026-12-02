@@ -542,37 +542,16 @@ struct ServerMemberDetails<Actions: View>: View {
                     ServerArtworkImage(source: avatar, size: 44,
                                        fallback: "person.crop.circle")
                 }
+                #if os(macOS)
                 avatarControls
                 actions()
-                LabeledContent("Channel", value: channel)
-                if member.isRecording {
-                    Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
-                }
-                if member.prioritySpeaker {
-                    Label("Priority Speaker", systemImage: "megaphone.fill")
-                }
-                if let away = member.awayMessage {
-                    LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
-                }
-                if let request = member.talkPowerRequest {
-                    LabeledContent("Talk Power Requested") { Text(verbatim: request.isEmpty ? "—" : request) }
-                }
-                if member.talkPowerGranted {
-                    Label("Talk Power Granted", systemImage: "mic.badge.plus").foregroundStyle(.secondary)
-                }
-                let clientVersion = member.opentsVersion.map { "OpenTS \($0)" } ?? member.clientVersion
-                if let version = clientVersion, !version.isEmpty {
-                    LabeledContent("Client version", value: version)
-                }
-                if let platform = member.clientPlatform, !platform.isEmpty {
-                    LabeledContent("Platform", value: platform == "OS X" ? "macOS" : platform)
-                }
-                if let seconds = member.connectedSeconds {
-                    LabeledContent("Online duration") { MemberOnlineDuration(seconds: seconds) }
-                }
-                audioStatus("Microphone status", enabled: member.microphoneEnabled, muted: member.microphoneMuted)
-                audioStatus("Speakers / headphones", enabled: member.outputEnabled, muted: member.outputMuted)
+                memberFields
+                #endif
             }
+            #if os(iOS)
+            actions()
+            Section { memberFields }
+            #endif
             Section("Groups") {
                 LabeledContent("Server groups") { groupBadges(member.serverGroups) }
                 LabeledContent("Channel group") { groupBadges(member.channelGroup.map { [$0] } ?? []) }
@@ -582,6 +561,37 @@ struct ServerMemberDetails<Actions: View>: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder private var memberFields: some View {
+        LabeledContent("Channel", value: channel)
+        if member.isRecording {
+            Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
+        }
+        if member.prioritySpeaker {
+            Label("Priority Speaker", systemImage: "megaphone.fill")
+        }
+        if let away = member.awayMessage {
+            LabeledContent("Away") { Text(verbatim: away.isEmpty ? "—" : away) }
+        }
+        if let request = member.talkPowerRequest {
+            LabeledContent("Talk Power Requested") { Text(verbatim: request.isEmpty ? "—" : request) }
+        }
+        if member.talkPowerGranted {
+            Label("Talk Power Granted", systemImage: "mic.badge.plus").foregroundStyle(.secondary)
+        }
+        let clientVersion = member.opentsVersion.map { "OpenTS \($0)" } ?? member.clientVersion
+        if let version = clientVersion, !version.isEmpty {
+            LabeledContent("Client version", value: version)
+        }
+        if let platform = member.clientPlatform, !platform.isEmpty {
+            LabeledContent("Platform", value: platform == "OS X" ? "macOS" : platform)
+        }
+        if let seconds = member.connectedSeconds {
+            LabeledContent("Online duration") { MemberOnlineDuration(seconds: seconds) }
+        }
+        audioStatus("Microphone status", enabled: member.microphoneEnabled, muted: member.microphoneMuted)
+        audioStatus("Speakers / headphones", enabled: member.outputEnabled, muted: member.outputMuted)
     }
 
     private var avatar: ServerImage? {
