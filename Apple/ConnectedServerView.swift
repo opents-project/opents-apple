@@ -16,16 +16,18 @@ struct ConnectedServerView: View {
     @State private var revealedAncestors: Set<UInt64> = []
     @State private var confirmedChannel: UInt64?
     @State private var scrollRequest: ChannelScrollRequest?
-    @State private var compactColumn = Self.startsInChannelList
-        ? NavigationSplitViewColumn.sidebar : .detail
     #if os(iOS)
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var widePhoneSplit = false
+    @State private var channelViewport = MobileChannelViewport()
+    @State private var chatOpenedFromCompactDetail = false
     #else
+    @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var columns = NavigationSplitViewVisibility.all
+    @State private var chatFitsAlongside = false
     #endif
     @State private var showingChat = false
     @State private var chatSelection: ChatConversation?
-    @State private var chatFitsAlongside = false
     @State private var editorTarget: ChannelEditorTarget?
     @State private var channelPlacement: ChannelActionTarget?
     @State private var channelDeletion: ChannelActionTarget?
@@ -135,54 +137,100 @@ struct ConnectedServerView: View {
     }
     #endif
 
-    private func detailTitle(chatAlongside: Bool) -> String {
-        #if os(macOS)
-        if showingPushToTalk { return String(localized: "Push to Talk Panel") }
-        #endif
-        return showingChat && !chatAlongside
-            ? String(localized: "Text chat")
-            : selectedMember?.member.name ?? selectedRoom?.name ?? model.server
+    private var selectedDetailTitle: String {
+        selectedMember?.member.name ?? selectedRoom?.name ?? model.server
     }
 
-    private func splitSidebar(alongside: Bool) -> some View {
-        sidebar
-            #if os(macOS)
-            .toolbar(removing: .sidebarToggle)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
-            #else
-            .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
-            .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar ? mobileTabs : nil,
-                                           navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
-            .mobileAxisToolbar { vertical in
-                if tabSelected && usesCompactNavigation {
-                    actions(closeChatReplacesDetail: !alongside, inSidebar: true, vertical: vertical)
+    #if os(iOS)
+    private func mobileSidebar(tiled: Bool) -> some View {
+        Group {
+            if tiled {
+                sidebar
+            } else {
+                let chatVisible = showingChat && compactColumn == .sidebar
+                VStack(spacing: 0) {
+                    mobileSections(tiled: false)
+                    ZStack {
+                        sidebar
+                            .opacity(chatVisible ? 0 : 1)
+                            .allowsHitTesting(!chatVisible)
+                            .accessibilityHidden(chatVisible)
+                        if chatVisible { mobileChat }
+                    }
                 }
             }
-            #endif
+        }
+        .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
+        .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
+                                       navigationTitle: model.server, alignsLeading: usesPhoneColumnNavigation)
+        .mobileAxisToolbar { vertical in
+            if tabSelected && !tiled { mobileActions(vertical: vertical) }
+        }
+    }
+
+    private func mobileDetail(tiled: Bool) -> some View {
+        let chatVisible = showingChat && (tiled || compactColumn == .detail)
+        let title = chatVisible && !tiled ? model.server : selectedDetailTitle
+        return VStack(spacing: 0) {
+            if tiled || chatVisible { mobileSections(tiled: tiled) }
+            if chatVisible { mobileChat }
+            else { channelDetail.frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
+                                       navigationTitle: title, subtitle: title,
+                                       alignsLeading: usesPhoneColumnNavigation)
+        .mobileAxisToolbar { vertical in
+            if tabSelected { mobileActions(vertical: vertical) }
+        }
+    }
+
+    private func mobileSections(tiled: Bool) -> some View {
+        let count = model.unreadChatCount
+        let page = Binding(get: { showingChat }, set: { chat in
+            showingChat = chat
+            chatOpenedFromCompactDetail = false
+            if !tiled && !chat && compactColumn == .detail {
+                selection = nil
+                compactColumn = .sidebar
+            }
+        })
+        return Picker("Server page", selection: page) {
+            Text(tiled ? "Details" : "Channels").tag(false)
+            (count > 0 ? Text("Chat (\(count))") : Text("Chat")).tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .accessibilityIdentifier("server.sections")
+    }
+
+    private var mobileChat: some View {
+        ChatView(model: model, selection: $chatSelection)
+            .id(model.chatAccount)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #else
+    private func detailTitle(chatAlongside: Bool) -> String {
+        if showingPushToTalk { return String(localized: "Push to Talk Panel") }
+        return showingChat && !chatAlongside ? String(localized: "Text chat") : selectedDetailTitle
+    }
+
+    private var splitSidebar: some View {
+        sidebar
+            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
     }
 
     private func splitDetail(alongside: Bool) -> some View {
-        let content = detailContent(chatAlongside: alongside)
+        detailContent(chatAlongside: alongside)
             .onGeometryChange(for: Bool.self, of: { $0.size.width >= 740 }) { chatFitsAlongside = $0 }
-        #if os(iOS)
-        return content
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(usesCompactNavigation && showingChat && !alongside)
-            .mobileServerConnectionToolbar(tabs: tabSelected && !usesMobileConnectionsSidebar
-                                           ? mobileTabs : nil,
-                                           navigationTitle: detailTitle(chatAlongside: alongside),
-                                           subtitle: detailTitle(chatAlongside: alongside),
-                                           alignsLeading: usesPhoneColumnNavigation)
-            .mobileAxisToolbar { vertical in
-                if tabSelected { actions(closeChatReplacesDetail: !alongside, vertical: vertical) }
-            }
-        #else
-        return content
             .toolbar {
-                if tabSelected { actions(closeChatReplacesDetail: !alongside) }
+                if tabSelected { regularActions }
             }
-        #endif
     }
+    #endif
 
     @StateObject private var artwork = ServerArtwork()
     #if os(iOS)
@@ -297,7 +345,6 @@ struct ConnectedServerView: View {
     private var connectionLayout: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 600
-            let alongside = chatFitsAlongside
             #if os(iOS)
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             #endif
@@ -307,9 +354,9 @@ struct ConnectedServerView: View {
                     Divider()
                 }
                 #if os(iOS)
-                serverSplit(layout: layout, alongside: alongside)
+                serverSplit(layout: layout)
                 #else
-                serverSplit(alongside: alongside)
+                serverSplit(alongside: chatFitsAlongside)
                 #endif
                 Divider()
                 VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent,
@@ -319,28 +366,33 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    private func serverSplit(layout: MobileConnectionLayout, alongside: Bool) -> some View {
+    private func serverSplit(layout: MobileConnectionLayout) -> some View {
         MobileConnectionSplit(layout: layout, compactColumn: $compactColumn) {
-            splitSidebar(alongside: alongside)
+            mobileSidebar(tiled: layout.isTiled)
         } detail: {
-            splitDetail(alongside: alongside)
+            mobileDetail(tiled: layout.isTiled)
         }
         .onChange(of: compactColumn) { _, column in
-            if usesCompactNavigation && column == .sidebar { showingChat = false }
+            if !layout.isTiled && column == .sidebar && chatOpenedFromCompactDetail {
+                showingChat = false
+                chatOpenedFromCompactDetail = false
+            }
+        }
+        .onChange(of: layout.isTiled, initial: true) { _, tiled in
+            if tiled {
+                chatOpenedFromCompactDetail = false
+                if selection == nil, let current = model.currentChannel { selection = .channel(current) }
+            }
         }
         .onChange(of: layout.isWidePhone, initial: true) { _, split in
             widePhoneSplit = split
-            if split {
-                compactColumn = .detail
-                if selection == nil, !showingChat, let current = model.currentChannel { locate(current) }
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     #else
     private func serverSplit(alongside: Bool) -> some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-            splitSidebar(alongside: alongside)
+            splitSidebar
         } detail: {
             splitDetail(alongside: alongside)
         }
@@ -357,6 +409,14 @@ struct ConnectedServerView: View {
 
     private var connectionLifecycle: some View {
         connectionLayout
+        .onChange(of: model.chatAccount) { chatSelection = nil }
+        #if os(iOS)
+        .onChange(of: model.pendingChatNavigation, initial: true) { _, target in
+            guard let target else { return }
+            model.pendingChatNavigation = nil
+            showChat(target)
+        }
+        #endif
         .onChange(of: location, initial: true) { old, new in
             updateLocation(new, followingReconnect: old.retrying)
         }
@@ -754,16 +814,13 @@ struct ConnectedServerView: View {
     }
     #endif
 
+    #if os(macOS)
     @ViewBuilder private func detailContent(chatAlongside: Bool) -> some View {
-        #if os(macOS)
         if let tabs, showingPushToTalk {
             PushToTalkPanel(tabs: tabs)
         } else {
             channelAndChat(alongside: chatAlongside)
         }
-        #else
-        channelAndChat(alongside: chatAlongside)
-        #endif
     }
 
     private func channelAndChat(alongside: Bool) -> some View {
@@ -778,12 +835,13 @@ struct ConnectedServerView: View {
                     .frame(maxWidth: alongside ? 370 : .infinity, maxHeight: .infinity)
             }
         }
-        .onChange(of: model.chatAccount) { chatSelection = nil }
     }
+
+    #endif
 
     private var sidebar: some View {
         ScrollViewReader { proxy in
-            List(selection: $selection) {
+            List(selection: sidebarSelection) {
                 #if os(macOS)
                 if let connections { connections }
                 Section {
@@ -830,18 +888,48 @@ struct ConnectedServerView: View {
             }
             #if os(macOS)
             .environment(\.sidebarRowSize, channelTreeDensity == .compact ? .small : .medium)
+            #else
+            .environment(\.mobileChannelViewport, channelViewport)
             #endif
             .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: sidebarPrimaryAction)
             .task(id: scrollRequest) {
-                guard let request = scrollRequest else { return }
+                #if os(iOS)
+                let anchor = channelViewport.anchor
+                #endif
                 await Task.yield()
-                guard !Task.isCancelled, request == scrollRequest, !model.reconnecting,
-                      request.serverKey == model.channelTreeServerKey,
-                      let path = ChannelNode.path(to: request.channel, in: model.channels),
-                      path.dropLast().allSatisfy(expanded.contains) else { return }
-                proxy.scrollTo(request.channel, anchor: .center)
+                guard !Task.isCancelled, !model.reconnecting else { return }
+                if let request = scrollRequest, request.serverKey == model.channelTreeServerKey,
+                   let path = ChannelNode.path(to: request.channel, in: model.channels),
+                   path.dropLast().allSatisfy(expanded.contains) {
+                    #if os(iOS)
+                    if channelViewport.lastReveal != request.nonce {
+                        channelViewport.lastReveal = request.nonce
+                        proxy.scrollTo(request.channel, anchor: .center)
+                        return
+                    }
+                    #else
+                    proxy.scrollTo(request.channel, anchor: .center)
+                    #endif
+                }
+                #if os(iOS)
+                if let anchor, let path = ChannelNode.path(to: anchor, in: model.channels),
+                   path.dropLast().allSatisfy(expanded.contains) {
+                    proxy.scrollTo(anchor, anchor: .top)
+                }
+                #endif
             }
         }
+    }
+
+    private var sidebarSelection: Binding<SidebarSelection?> {
+        #if os(iOS)
+        Binding(get: { selection }, set: { target in
+            selection = target
+            if usesMobileConnectionsSidebar && target != nil { showingChat = false }
+        })
+        #else
+        $selection
+        #endif
     }
 
     private var channelRows: some View {
@@ -1215,17 +1303,9 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
-    @ToolbarContentBuilder private func actions(
-        closeChatReplacesDetail: Bool, inSidebar: Bool = false, vertical: Bool = false
-    ) -> some ToolbarContent {
-        #if os(iOS)
+    #if os(iOS)
+    @ToolbarContentBuilder private func mobileActions(vertical: Bool) -> some ToolbarContent {
         if #available(iOS 27.0, *) {
-            if !inSidebar || !showingChat {
-                ToolbarItem(placement: .primaryAction) {
-                    chatButton(closeChatReplacesDetail: closeChatReplacesDetail)
-                }
-                .visibilityPriority(.high)
-            }
             ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
             }
@@ -1235,20 +1315,20 @@ struct ConnectedServerView: View {
                 }
                 .visibilityPriority(.low)
             }
-            ToolbarOverflowMenu {
-                moreActions(includesAwayStatus: false)
-            }
+            ToolbarOverflowMenu { moreActions(includesAwayStatus: false) }
         } else {
-            regularActions(closeChatReplacesDetail: closeChatReplacesDetail, inSidebar: inSidebar)
+            ToolbarItemGroup(placement: .primaryAction) {
+                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+                Menu {
+                    if !usesMobileConnectionsSidebar { mobileChannelActionsMenu }
+                    moreActions(includesAwayStatus: false)
+                } label: { Label("More", systemImage: "ellipsis.circle") }
+            }
         }
-        #else
-        regularActions(closeChatReplacesDetail: closeChatReplacesDetail, inSidebar: inSidebar)
-        #endif
     }
-
-    @ToolbarContentBuilder private func regularActions(closeChatReplacesDetail: Bool, inSidebar: Bool) -> some ToolbarContent {
+    #else
+    private var regularActions: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            #if os(macOS)
             HStack(spacing: 0) {
                 panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
                             isShowing: $showingChat, otherPanel: $showingPushToTalk)
@@ -1258,22 +1338,10 @@ struct ConnectedServerView: View {
                 }
             }
             .labelStyle(.iconOnly)
-            #else
-            if !inSidebar || !showingChat {
-                chatButton(closeChatReplacesDetail: closeChatReplacesDetail)
-            }
-            awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
-            #endif
-            Menu {
-                #if os(iOS)
-                if !usesMobileConnectionsSidebar { mobileChannelActionsMenu }
-                moreActions(includesAwayStatus: false)
-                #else
-                moreActions()
-                #endif
-            } label: { Label("More", systemImage: "ellipsis.circle") }
+            Menu { moreActions() } label: { Label("More", systemImage: "ellipsis.circle") }
         }
     }
+    #endif
 
     #if os(iOS)
     private var mobileChannelActionsMenu: some View {
@@ -1380,31 +1448,6 @@ struct ConnectedServerView: View {
         .help(Text(title))
         .accessibilityAddTraits(isShowing.wrappedValue ? .isSelected : [])
     }
-    #else
-    private func chatButton(closeChatReplacesDetail: Bool) -> some View {
-        let chatVisible = showingChat
-        let returningToChannel = chatVisible && closeChatReplacesDetail
-        let title: LocalizedStringKey = returningToChannel ? "Back to channel" : (chatVisible ? "Close chat" : "Text chat")
-        let icon = returningToChannel ? "chevron.left" : (chatVisible || model.unreadChat ? "text.bubble.fill" : "text.bubble")
-        let toggleChat = {
-            showingChat.toggle()
-            compactColumn = !showingChat && selection == nil && usesPhoneColumnNavigation
-                ? .sidebar : .detail
-        }
-        return Button {
-            if usesPhoneColumnNavigation {
-                // Change columns without morphing the toolbar over the chat composer.
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction, toggleChat)
-                return
-            }
-            toggleChat()
-        } label: {
-            Label(title, systemImage: icon).labelStyle(.iconOnly)
-        }
-        .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
-    }
     #endif
 
     @ViewBuilder private var channelDetail: some View {
@@ -1498,12 +1541,18 @@ struct ConnectedServerView: View {
 
     private func startPrivateChat(_ member: RoomMember) {
         guard let peer = model.openPrivateChat(member) else { return }
-        chatSelection = peer
+        showChat(peer)
+    }
+
+    private func showChat(_ conversation: ChatConversation) {
+        chatSelection = conversation
         showingChat = true
         #if os(macOS)
         showingPushToTalk = false
-        #endif
         compactColumn = .detail
+        #else
+        chatOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
+        #endif
     }
 
     private var location: Location {
@@ -1568,6 +1617,9 @@ struct ConnectedServerView: View {
             revealedAncestors = []
             confirmedChannel = nil
             scrollRequest = nil
+            #if os(iOS)
+            channelViewport.reset()
+            #endif
         }
         guard let path = location.path, let id = path.last, id != confirmedChannel else { return }
         let previous = confirmedChannel

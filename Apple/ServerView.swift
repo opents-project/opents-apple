@@ -107,6 +107,36 @@ extension ChannelNode {
     var isExpandable: Bool { children?.isEmpty == false || !room.memberDetails.isEmpty }
 }
 
+#if os(iOS)
+final class MobileChannelViewport {
+    private var rows: [UInt64: CGFloat] = [:]
+    private(set) var anchor: UInt64?
+    var lastReveal: UUID?
+
+    func update(_ id: UInt64, offset: CGFloat?) {
+        rows[id] = offset
+        if let first = rows.min(by: { $0.value < $1.value }) { anchor = first.key }
+    }
+
+    func reset() {
+        rows.removeAll()
+        anchor = nil
+        lastReveal = nil
+    }
+}
+
+private struct MobileChannelViewportKey: EnvironmentKey {
+    static let defaultValue: MobileChannelViewport? = nil
+}
+
+extension EnvironmentValues {
+    var mobileChannelViewport: MobileChannelViewport? {
+        get { self[MobileChannelViewportKey.self] }
+        set { self[MobileChannelViewportKey.self] = newValue }
+    }
+}
+#endif
+
 struct ChannelRows: View {
     let nodes: [ChannelNode]
     let current: UInt64?
@@ -115,6 +145,9 @@ struct ChannelRows: View {
     let generation: UInt64
     @Binding var selection: SidebarSelection?
     let memberDragScope: MemberDragScope?
+    #if os(iOS)
+    @Environment(\.mobileChannelViewport) private var viewport
+    #endif
 
     var body: some View {
         ForEach(nodes) { node in
@@ -175,6 +208,14 @@ struct ChannelRows: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(MemberChannelDrop(scope: memberDragScope, channel: node.id))
+            #if os(iOS)
+            .onGeometryChange(for: CGFloat?.self) { proxy in
+                let frame = proxy.frame(in: .scrollView(axis: .vertical))
+                guard let bounds = proxy.bounds(of: .scrollView(axis: .vertical)),
+                      frame.maxY > 0, frame.minY < bounds.height else { return nil }
+                return frame.minY
+            } action: { viewport?.update(node.id, offset: $0) }
+            #endif
         }
     }
 }

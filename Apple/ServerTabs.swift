@@ -62,6 +62,15 @@ final class ServerTabs: ObservableObject {
         selected = tab
     }
 
+    #if os(iOS)
+    func openNotifiedChat(_ target: MobileChatNotification) {
+        guard let tab = entries.first(where: { $0.model.notificationConnectionID == target.connectionID }),
+              tab.model.chatAccount != nil else { return }
+        select(tab)
+        tab.model.pendingChatNavigation = target.chat
+    }
+    #endif
+
     func close(_ tab: Tab) {
         guard entries.count > 1, let index = entries.firstIndex(where: { $0.id == tab.id }) else { return }
         if selected.id == tab.id {

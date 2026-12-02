@@ -155,7 +155,10 @@ final class ServerModel: ObservableObject {
     }
 
     private var diagnosticConnection: Int?
-    private var notificationConnectionID = UUID()
+    private(set) var notificationConnectionID = UUID()
+    #if os(iOS)
+    @Published var pendingChatNavigation: ChatConversation?
+    #endif
     private(set) var submittedNickname = ""
 
     func connect() {
@@ -400,8 +403,8 @@ final class ServerModel: ObservableObject {
             }
             chatHistory.update(account) { $0.receive(lines, reading: reading, names: names) }
             if current && notify {
-                for kind in ClientNotificationKind.incomingChatKinds(in: lines, isBlocked: contacts.isBlocked) {
-                    ClientNotifications.post(kind, connectionID: notificationConnectionID)
+                for (kind, chat) in ClientNotificationKind.incomingChatTargets(in: lines, isBlocked: contacts.isBlocked) {
+                    ClientNotifications.post(kind, connectionID: notificationConnectionID, chat: chat)
                 }
             }
         }

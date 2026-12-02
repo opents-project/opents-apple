@@ -6,6 +6,8 @@ struct OpenTSApp: App {
     #if os(macOS)
     @StateObject private var updater = AppUpdater()
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
+    #else
+    @UIApplicationDelegateAdaptor(MobileNotificationDelegate.self) private var notifications
     #endif
 
     var body: some Scene {
@@ -53,7 +55,10 @@ struct OpenTSApp: App {
             StatusMenu(tabs: tabs, model: tabs.selected.model, updater: updater)
         }
         #else
-        WindowGroup { openingInvites(MobileServerTabsView(tabs: tabs)) }
+        WindowGroup {
+            openingInvites(MobileServerTabsView(tabs: tabs))
+                .onReceive(notifications.$openedChat.compactMap { $0 }, perform: tabs.openNotifiedChat)
+        }
             .handlesExternalEvents(matching: ServerInvite.schemes)
         #endif
     }
