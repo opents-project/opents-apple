@@ -63,6 +63,7 @@ struct ConnectedServerView: View {
     @State private var talkPowerError: TalkPowerFailure?
     @State private var prioritySpeakerError: TalkPowerFailure?
     @State private var verifiedPrioritySpeakerPermission: PrioritySpeakerPermissionKey?
+    @State private var checkingPrioritySpeakerPermission = false
     @State private var whisperTargets = WhisperTargetSelection()
     @State private var loadedWhisperAccount: ChatAccount?
     @State private var showingWhisperTargets = false
@@ -1863,9 +1864,15 @@ struct ConnectedServerView: View {
         guard let key, selection == .member(target), let session = model.connectedSession,
               ObjectIdentifier(session) == key.session else { return }
         while !Task.isCancelled {
+            if checkingPrioritySpeakerPermission || talkPowerChanging {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                continue
+            }
+            checkingPrioritySpeakerPermission = true
             let allowed = await session.canChangePrioritySpeaker(clientId: key.recipient.clientID,
                                                                  databaseId: key.recipient.databaseID,
                                                                  channel: key.channel, generation: key.generation)
+            checkingPrioritySpeakerPermission = false
             guard !Task.isCancelled, selection == .member(target), let current = findMember(target),
                   prioritySpeakerPermissionKey(for: current.member, in: current.room) == key else { return }
             verifiedPrioritySpeakerPermission = allowed ? key : nil
@@ -1886,7 +1893,7 @@ struct ConnectedServerView: View {
                           let current = currentRoom.memberDetails.first(where: { $0.clientId == key.recipient.clientID }),
                           current.prioritySpeaker != enabled,
                           prioritySpeakerPermissionKey(for: current, in: currentRoom) == key,
-                          verifiedPrioritySpeakerPermission == key else { return }
+                          verifiedPrioritySpeakerPermission == key, !checkingPrioritySpeakerPermission else { return }
                     let failure = await changeTalkPower(
                         .prioritySpeaker(clientId: key.recipient.clientID, databaseId: key.recipient.databaseID,
                                          uid: key.recipientUID, enabled: enabled),
@@ -1898,7 +1905,7 @@ struct ConnectedServerView: View {
                     if isCurrentTalkPowerTarget(target) { prioritySpeakerError = failure }
                 }
             }
-            .disabled(talkPowerChanging || model.joining)
+            .disabled(talkPowerChanging || checkingPrioritySpeakerPermission || model.joining)
         }
     }
 
