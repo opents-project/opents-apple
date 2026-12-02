@@ -25,28 +25,49 @@ struct MobileConnectionsHome: View {
         !ServerBookmark.saved(from: bookmarkData).isEmpty || !BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty
     }
 
+    private var pending: Bool { tabs.isPendingConnection(model) }
+
     var body: some View {
         GeometryReader { geometry in
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             if layout.isTiled {
                 MobileConnectionSplit(layout: layout) {
                     List {
-                        Section {
-                            if !hasBookmarks {
-                                Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
-                                    .listRowSeparator(.hidden)
+                        if pending {
+                            MobileServerConnectionsSection(tabs: tabs)
+                        } else {
+                            Section {
+                                if !hasBookmarks {
+                                    Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
+                                        .listRowSeparator(.hidden)
+                                }
+                            } header: {
+                                MobileConnectionsHeader(newConnection: tabs.requestConnection)
                             }
-                        } header: {
-                            MobileConnectionsHeader(newConnection: tabs.requestConnection)
+                            .listSectionSeparator(.hidden)
+                            if hasBookmarks { bookmarks(inSidebar: true) }
                         }
-                        .listSectionSeparator(.hidden)
-                        if hasBookmarks { bookmarks(inSidebar: true) }
                     }
                 } detail: {
-                    homeList(showsBookmarks: false)
+                    if pending { ConnectionAttemptView(model: model, tabs: tabs) }
+                    else { homeList(showsBookmarks: false) }
                 }
             } else {
-                NavigationStack { homeList(showsBookmarks: true) }
+                NavigationStack {
+                    if pending {
+                        VStack(spacing: 0) {
+                            if tabs.showsConnectionSwitcher {
+                                MobileServerConnectionMenu(tabs: tabs)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                            }
+                            ConnectionAttemptView(model: model, tabs: tabs)
+                        }
+                    } else {
+                        homeList(showsBookmarks: true)
+                    }
+                }
             }
         }
         .sheet(item: $utility, content: utilitySheet)

@@ -76,7 +76,7 @@ extension View {
     func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String = "",
                                        subtitle: String? = nil,
                                        alignsLeading: Bool = false) -> some View {
-        if let tabs {
+        if let tabs, tabs.showsConnectionSwitcher {
             if #available(iOS 27.1, *) {
                 modifier(AdaptiveConnectionToolbar(tabs: tabs, title: navigationTitle, subtitle: subtitle,
                                                    alignsLeading: alignsLeading))
@@ -86,7 +86,15 @@ extension View {
                 }
             }
         } else {
-            self.navigationTitle(navigationTitle)
+            self.navigationTitle(navigationTitle).mobileAxisToolbar { _ in
+                if let tabs {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier("mobile-toolbar-new-connection")
+                    }
+                }
+            }
         }
     }
 }
@@ -224,8 +232,9 @@ struct MobileServerConnectionMenu: View {
     var body: some View {
         let selected = tabs.selected
         let title = tabs.label(for: selected).title
+        let pending = tabs.isPendingConnection(selected.model)
         Menu {
-            if tabs.entries.count > 1 {
+            if tabs.showsConnectionSwitcher {
                 Section("Connections") {
                     ForEach(tabs.entries) { tab in
                         let label = tabs.label(for: tab)
@@ -245,11 +254,12 @@ struct MobileServerConnectionMenu: View {
             }
             Section {
                 Button("New Connection", systemImage: "plus") { tabs.requestConnection() }
-                Button("Disconnect from Current", systemImage: "bolt.horizontal.circle", role: .destructive) {
+                Button(pending ? "Cancel Connection" : "Disconnect from Current",
+                       systemImage: "bolt.horizontal.circle", role: pending ? nil : .destructive) {
                     tabs.disconnect(selected.model)
                 }
-                .disabled(!selected.model.active)
-                if tabs.entries.count > 1 {
+                .disabled(!selected.model.active && !pending)
+                if tabs.showsConnectionSwitcher {
                     Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
                         .disabled(!tabs.hasActiveConnection)
                 }
@@ -276,6 +286,7 @@ struct MobileServerConnectionMenu: View {
             }
         }
         .accessibilityHint("Connections")
+        .accessibilityIdentifier("mobile-connection-switcher")
     }
 }
 
@@ -297,6 +308,8 @@ struct MobileServerConnectionsSection: View {
         let label = tabs.label(for: tab)
         let selected = tabs.selected.id == tab.id
         let model = tab.model
+        let pending = tabs.isPendingConnection(model)
+        let status = connectionStatus(model, pending: pending)
         let subtitle = label.subtitle ?? model.currentRoom?.name
         return HStack(spacing: 2) {
             Button {
@@ -304,10 +317,10 @@ struct MobileServerConnectionsSection: View {
             } label: {
                 HStack(spacing: 8) {
                     Group {
-                        if model.reconnecting || (model.active && model.server.isEmpty) {
+                        if model.reconnecting || (pending && model.error == nil) {
                             ProgressView().controlSize(.small)
                         } else {
-                            Image(systemName: "server.rack")
+                            Image(systemName: model.error == nil ? "server.rack" : "exclamationmark.circle")
                                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                         }
                     }
@@ -316,6 +329,8 @@ struct MobileServerConnectionsSection: View {
                         Text(verbatim: label.title).fontWeight(selected ? .semibold : .regular)
                         if let subtitle {
                             Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
+                        } else if pending {
+                            Text(status).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(1)
@@ -330,12 +345,12 @@ struct MobileServerConnectionsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(Text(model.reconnecting ? "Reconnecting…" : model.active ? "Connected" : "Disconnected"))
+            .accessibilityValue(Text(status))
             ConnectionAudioActions(audio: model.audio,
                                    connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
                                    reconnecting: model.reconnecting)
             Menu {
-                let title: LocalizedStringKey = model.reconnecting ? "Cancel Connection" : "Disconnect"
+                let title: LocalizedStringKey = pending || model.reconnecting ? "Cancel Connection" : "Disconnect"
                 Button(title, systemImage: "rectangle.portrait.and.arrow.right",
                        role: model.reconnecting ? nil : .destructive) { tabs.disconnect(model) }
             } label: {
@@ -346,7 +361,7 @@ struct MobileServerConnectionsSection: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .disabled(!model.active)
+            .disabled(!model.active && !pending)
         }
         .frame(minHeight: 48)
         .padding(.horizontal, 8)
@@ -355,6 +370,13 @@ struct MobileServerConnectionsSection: View {
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .selectionDisabled()
         .listRowSeparator(.hidden)
+    }
+
+    private func connectionStatus(_ model: ServerModel, pending: Bool) -> LocalizedStringKey {
+        if model.error != nil { return "Connection failed" }
+        if pending { return "Connecting…" }
+        if model.reconnecting { return "Reconnecting…" }
+        return model.active ? "Connected" : "Disconnected"
     }
 }
 

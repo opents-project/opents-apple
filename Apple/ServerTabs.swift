@@ -11,7 +11,7 @@ final class ServerTabs: ObservableObject {
     struct Connection: Identifiable {
         let id = UUID()
         let sourceID: Tab.ID
-        let canReplace: Bool
+        var canReplace: Bool
         var address: String
         var nickname: String
         var identityUID: String?
@@ -23,6 +23,7 @@ final class ServerTabs: ObservableObject {
     @Published private(set) var selected: Tab
     @Published var connection: Connection?
     @Published private(set) var connectionAttempt: ServerModel?
+    @Published private(set) var pendingConnectionTab: Tab?
     @Published var connectionError: String?
     @Published var invalidInvite = false
     private var pendingInvite: ServerInvite?
@@ -42,6 +43,11 @@ final class ServerTabs: ObservableObject {
     #endif
 
     var hasActiveConnection: Bool { entries.contains { $0.model.active } }
+    var showsConnectionSwitcher: Bool { entries.count > 1 }
+
+    func isPendingConnection(_ model: ServerModel) -> Bool {
+        pendingConnectionTab?.model === model
+    }
 
     init(startConnection: @escaping @MainActor (ServerModel) -> Void = { $0.connect() }) {
         self.startConnection = startConnection
@@ -72,6 +78,12 @@ final class ServerTabs: ObservableObject {
     #endif
 
     func close(_ tab: Tab) {
+        let closesPending = tab.id == pendingConnectionTab?.id
+        if closesPending {
+            pendingConnectionTab = nil
+            connection = nil
+            stopConnectionAttempt()
+        }
         guard entries.count > 1, let index = entries.firstIndex(where: { $0.id == tab.id }) else { return }
         if selected.id == tab.id {
             let next = index + 1 < entries.count ? index + 1 : index - 1
@@ -82,7 +94,7 @@ final class ServerTabs: ObservableObject {
             finishAudioLease()
             #endif
         }
-        tab.model.disconnect()
+        if !closesPending { tab.model.disconnect() }
         observers[tab.id] = nil
         entries.remove(at: index)
     }
@@ -136,15 +148,25 @@ final class ServerTabs: ObservableObject {
 
     private func startAttempt(_ draft: Connection) {
         guard connection?.id == draft.id, connectionAttempt?.active != true else { return }
+        var draft = draft
+        let opensTab = pendingConnectionTab == nil && !draft.replacesSource && hasActiveConnection
+        if opensTab { draft.canReplace = false }
         connection = draft
-        cancelConnectionAttempt()
-        let model = ServerModel()
-        model.setTabSelected(false)
+        stopConnectionAttempt()
+        let model = pendingConnectionTab?.model ?? ServerModel()
+        if pendingConnectionTab == nil { model.setTabSelected(false) }
         model.address = draft.address
         model.nickname = draft.nickname
         model.login = draft.login
         model.selectedIdentityUID = draft.identityUID
         connectionAttempt = model
+        if opensTab {
+            let tab = Tab(model: model)
+            pendingConnectionTab = tab
+            entries.append(tab)
+            observe(tab)
+            select(tab)
+        }
         let draftID = draft.id
         attemptObserver = model.$server.filter { !$0.isEmpty }.first().sink { [weak self, weak model] _ in
             Task { @MainActor in
@@ -157,41 +179,51 @@ final class ServerTabs: ObservableObject {
     }
 
     private func finishConnection(_ model: ServerModel, replacing sourceID: Tab.ID?) {
-        let tab = Tab(model: model)
-        let inactiveTabs = entries.filter { !$0.model.active }
-        entries.append(tab)
-        observe(tab)
-        select(tab)
-        if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
-        inactiveTabs.forEach { observers[$0.id] = nil }
-        entries.removeAll { !$0.model.active }
+        if isPendingConnection(model) {
+            pendingConnectionTab = nil
+        } else {
+            let tab = Tab(model: model)
+            let inactiveTabs = entries.filter { !$0.model.active }
+            entries.append(tab)
+            observe(tab)
+            select(tab)
+            if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
+            inactiveTabs.forEach { observers[$0.id] = nil }
+            entries.removeAll { !$0.model.active }
+        }
         connectionAttempt = nil
         attemptObserver = nil
         connection = nil
     }
 
-    func cancelConnectionAttempt() {
+    private func stopConnectionAttempt() {
         attemptObserver = nil
-        connectionAttempt?.disconnect()
+        let attempt = connectionAttempt
         connectionAttempt = nil
+        attempt?.disconnect()
+    }
+
+    func editConnectionAttempt() {
+        stopConnectionAttempt()
     }
 
     func cancelConnection() {
-        cancelConnectionAttempt()
-        connection = nil
+        if let pendingConnectionTab {
+            close(pendingConnectionTab)
+        } else {
+            stopConnectionAttempt()
+            connection = nil
+        }
     }
 
     func connectionSheetDismissed() {
         guard connection == nil else { return }
-        cancelConnectionAttempt()
+        cancelConnection()
         presentPendingInvite()
     }
 
     func disconnectAll() {
-        if connectionAttempt != nil {
-            cancelConnectionAttempt()
-            connection = nil
-        }
+        if connection != nil || connectionAttempt != nil || pendingConnectionTab != nil { cancelConnection() }
         #if os(macOS)
         finishAudioLease(restoreSelection: false)
         #endif
@@ -204,6 +236,10 @@ final class ServerTabs: ObservableObject {
     }
 
     func disconnect(_ model: ServerModel) {
+        if let pendingConnectionTab, model === pendingConnectionTab.model {
+            close(pendingConnectionTab)
+            return
+        }
         if entries.count > 1, let tab = entries.first(where: { $0.model === model }) {
             close(tab)
             return
@@ -309,6 +345,7 @@ final class ServerTabs: ObservableObject {
         let failures = tab.model.$error.compactMap { $0 }.sink { [weak self] error in
             Task { @MainActor in
                 guard let self, let failed = self.entries.first(where: { $0.id == id }),
+                      self.pendingConnectionTab?.id != id,
                       failed.model.error == error, !failed.model.active,
                       self.entries.contains(where: { $0.id != id && $0.model.active }) else { return }
                 self.close(failed)
@@ -337,17 +374,21 @@ private struct ServerConnectionPresentation: ViewModifier {
 
     private var showsStatusOverlay: Bool {
         #if os(iOS)
-        widthClass == .regular && tabs.connectionAttempt != nil
+        widthClass == .regular && tabs.connectionAttempt != nil && tabs.pendingConnectionTab == nil
         #else
         false
         #endif
     }
 
+    private var hidesSheet: Bool {
+        showsStatusOverlay || (tabs.pendingConnectionTab != nil && tabs.connectionAttempt != nil)
+    }
+
     private var sheetDraft: Binding<ServerTabs.Connection?> {
         Binding {
-            showsStatusOverlay ? nil : tabs.connection
+            hidesSheet ? nil : tabs.connection
         } set: { draft in
-            if !showsStatusOverlay { tabs.connection = draft }
+            if !hidesSheet { tabs.connection = draft }
         }
     }
 
@@ -358,8 +399,7 @@ private struct ServerConnectionPresentation: ViewModifier {
             .overlay {
                 #if os(iOS)
                 if showsStatusOverlay, let attempt = tabs.connectionAttempt {
-                    ConnectionAttemptView(model: attempt, showsInlineOverlay: true, retry: tabs.retryConnection,
-                                          edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
+                    ConnectionAttemptView(model: attempt, tabs: tabs, showsInlineOverlay: true)
                 }
                 #endif
             }
@@ -394,7 +434,7 @@ struct ServerTabsView: View {
             ForEach(tabs.entries) { tab in
                 let selected = tab.id == tabs.selected.id
                 ServerView(model: tab.model, tabSelected: selected, tabs: tabs,
-                           connections: tabs.entries.count > 1 || tab.model.active
+                           connections: tabs.showsConnectionSwitcher || tab.model.active
                                ? ServerConnectionsSection(tabs: tabs, showsChannelTree: !tab.model.server.isEmpty)
                                : nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -430,10 +470,11 @@ struct ServerConnectionsSection: View {
                         ConnectionAudioActions(audio: tab.model.audio, inMenu: true)
                         Divider()
                     }
-                    let disconnectTitle: LocalizedStringKey = tab.model.active && tab.model.server.isEmpty
+                    let pending = tabs.isPendingConnection(tab.model)
+                    let disconnectTitle: LocalizedStringKey = pending || (tab.model.active && tab.model.server.isEmpty)
                         ? "Cancel Connection" : "Disconnect"
                     Button(disconnectTitle, systemImage: "bolt.horizontal.circle") { tabs.disconnect(tab.model) }
-                        .disabled(!tab.model.active)
+                        .disabled(!tab.model.active && !pending)
                 }
             }
         } header: {
@@ -558,8 +599,7 @@ struct ServerConnectionSheet: View {
     var body: some View {
         Group {
             if let attempt = tabs.connectionAttempt {
-                ConnectionAttemptView(model: attempt, retry: tabs.retryConnection,
-                                      edit: tabs.cancelConnectionAttempt, cancel: tabs.cancelConnection)
+                ConnectionAttemptView(model: attempt, tabs: tabs)
                     .interactiveDismissDisabled()
             } else {
                 form
@@ -679,12 +719,10 @@ struct ServerConnectionSheet: View {
     }
 }
 
-private struct ConnectionAttemptView: View {
+struct ConnectionAttemptView: View {
     @ObservedObject var model: ServerModel
+    let tabs: ServerTabs
     var showsInlineOverlay = false
-    let retry: () -> Void
-    let edit: () -> Void
-    let cancel: () -> Void
 
     @ViewBuilder
     var body: some View {
@@ -801,13 +839,13 @@ private struct ConnectionAttemptView: View {
     }
 
     private var cancelButton: some View {
-        Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+        Button("Cancel", role: .cancel, action: tabs.cancelConnection).keyboardShortcut(.cancelAction)
     }
 
     @ViewBuilder private var recoveryActions: some View {
         if model.error != nil {
-            Button("Edit connection", action: edit)
-            Button("Retry", action: retry).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            Button("Edit connection", action: tabs.editConnectionAttempt)
+            Button("Retry", action: tabs.retryConnection).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
     }
 }

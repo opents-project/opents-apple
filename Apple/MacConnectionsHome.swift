@@ -22,6 +22,7 @@ struct MacConnectionsHome: View {
 
     private var bookmarks: [ServerBookmark] { ServerBookmark.saved(from: bookmarkData) }
     private var selectedBookmark: ServerBookmark? { bookmarks.first { $0.id == selectedID } }
+    private var pending: Bool { tabs.isPendingConnection(model) }
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -29,11 +30,13 @@ struct MacConnectionsHome: View {
             VStack(alignment: .leading, spacing: 0) {
                 detail
                     .frame(maxHeight: .infinity, alignment: .topLeading)
-                Divider()
-                Button("Microphone test", systemImage: "mic") { utility = .microphone }
-                    .buttonStyle(.borderless)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
+                if !pending {
+                    Divider()
+                    Button("Microphone test", systemImage: "mic") { utility = .microphone }
+                        .buttonStyle(.borderless)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                }
             }
             .toolbar {
                 if tabSelected {
@@ -48,23 +51,26 @@ struct MacConnectionsHome: View {
 
     private var sidebar: some View {
         List {
-            HStack {
-                Text("Connections").font(.headline)
-                Spacer()
-                Button {
-                    tabs.requestConnection()
-                } label: {
-                    Label("New Connection", systemImage: "plus").labelStyle(.iconOnly)
+            if pending {
+                ServerConnectionsSection(tabs: tabs, showsChannelTree: false)
+            } else {
+                HStack {
+                    Text("Connections").font(.headline)
+                    Spacer()
+                    Button {
+                        tabs.requestConnection()
+                    } label: {
+                        Label("New Connection", systemImage: "plus").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("New Connection")
                 }
-                .buttonStyle(.borderless)
-                .help("New Connection")
-            }
-            .selectionDisabled()
-            if bookmarks.isEmpty && BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
-                Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
-            }
-            if !bookmarks.isEmpty || !BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
-                bookmarkSection
+                .selectionDisabled()
+                if bookmarks.isEmpty && BookmarkFolders.saved(from: bookmarkFolderData).entries.isEmpty {
+                    Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
+                } else {
+                    bookmarkSection
+                }
             }
         }
         .listStyle(.sidebar)
@@ -74,7 +80,10 @@ struct MacConnectionsHome: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let bookmark = selectedBookmark {
+        if pending {
+            ConnectionAttemptView(model: model, tabs: tabs)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let bookmark = selectedBookmark {
             VStack(alignment: .leading, spacing: 12) {
                 Label { Text(verbatim: bookmark.name) } icon: { Image(systemName: "server.rack").foregroundStyle(.tint) }
                     .font(.title2.weight(.semibold))
