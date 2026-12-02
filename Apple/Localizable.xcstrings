@@ -5087,6 +5087,28 @@
         }
       }
     },
+    "Me": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我"
+          }
+        }
+      }
+    },
+    "Push-to-Talk Panel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按键发言面板"
+          }
+        }
+      }
+    },
     "Manage Bookmarks…": {
       "extractionState": "manual",
       "localizations": {

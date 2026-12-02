@@ -38,8 +38,13 @@ final class ServerTabs: ObservableObject {
         let server: String
     }
 
+    enum MacUtility: Identifiable {
+        case bookmarks, contacts, identities
+        var id: Self { self }
+    }
+
     @Published var permissionDirectory: PermissionDirectory?
-    @Published var managingBookmarks = false
+    @Published var macUtility: MacUtility?
     private var audioLease: (token: UUID, target: Tab)?
     #endif
 

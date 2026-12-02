@@ -19,31 +19,22 @@ struct OpenTSApp: App {
         #if os(macOS)
         Window("OpenTS", id: "main") {
             openingInvites(ServerTabsView(tabs: tabs))
-                .sheet(isPresented: $tabs.managingBookmarks) {
-                    BookmarkManager(model: tabs.selected.model)
+                .sheet(item: $tabs.macUtility) { utility in
+                    switch utility {
+                    case .bookmarks: BookmarkManager(model: tabs.selected.model)
+                    case .contacts: LocalContactsView()
+                    case .identities: IdentityImportView(selectedUID: Binding(
+                        get: { tabs.selected.model.selectedIdentityUID },
+                        set: { tabs.selected.model.selectedIdentityUID = $0 }
+                    ))
+                    }
                 }
         }
         .defaultSize(width: 820, height: 540)
         .handlesExternalEvents(matching: ServerInvite.schemes)
         .commands {
             CommandGroup(after: .appInfo) { UpdateMenuItem(updater: updater) }
-            CommandGroup(after: .sidebar) {
-                Toggle("Standard Channel Spacing", isOn: channelSpacingChoice(.standard))
-                    .keyboardShortcut("=", modifiers: .command)
-                Toggle("Compact Channel Spacing", isOn: channelSpacingChoice(.compact))
-                    .keyboardShortcut("-", modifiers: .command)
-            }
-            CommandMenu(Text(MacMenuPriority.connections)) {
-                Button("Connect…", action: tabs.requestConnection)
-                    .keyboardShortcut("s", modifiers: .command)
-                Button("Disconnect from Current") { tabs.disconnect(tabs.selected.model) }
-                    .keyboardShortcut("d", modifiers: .command)
-                    .disabled(!tabs.selected.model.active)
-                Button("Disconnect from All", action: tabs.disconnectAll)
-                    .disabled(!tabs.hasActiveConnection)
-            }
-            BookmarkMenuCommands(tabs: tabs)
-            ServerToolCommands(tabs: tabs)
+            MacConnectionCommands(tabs: tabs, channelTreeDensity: $channelTreeDensity)
         }
         Settings { AppSettingsView(model: tabs.selected.model) }
         Window("Permissions", id: PermissionDirectoryWindow.windowID) {
@@ -90,11 +81,7 @@ struct OpenTSApp: App {
             }
     }
 
-    #if os(macOS)
-    private func channelSpacingChoice(_ choice: ChannelTreeDensity) -> Binding<Bool> {
-        Binding(get: { channelTreeDensity == choice }, set: { _ in channelTreeDensity = choice })
-    }
-    #endif
+
 }
 
 enum TerminationDisconnects {
@@ -140,12 +127,15 @@ private final class MacApplicationDelegate: NSObject, NSApplicationDelegate {
 private enum MacMenuPriority {
     static let connections: LocalizedStringResource = "Connections"
     static let bookmarks: LocalizedStringResource = "Bookmarks"
+    static let me: LocalizedStringResource = "Me"
+    static let server: LocalizedStringResource = "Server"
+    static let tools: LocalizedStringResource = "Tools"
 
     @MainActor
     static func placeBusinessMenus(in menu: NSMenu) {
         // SwiftUI installs CommandMenu after View and can rebuild the menu as scenes change.
         // Move the existing items after the application menu to preserve their actions.
-        let titles = [String(localized: connections), String(localized: bookmarks)]
+        let titles = [connections, bookmarks, me, server, tools].map { String(localized: $0) }
         let items = titles.compactMap { title in
             menu.items.first { $0.title == title || $0.submenu?.title == title }
         }
@@ -160,39 +150,96 @@ private enum MacMenuPriority {
     }
 }
 
-private struct BookmarkMenuCommands: Commands {
+private struct MacConnectionCommands: Commands {
     @ObservedObject var tabs: ServerTabs
+    @Binding var channelTreeDensity: ChannelTreeDensity
+    @FocusedValue(\.macConnectionMenu) private var connectionMenu
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandMenu(Text(MacMenuPriority.connections)) {
+            Button("Connect…", action: tabs.requestConnection)
+                .keyboardShortcut("s", modifiers: .command)
+            Button("Disconnect from Current") { tabs.disconnect(tabs.selected.model) }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(!tabs.selected.model.active)
+            Button("Disconnect from All", action: tabs.disconnectAll)
+                .disabled(!tabs.hasActiveConnection)
+        }
         CommandMenu(Text(MacMenuPriority.bookmarks)) {
-            Button("Manage Bookmarks…") {
-                openWindow(id: "main")
-                tabs.managingBookmarks = true
-            }
+            Button("Manage Bookmarks…") { showUtility(.bookmarks) }
+            connectionAction("Save current connection as bookmark", .saveBookmark)
             Divider()
             BookmarkConnectionMenuItems(connect: tabs.connect(to:))
         }
-    }
-}
-
-private struct ServerToolCommands: Commands {
-    @ObservedObject var tabs: ServerTabs
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some Commands {
-        CommandMenu("Tools") {
+        CommandMenu(Text(MacMenuPriority.me)) {
+            connectionAction(connectionMenu?.isAway == true ? "Clear Away Status" : "Away Status", .toggleAway)
+            connectionAction("Change Nickname", .changeNickname)
+            Button("My Identity") { performLocal(.myIdentity, fallback: .identities) }
+            Divider()
+            connectionAction(connectionMenu?.hasTalkPowerRequest == true ?
+                             "Cancel Talk Power Request" : "Request Talk Power", .talkPower)
+        }
+        CommandMenu(Text(MacMenuPriority.server)) {
+            connectionAction("Server Properties", .serverProperties)
+            connectionAction("Server Members", .serverMembers)
+            connectionAction("Temporary Server Passwords", .temporaryPasswords)
+            Divider()
+            connectionAction("Use Privilege Key", .usePrivilegeKey)
+            connectionAction("Manage Privilege Keys", .managePrivilegeKeys)
+            connectionAction("Server Complaints", .serverComplaints)
+            Divider()
+            connectionAction("Copy server invite link", .copyServerInvite)
+        }
+        CommandMenu(Text(MacMenuPriority.tools)) {
+            Button("Local contacts") { performLocal(.localContacts, fallback: .contacts) }
+            connectionAction("Offline Messages", .offlineMessages)
+            connectionAction("Whisper Targets", .whisperTargets)
+            connectionAction("Whisper History", .whisperHistory)
+            Divider()
             Button("Group permissions", action: showPermissions)
                 .disabled(tabs.selected.model.groupPermissionSession == nil)
             Button("Server log") { openWindow(id: ServerLogWindow.windowID) }
                 .disabled(tabs.selected.model.connectedSession == nil)
             Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }
         }
+        CommandGroup(after: .sidebar) {
+            connectionAction("Show current channel", .showCurrentChannel)
+            connectionAction("Text chat", .toggleChat)
+            connectionAction("Push-to-Talk Panel", .togglePushToTalkPanel)
+            Divider()
+            Toggle("Standard Channel Spacing", isOn: channelSpacingChoice(.standard))
+                .keyboardShortcut("=", modifiers: .command)
+            Toggle("Compact Channel Spacing", isOn: channelSpacingChoice(.compact))
+                .keyboardShortcut("-", modifiers: .command)
+        }
+    }
+
+    private func connectionAction(_ title: LocalizedStringKey, _ action: MacConnectionMenu.Action) -> some View {
+        Button(title) { connectionMenu?.perform(action) }
+            .disabled(connectionMenu?.canPerform(action) != true)
+    }
+
+    private func performLocal(_ action: MacConnectionMenu.Action, fallback: ServerTabs.MacUtility) {
+        if let connectionMenu, connectionMenu.canPerform(action) {
+            connectionMenu.perform(action)
+        } else {
+            showUtility(fallback)
+        }
+    }
+
+    private func showUtility(_ utility: ServerTabs.MacUtility) {
+        openWindow(id: "main")
+        tabs.macUtility = utility
     }
 
     private func showPermissions() {
         guard tabs.requestPermissionDirectory() else { return }
         openWindow(id: PermissionDirectoryWindow.windowID)
+    }
+
+    private func channelSpacingChoice(_ choice: ChannelTreeDensity) -> Binding<Bool> {
+        Binding(get: { channelTreeDensity == choice }, set: { _ in channelTreeDensity = choice })
     }
 }
 
