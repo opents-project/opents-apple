@@ -232,21 +232,29 @@ private struct MemberRow: View {
 
     private var nameAndStatus: some View {
         let muted = !member.isSelf && voice?.speakerMix(databaseId: member.databaseId).muted == true
-        let speaking = !muted && member.awayMessage == nil && isSpeaking
+        let outputOff = member.isSelf ? !audio.outputEnabledForTab : member.outputMuted || !member.outputEnabled
+        let microphoneOff = member.isSelf ? !audio.microphoneEnabledForTab : member.microphoneMuted || !member.microphoneEnabled
+        let hasAudioStatus = outputOff || microphoneOff
+        let contactIcon = contact == .blocked ? "person.crop.circle.badge.xmark" : "person.crop.circle.badge.checkmark"
+        let contactLabel: LocalizedStringKey = contact == .blocked ? "Blocked locally" : "Friend"
+        let speaking = !hasAudioStatus && !muted && member.awayMessage == nil && isSpeaking
         let icon: String
         let label: LocalizedStringKey?
-        if speaking {
+        if outputOff {
+            icon = "speaker.slash.fill"
+            label = "Output off"
+        } else if microphoneOff {
+            icon = "mic.slash.fill"
+            label = "Microphone off"
+        } else if speaking {
             icon = "waveform.circle.fill"
             label = "Speaking"
         } else if member.isSelf {
             icon = "person.crop.circle.fill"
             label = "You"
-        } else if contact == .blocked {
-            icon = "person.crop.circle.badge.xmark"
-            label = "Blocked locally"
-        } else if contact == .friend {
-            icon = "person.crop.circle.badge.checkmark"
-            label = "Friend"
+        } else if contact != nil {
+            icon = contactIcon
+            label = contactLabel
         } else if muted {
             icon = "speaker.slash"
             label = "Muted locally"
@@ -265,7 +273,14 @@ private struct MemberRow: View {
             Text(verbatim: member.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if contact == .friend && muted {
+            if hasAudioStatus && contact != nil {
+                Label(contactLabel, systemImage: contactIcon)
+                    .labelStyle(.iconOnly)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            if muted && !outputOff && (contact == .friend || microphoneOff) {
                 Label("Muted locally", systemImage: "speaker.slash")
                     .labelStyle(.iconOnly)
                     .font(.caption2)
@@ -310,14 +325,6 @@ private struct MemberRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize()
                     .help("Talk Power Granted")
-            }
-            if member.isSelf && !audio.microphone {
-                Image(systemName: "mic.slash.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-                    .help(Text("Microphone off"))
-                    .accessibilityLabel(Text("Microphone off"))
             }
             Spacer(minLength: 0)
             groupBadges
