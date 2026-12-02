@@ -96,6 +96,7 @@ struct MacConnectionsHome: View {
 
     private var more: some View {
         Menu {
+            SettingsLink { Label("Settings", systemImage: "gearshape") }
             Button("Manage bookmarks", systemImage: "bookmark") { utility = .bookmarks }
             Button("Identities", systemImage: "person.text.rectangle") { utility = .identities }
             Button("Local contacts", systemImage: "person.2") { utility = .contacts }

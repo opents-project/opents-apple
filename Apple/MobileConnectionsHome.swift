@@ -11,7 +11,7 @@ struct MobileConnectionsHome: View {
     @State private var bookmarkEdit: BookmarkEdit?
 
     private enum Utility: String, Identifiable {
-        case microphone, identities, contacts, diagnostics, bookmarks
+        case microphone, identities, contacts, diagnostics, bookmarks, settings
         #if DEBUG
         case offlineFiles, offlineLog
         #endif
@@ -110,6 +110,7 @@ struct MobileConnectionsHome: View {
 
     private var more: some View {
         Menu {
+            Button("Settings", systemImage: "gearshape") { utility = .settings }
             bookmarksButton
             identitiesButton
             contactsButton
@@ -148,6 +149,7 @@ struct MobileConnectionsHome: View {
         case .contacts: LocalContactsView()
         case .diagnostics: ClientDiagnosticsView()
         case .bookmarks: BookmarkManager(model: model)
+        case .settings: AppSettingsView(model: model)
         #if DEBUG
         case .offlineFiles: OfflineFilesView()
         case .offlineLog: OfflineServerLogView()

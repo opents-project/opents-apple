@@ -39,6 +39,7 @@ struct OpenTSApp: App {
             }
             ServerToolCommands(tabs: tabs)
         }
+        Settings { AppSettingsView(model: tabs.selected.model) }
         Window("Permissions", id: PermissionDirectoryWindow.windowID) {
             PermissionDirectoryWindow(tabs: tabs)
         }

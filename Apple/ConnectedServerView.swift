@@ -39,7 +39,9 @@ struct ConnectedServerView: View {
     @State private var showingBookmarkManager = false
     @State private var savingConnectionBookmark: BookmarkEdit?
     @State private var showingContacts = false
-    @State private var showingSoundSettings = false
+    #if os(iOS)
+    @State private var showingSettings = false
+    #endif
     @State private var offlineMessagesTarget: OfflineMessagesTarget?
     @State private var privilegeKeyTarget: PrivilegeKeyTarget?
     @State private var memberComplaintTarget: MemberComplaintTarget?
@@ -704,9 +706,11 @@ struct ConnectedServerView: View {
                 Button("Done") { showingIdentity = false }
             }.padding().presentationDetents([.medium])
         }
-        .sheet(isPresented: $showingSoundSettings) {
-            ChannelSoundSettingsView()
+        #if os(iOS)
+        .sheet(isPresented: $showingSettings) {
+            AppSettingsView(model: model)
         }
+        #endif
         .sheet(item: $offlineMessagesTarget) { target in
             OfflineMessagesView(target: target, recipients: offlineMessageRecipients) {
                 isSelectedConnection && model.connectedSession === target.session
@@ -1433,8 +1437,10 @@ struct ConnectedServerView: View {
                 ServerInviteCopyButton(address: model.address, channelID: room.id)
             }
         }
-        Button("Notifications and Sounds", systemImage: "bell") { showingSoundSettings = true }
-        #if os(iOS)
+        #if os(macOS)
+        SettingsLink { Label("Settings", systemImage: "gearshape") }
+        #else
+        Button("Settings", systemImage: "gearshape") { showingSettings = true }
         Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
         #endif
         Button("Offline Messages", systemImage: "envelope") {

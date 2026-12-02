@@ -1,7 +1,8 @@
 import SwiftUI
 import UserNotifications
 
-struct ChannelSoundSettingsView: View {
+struct AppSettingsView: View {
+    @ObservedObject var model: ServerModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage(ClientNotificationKind.enabledKey) private var notificationsEnabled = false
@@ -10,52 +11,56 @@ struct ChannelSoundSettingsView: View {
     @State private var authorizationFailed = false
 
     var body: some View {
+        #if os(iOS)
         NavigationStack {
-            Form {
-                Section("System notifications") {
-                    Toggle("Show system notifications", isOn: Binding(
-                        get: { notificationsEnabled }, set: changeNotifications
-                    ))
-                    .disabled(requestingAuthorization)
-                    if notificationsEnabled {
-                        ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
-                            ClientNotificationToggle(kind: kind)
-                        }
-                    }
-                    if authorization == .denied {
-                        Text("Allow OpenTS notifications in System Settings.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } else if authorizationFailed {
-                        Text("Could not enable system notifications.")
-                            .font(.footnote).foregroundStyle(.secondary)
+            settingsForm
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
                 }
-                Section("Event Sounds") {
-                    ForEach(ChannelSound.allCases, id: \.self) { cue in
-                        ChannelSoundToggle(cue: cue)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Notifications and Sounds")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+        }
+        #else
+        settingsForm.frame(width: 520, height: 560)
+        #endif
+    }
+
+    private var settingsForm: some View {
+        Form {
+        Section("System notifications") {
+            Toggle("Show system notifications", isOn: Binding(
+                get: { notificationsEnabled }, set: changeNotifications
+            ))
+            .disabled(requestingAuthorization)
+            if notificationsEnabled {
+                ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
+                    ClientNotificationToggle(kind: kind)
                 }
             }
-            .task { await refreshAuthorization() }
-            .onChange(of: phase) { _, value in
-                if value == .active { Task { await refreshAuthorization() } }
+            if authorization == .denied {
+                Text("Allow OpenTS notifications in System Settings.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if authorizationFailed {
+                Text("Could not enable system notifications.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        #if os(macOS)
-        .frame(width: 400, height: 460)
-        #else
-        .presentationDetents([.medium, .large])
-        #endif
+        Section("Event Sounds") {
+            ForEach(ChannelSound.allCases, id: \.self) { cue in
+                ChannelSoundToggle(cue: cue)
+            }
+        }
+            #if os(macOS)
+            GlobalShortcutSettings(audio: model.audio)
+            #endif
+        }
+        .formStyle(.grouped)
+        .task { await refreshAuthorization() }
+        .onChange(of: phase) { _, value in
+            if value == .active { Task { await refreshAuthorization() } }
+        }
     }
 
     private func changeNotifications(_ enabled: Bool) {
@@ -83,6 +88,21 @@ struct ChannelSoundSettingsView: View {
         if settings.authorizationStatus == .denied { notificationsEnabled = false }
     }
 }
+
+#if os(macOS)
+private struct GlobalShortcutSettings: View {
+    @ObservedObject var audio: VoiceAudio
+
+    var body: some View {
+        Section("Global Voice Shortcuts") {
+            Toggle("Enable global push to talk", isOn: $audio.globalShortcut)
+            TalkShortcutControl()
+            Toggle("Enable global whisper", isOn: $audio.globalWhisperShortcut)
+            TalkShortcutControl(kind: .whisper)
+        }
+    }
+}
+#endif
 
 private struct ClientNotificationToggle: View {
     let kind: ClientNotificationKind

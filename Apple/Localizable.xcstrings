@@ -386,6 +386,34 @@
         }
       }
     },
+    "Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "设置" }
+        }
+      }
+    },
+    "Global Voice Shortcuts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "全局语音快捷键" }
+        }
+      }
+    },
+    "Enable global push to talk": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "启用全局按键说话" }
+        }
+      }
+    },
+    "Enable global whisper": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": { "state": "translated", "value": "启用全局耳语" }
+        }
+      }
+    },
     "Notifications and Sounds": {
       "extractionState": "manual",
       "localizations": {
