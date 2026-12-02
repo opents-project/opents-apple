@@ -180,7 +180,12 @@ struct ConnectedServerView: View {
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
                                        navigationTitle: title)
         .mobileAxisToolbar { vertical in
-            if tabSelected { mobileActions(vertical: vertical) }
+            if tabSelected {
+                if tiled, let mobileTabs, !mobileTabs.showsConnectionSwitcher {
+                    ToolbarItem(placement: .primaryAction) { newConnectionButton(tabs: mobileTabs) }
+                }
+                mobileActions(vertical: vertical)
+            }
         }
     }
 
@@ -864,7 +869,7 @@ struct ConnectedServerView: View {
                     }
                 }
                 #else
-                if let mobileTabs, tiled {
+                if tiled, let mobileTabs, mobileTabs.showsConnectionSwitcher {
                     MobileServerConnectionsSection(tabs: mobileTabs)
                 }
                 Section {
@@ -1308,6 +1313,12 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
+    private func newConnectionButton(tabs: ServerTabs) -> some View {
+        Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("connected-toolbar-new-connection")
+    }
+
     #if os(iOS)
     @ToolbarContentBuilder private func mobileActions(vertical: Bool) -> some ToolbarContent {
         if #available(iOS 27.0, *) {
@@ -1334,6 +1345,7 @@ struct ConnectedServerView: View {
     #else
     private var regularActions: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            if let tabs, !tabs.showsConnectionSwitcher { newConnectionButton(tabs: tabs) }
             HStack(spacing: 0) {
                 panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
                             isShowing: $showingChat, otherPanel: $showingPushToTalk)

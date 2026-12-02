@@ -434,7 +434,7 @@ struct ServerTabsView: View {
             ForEach(tabs.entries) { tab in
                 let selected = tab.id == tabs.selected.id
                 ServerView(model: tab.model, tabSelected: selected, tabs: tabs,
-                           connections: tabs.showsConnectionSwitcher || tab.model.active
+                           connections: tabs.showsConnectionSwitcher
                                ? ServerConnectionsSection(tabs: tabs, showsChannelTree: !tab.model.server.isEmpty)
                                : nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
