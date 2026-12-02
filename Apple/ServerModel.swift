@@ -88,6 +88,7 @@ final class ServerModel: ObservableObject {
     private let channelTreeDefaults: UserDefaults
     private static let channelExpansionKeyPrefix = "channelTreeExpansion.v1."
     var fileSession: Session? { session }
+    var terminationSession: Session? { session }
     private var session: Session?
     private var observer: Task<Void, Never>?
     private var pendingInvitePrivilegeKey: String?

@@ -209,6 +209,16 @@ final class ServerTabs: ObservableObject {
         #endif
     }
 
+    func requestTerminationDisconnects() -> [Session] {
+        var sessions = entries.compactMap { $0.model.terminationSession }
+        if let pending = connectionAttempt?.terminationSession,
+           !sessions.contains(where: { $0 === pending }) {
+            sessions.append(pending)
+        }
+        for session in sessions { session.disconnect() }
+        return sessions
+    }
+
     func disconnect(_ model: ServerModel) {
         if entries.count > 1, let tab = entries.first(where: { $0.model === model }) {
             close(tab)

@@ -42,7 +42,7 @@ pub fn generate_identity() -> String {
     format!("{}V{}", id.counter(), id.key().to_ts())
 }
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tsclientlib::prelude::*;
@@ -198,6 +198,7 @@ pub struct Session {
     nickname_requests: mpsc::Sender<NicknameRequest>,
     talk_power_requests: mpsc::Sender<talk_power::Request>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
+    stopped: Arc<(Mutex<bool>, Condvar)>,
 }
 
 #[derive(Default, uniffi::Record)]
@@ -267,6 +268,8 @@ impl Session {
         let (file_requests, file_rx) = mpsc::channel(4);
         let (joins, requests) = mpsc::channel(1);
         let (stop, closed) = oneshot::channel();
+        let stopped = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_stopped = stopped.clone();
         std::thread::spawn(move || {
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -304,6 +307,9 @@ impl Session {
                     ..Default::default()
                 };
             }
+            let (finished, signal) = &*worker_stopped;
+            *finished.lock().unwrap() = true;
+            signal.notify_all();
         });
         Arc::new(Self {
             state,
@@ -322,6 +328,7 @@ impl Session {
             nickname_requests,
             talk_power_requests,
             stop: Mutex::new(Some(stop)),
+            stopped,
         })
     }
 
@@ -500,6 +507,19 @@ impl Session {
         if let Some(sender) = self.stop.lock().unwrap().take() {
             let _ = sender.send(());
         }
+    }
+
+    /// Wait for the worker to finish its existing disconnect path.
+    pub fn wait_for_disconnect(&self, timeout_millis: u32) -> bool {
+        let (finished, signal) = &*self.stopped;
+        let (finished, _) = signal
+            .wait_timeout_while(
+                finished.lock().unwrap(),
+                Duration::from_millis(u64::from(timeout_millis)),
+                |finished| !*finished,
+            )
+            .unwrap();
+        *finished
     }
 }
 

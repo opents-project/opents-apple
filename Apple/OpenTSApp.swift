@@ -1,9 +1,13 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 @main
 struct OpenTSApp: App {
     @StateObject private var tabs = ServerTabs()
     #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacTerminationDelegate.self) private var termination
     @StateObject private var updater = AppUpdater()
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
     #else
@@ -11,6 +15,7 @@ struct OpenTSApp: App {
     #endif
 
     var body: some Scene {
+        let tabs = tabsForLifecycle
         #if os(macOS)
         Window("OpenTS", id: "main") {
             openingInvites(ServerTabsView(tabs: tabs))
@@ -64,6 +69,15 @@ struct OpenTSApp: App {
         #endif
     }
 
+    private var tabsForLifecycle: ServerTabs {
+        #if os(macOS)
+        termination.tabs = tabs
+        #else
+        notifications.tabs = tabs
+        #endif
+        return tabs
+    }
+
     private func openingInvites(_ content: some View) -> some View {
         content
             .onOpenURL(perform: tabs.openInvite)
@@ -82,7 +96,41 @@ struct OpenTSApp: App {
     #endif
 }
 
+enum TerminationDisconnects {
+    static func wait(for sessions: [Session], milliseconds: UInt32) {
+        let deadline = ContinuousClock.now + .milliseconds(milliseconds)
+        for session in sessions {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return }
+            let parts = remaining.components
+            let millis = parts.seconds * 1_000 + parts.attoseconds / 1_000_000_000_000_000
+            _ = session.waitForDisconnect(timeoutMillis: UInt32(millis))
+        }
+    }
+}
+
 #if os(macOS)
+@MainActor
+private final class MacTerminationDelegate: NSObject, NSApplicationDelegate {
+    weak var tabs: ServerTabs?
+    private var waitingForConnections = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if waitingForConnections { return .terminateLater }
+        guard let sessions = tabs?.requestTerminationDisconnects(), !sessions.isEmpty else {
+            return .terminateNow
+        }
+        waitingForConnections = true
+        Task {
+            await Task.detached {
+                TerminationDisconnects.wait(for: sessions, milliseconds: 2_200)
+            }.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 private struct ServerToolCommands: Commands {
     @ObservedObject var tabs: ServerTabs
     @Environment(\.openWindow) private var openWindow

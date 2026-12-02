@@ -91,6 +91,12 @@ struct MobileChatNotification: Codable {
 @MainActor
 final class MobileNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
     @Published private(set) var openedChat: MobileChatNotification?
+    weak var tabs: ServerTabs?
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        guard let sessions = tabs?.requestTerminationDisconnects() else { return }
+        TerminationDisconnects.wait(for: sessions, milliseconds: 250)
+    }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
