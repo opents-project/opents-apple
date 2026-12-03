@@ -10,6 +10,7 @@ struct TalkGroupHistoryEntry: Codable, Identifiable {
     let notPlayedLive: Bool
     let pcm: Data
     var senderUID: String? = nil
+    var sourceServerKey: String? = nil
 
     static let rate = 16_000
     var seconds: Int { max(1, (pcm.count / 2 + Self.rate - 1) / Self.rate) }
@@ -63,8 +64,21 @@ struct SavedTalkGroupEntry: Codable, Identifiable {
     let pcmBytes: Int
     let peaks: [Double]
     let senderUID: String?
+    let sourceServerKey: String?
 
     var seconds: Int { max(1, (pcmBytes / 2 + TalkGroupHistoryEntry.rate - 1) / TalkGroupHistoryEntry.rate) }
+
+    func displayTargets(singleServer: (key: String, name: String)?) -> String {
+        guard let singleServer, targets.count == 1, let target = targets.first else {
+            return targets.joined(separator: " · ")
+        }
+        if outgoing {
+            let prefix = singleServer.name + ": "
+            return target.hasPrefix(prefix) ? String(target.dropFirst(prefix.count)) : target
+        }
+        let matches = sourceServerKey.map { $0 == singleServer.key } ?? (target == singleServer.name)
+        return matches ? "" : target
+    }
 
     init(_ entry: TalkGroupHistoryEntry) {
         id = entry.id
@@ -75,6 +89,7 @@ struct SavedTalkGroupEntry: Codable, Identifiable {
         notPlayedLive = entry.notPlayedLive
         pcmBytes = entry.pcm.count
         peaks = entry.peaks
+        sourceServerKey = entry.sourceServerKey
         senderUID = entry.senderUID
     }
 }
@@ -86,12 +101,14 @@ final class TalkGroupHistory: ObservableObject {
     static let limits = [250_000_000, 500_000_000, defaultLimit, 2_000_000_000, 5_000_000_000]
     private static let limitKey = "talkGroupHistory.maximumBytes.v1"
     private static let filteredSendersKey = "talkGroupHistory.filteredSenders.v1"
+    private static let hideOwnTransmissionsKey = "talkGroupHistory.hideOwnTransmissions.v1"
     @Published private(set) var entries: [SavedTalkGroupEntry] = []
     @Published private(set) var playing: UUID?
     @Published private(set) var saveFailed = false
     @Published private(set) var limit: Int
     @Published private(set) var revision = UUID()
     @Published private(set) var filteredSenders: [String: String]
+    @Published private(set) var showsOwnTransmissions: Bool
     private let directory: URL
     private let preferences: UserDefaults
     private var player: AVAudioPlayer?
@@ -101,12 +118,21 @@ final class TalkGroupHistory: ObservableObject {
     private var audioDirectory: URL { directory.appending(path: "Clips") }
     private let manager = FileManager.default
 
+    var isFiltered: Bool { !showsOwnTransmissions || !filteredSenders.isEmpty }
+
     var visibleEntries: [SavedTalkGroupEntry] {
-        guard !filteredSenders.isEmpty else { return entries }
-        return entries.filter { entry in
-            guard !entry.outgoing, let uid = entry.senderUID else { return true }
-            return filteredSenders[uid] == nil
-        }
+        isFiltered ? entries.filter(isVisible) : entries
+    }
+
+    private func isVisible(_ entry: SavedTalkGroupEntry) -> Bool {
+        if entry.outgoing { return showsOwnTransmissions }
+        guard let uid = entry.senderUID else { return true }
+        return filteredSenders[uid] == nil
+    }
+
+    private func stopIfHidden() {
+        guard let playing, let entry = entries.first(where: { $0.id == playing }), !isVisible(entry) else { return }
+        stop()
     }
 
     var usedBytes: Int { entries.reduce(0) { $0 + $1.pcmBytes } }
@@ -115,6 +141,7 @@ final class TalkGroupHistory: ObservableObject {
          preferences: UserDefaults = .standard) {
         self.directory = directory
         self.preferences = preferences
+        showsOwnTransmissions = !preferences.bool(forKey: Self.hideOwnTransmissionsKey)
         filteredSenders = (preferences.dictionary(forKey: Self.filteredSendersKey) as? [String: String] ?? [:])
             .filter { !$0.key.isEmpty }
         let saved = preferences.integer(forKey: Self.limitKey)
@@ -136,9 +163,24 @@ final class TalkGroupHistory: ObservableObject {
         guard !uid.isEmpty, (filteredSenders[uid] == nil) != included else { return }
         var updated = filteredSenders
         updated[uid] = included ? nil : name
-        if !included, let playing, entries.first(where: { $0.id == playing })?.senderUID == uid { stop() }
         filteredSenders = updated
+        stopIfHidden()
         preferences.set(updated, forKey: Self.filteredSendersKey)
+    }
+
+    func setShowsOwnTransmissions(_ visible: Bool) {
+        guard showsOwnTransmissions != visible else { return }
+        showsOwnTransmissions = visible
+        stopIfHidden()
+        preferences.set(!visible, forKey: Self.hideOwnTransmissionsKey)
+    }
+
+    func clearFilters() {
+        if !filteredSenders.isEmpty {
+            filteredSenders = [:]
+            preferences.removeObject(forKey: Self.filteredSendersKey)
+        }
+        setShowsOwnTransmissions(true)
     }
 
     func append(_ additions: [TalkGroupHistoryEntry], revision: UUID? = nil) {
@@ -230,6 +272,7 @@ final class TalkGroupHistory: ObservableObject {
     }
 
     func play(_ entry: SavedTalkGroupEntry) {
+        guard isVisible(entry) else { return }
         if playing == entry.id { stop(); return }
         stop()
         guard let pcm = try? Data(contentsOf: url(for: entry.id)), pcm.count == entry.pcmBytes,
@@ -253,40 +296,71 @@ final class TalkGroupHistory: ObservableObject {
         playing = nil
     }
 
-    func collect(from voice: Voice, server: String, finish: Bool = false) {
+    func collect(from voice: Voice, server: String, serverKey: String?, finish: Bool = false) {
         let clips = voice.takeTalkHistory(finish: finish)
         append(clips.map {
             TalkGroupHistoryEntry(timestamp: Date(timeIntervalSince1970: Double($0.timestampMs) / 1000),
                                   outgoing: false, title: $0.sender, targets: [server], notPlayedLive: $0.notPlayedLive,
-                                  pcm: TalkGroupHistoryEntry.pack($0.pcm), senderUID: $0.senderUid.isEmpty ? nil : $0.senderUid)
+                                  pcm: TalkGroupHistoryEntry.pack($0.pcm), senderUID: $0.senderUid.isEmpty ? nil : $0.senderUid,
+                                  sourceServerKey: serverKey)
         })
     }
 }
 
-struct TalkGroupHistoryView: View {
+struct TalkGroupHistoryView<ChannelActions: View>: View {
     @ObservedObject var tabs: ServerTabs
-    var onPresentFilters: () -> Void = {}
+    let onPresentFilters: () -> Void
+    let channelActions: ChannelActions
     @ObservedObject private var history = TalkGroupHistory.shared
     @State private var confirmingClear = false
     @State private var showingSenders = false
+    @State private var senderSearch = ""
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    #endif
+
+    init(tabs: ServerTabs, onPresentFilters: @escaping () -> Void = {},
+         @ViewBuilder channelActions: () -> ChannelActions = { EmptyView() }) {
+        self.tabs = tabs
+        self.onPresentFilters = onPresentFilters
+        self.channelActions = channelActions()
+    }
+
+    private var compact: Bool {
+        #if os(iOS)
+        widthClass == .compact
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("Talk History").font(.headline)
-                Spacer()
+        VStack(spacing: compact ? 5 : 8) {
+            HStack(spacing: compact ? 2 : nil) {
+                Text("Talk History")
+                    .font(.headline)
+                    .lineLimit(compact ? 1 : nil)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: compact ? 2 : nil)
+                channelActions
                 Button {
                     onPresentFilters()
+                    senderSearch = ""
                     showingSenders = true
                 } label: {
-                    Label("Filter Talk Senders", systemImage: history.filteredSenders.isEmpty
-                          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    headerActionLabel("Filter Talk Senders", icon: history.isFiltered
+                                      ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
-                .labelStyle(.iconOnly)
-                Button("Clear History", systemImage: "trash") { confirmingClear = true }
-                    .labelStyle(.iconOnly).disabled(history.entries.isEmpty)
+                .accessibilityAddTraits(history.isFiltered ? .isSelected : [])
+                Button {
+                    confirmingClear = true
+                } label: {
+                    headerActionLabel("Clear History", icon: "trash")
+                }
+                .disabled(history.entries.isEmpty)
             }
             if history.saveFailed { Text("Could not save local talk history").foregroundStyle(.orange) }
+            let singleServer = onlyConnectedServer
             let entries = history.visibleEntries
             if entries.isEmpty {
                 Text(history.entries.isEmpty ? "No Talk History" : "No Talks Match the Sender Filter")
@@ -297,8 +371,13 @@ struct TalkGroupHistoryView: View {
             } else {
                 ScrollViewReader { scroll in
                     ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(entries) { entry in bubble(entry) }
+                        LazyVStack(spacing: compact ? 7 : 10) {
+                            ForEach(entries) { entry in
+                                TalkHistoryRow(entry: entry, destinations: entry.displayTargets(singleServer: singleServer),
+                                               isPlaying: history.playing == entry.id, compact: compact) {
+                                    history.play(entry)
+                                }
+                            }
                             Color.clear.frame(height: 1).id("talk-history-bottom")
                         }
                         .padding(.horizontal, 4)
@@ -319,22 +398,33 @@ struct TalkGroupHistoryView: View {
         .sheet(isPresented: $showingSenders) {
             NavigationStack {
                 Form {
-                    let candidates = senders
+                    Section {
+                        filterRow(included: history.showsOwnTransmissions, action: {
+                            history.setShowsOwnTransmissions(!history.showsOwnTransmissions)
+                        }) {
+                            Text("Yourself")
+                        }
+                    } footer: {
+                        Text("Your sent voice messages remain saved when hidden.")
+                    }
+                    let query = senderSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let candidates = senders.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
                     if candidates.isEmpty {
-                        Text("No Talk Senders Yet").foregroundStyle(.secondary)
+                        Text(query.isEmpty ? "No Talk Senders Yet" : "No Matching Talk Senders")
+                            .foregroundStyle(.secondary)
                     } else {
                         Section {
                             ForEach(candidates) { sender in
-                                Toggle(isOn: Binding {
-                                    history.filteredSenders[sender.id] == nil
-                                } set: { included in
-                                    history.setSender(sender.id, name: sender.name, included: included)
+                                let included = history.filteredSenders[sender.id] == nil
+                                filterRow(included: included, action: {
+                                    history.setSender(sender.id, name: sender.name, included: !included)
                                 }) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(verbatim: sender.name)
                                         if !sender.servers.isEmpty {
                                             Text(verbatim: sender.servers.joined(separator: " · "))
                                                 .font(.caption).foregroundStyle(.secondary)
+                                                .lineLimit(1)
                                         }
                                     }
                                 }
@@ -345,8 +435,19 @@ struct TalkGroupHistoryView: View {
                     }
                 }
                 .formStyle(.grouped)
+                #if os(iOS)
+                .searchable(text: $senderSearch, placement: .navigationBarDrawer(displayMode: .always),
+                            prompt: "Find a Talk Sender")
+                .navigationBarTitleDisplayMode(.inline)
+                #else
+                .searchable(text: $senderSearch, prompt: "Find a Talk Sender")
+                #endif
                 .navigationTitle("Filter Talk Senders")
                 .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Clear Filters", action: history.clearFilters)
+                            .disabled(!history.isFiltered)
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { showingSenders = false }
                     }
@@ -357,6 +458,33 @@ struct TalkGroupHistoryView: View {
             }
         }
         .onDisappear { history.stop() }
+    }
+
+    private func headerActionLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .labelStyle(.iconOnly)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
+    }
+
+    private func filterRow<Label: View>(included: Bool, action: @escaping () -> Void,
+                                        @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action) {
+            HStack {
+                label()
+                Spacer(minLength: 8)
+                if included {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(included ? .isSelected : [])
     }
 
     private struct Sender: Identifiable {
@@ -392,31 +520,44 @@ struct TalkGroupHistoryView: View {
             }
     }
 
-    private func bubble(_ entry: SavedTalkGroupEntry) -> some View {
-        TalkHistoryRow(entry: entry, isPlaying: history.playing == entry.id) {
-            history.play(entry)
-        }
+    private var onlyConnectedServer: (key: String, name: String)? {
+        let models = tabs.entries.map(\.model).filter { $0.connectedSession != nil }
+        guard let first = models.first, let key = first.channelTreeServerKey,
+              models.allSatisfy({ $0.channelTreeServerKey == key }) else { return nil }
+        return (key, first.server)
     }
 }
 
 private struct TalkHistoryRow: View {
     let entry: SavedTalkGroupEntry
+    let destinations: String
     let isPlaying: Bool
+    let compact: Bool
     let play: () -> Void
     @State private var expanded = false
 
     private var alignment: HorizontalAlignment { entry.outgoing ? .trailing : .leading }
     private var tint: Color { entry.outgoing ? .accentColor : .secondary }
-    private var destinations: String { entry.targets.joined(separator: " · ") }
+
+    private var timestamp: Text {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(entry.timestamp) {
+            return Text(entry.timestamp, style: .time)
+        }
+        let dateAndTime = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
+        let format = calendar.isDate(entry.timestamp, equalTo: .now, toGranularity: .year)
+            ? dateAndTime : dateAndTime.year()
+        return Text(entry.timestamp, format: format)
+    }
 
     var body: some View {
-        VStack(alignment: alignment, spacing: 4) {
+        VStack(alignment: alignment, spacing: compact ? 2 : 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: entry.title)
-                    .font(.callout.weight(.semibold))
+                    .font((compact ? Font.caption : .callout).weight(.semibold))
                     .lineLimit(1)
-                Text(entry.timestamp, style: .time)
-                    .font(.caption).foregroundStyle(.secondary)
+                timestamp
+                    .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                     .fixedSize()
             }
             Button(action: play) {
@@ -427,10 +568,10 @@ private struct TalkHistoryRow: View {
                     HStack(spacing: 2) {
                         ForEach(entry.peaks.indices, id: \.self) { index in
                             Capsule()
-                                .frame(height: 2 + sqrt(entry.peaks[index]) * 22)
+                                .frame(height: 2 + sqrt(entry.peaks[index]) * (compact ? 17 : 22))
                         }
                     }
-                    .frame(height: 25)
+                    .frame(height: compact ? 21 : 25)
                     .foregroundStyle(tint)
                     .accessibilityHidden(true)
                     Text("\(entry.seconds)s").font(.callout.monospacedDigit())
@@ -444,33 +585,47 @@ private struct TalkHistoryRow: View {
             .accessibilityLabel(isPlaying ? "Stop playback" : "Play voice message")
             .accessibilityValue(Text("\(entry.seconds) seconds"))
             if !destinations.isEmpty {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if entry.targets.count > 1 {
+                    destinationDisclosure
+                } else {
+                    ViewThatFits(in: .horizontal) {
                         Text(verbatim: destinations)
-                            .lineLimit(expanded ? nil : 1)
-                            .truncationMode(.middle)
-                            .multilineTextAlignment(entry.outgoing ? .trailing : .leading)
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .imageScale(.small)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        destinationDisclosure
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(Text(verbatim: destinations))
-                .accessibilityLabel(Text("Targets"))
-                .accessibilityValue(Text(verbatim: destinations))
             }
             if entry.notPlayedLive {
                 Text("Not played live").font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: 222, alignment: entry.outgoing ? .trailing : .leading)
-        .padding(entry.outgoing ? .leading : .trailing, 24)
+        .padding(entry.outgoing ? .leading : .trailing, compact ? 14 : 24)
         .frame(maxWidth: .infinity, alignment: entry.outgoing ? .trailing : .leading)
+    }
+
+    private var destinationDisclosure: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(verbatim: destinations)
+                    .lineLimit(expanded ? nil : 1)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(entry.outgoing ? .trailing : .leading)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .imageScale(.small)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .help(Text(verbatim: destinations))
+        .accessibilityLabel(Text("Targets"))
+        .accessibilityValue(Text(verbatim: destinations))
     }
 }
 

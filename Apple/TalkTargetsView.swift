@@ -71,45 +71,56 @@ struct AvailableTalkTargets {
     }
 }
 
+struct TalkTargetRoute: Identifiable {
+    let id: TalkGroup.Address
+    let model: ServerModel
+    let serverName: String
+}
+
 struct TalkTargetsView: View {
-    @Binding var selection: TalkTargetSelection
-    @ObservedObject var model: ServerModel
-    @State private var serverDirectory: [UInt64: String] = [:]
-    @State private var channelDirectory: [UInt64: String] = [:]
-    @Environment(\.dismiss) private var dismiss
+    let routes: [TalkTargetRoute]
+    @Binding var destinations: [TalkGroup.Destination]
+    @State private var draft: [TalkGroup.Destination]
     @State private var search = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(routes: [TalkTargetRoute], destinations: Binding<[TalkGroup.Destination]>) {
+        self.routes = routes
+        _destinations = destinations
+        _draft = State(initialValue: destinations.wrappedValue)
+    }
 
     var body: some View {
         NavigationStack {
-            let visible = AvailableTalkTargets(model.channels)
             List {
-                Section("Members") { choices($selection.members, visible.members) }
-                Section("TS Channels") { choices($selection.channels, visible.channels) }
-                Section("Server groups") { choices($selection.serverGroups, serverDirectory.merging(visible.serverGroups) { _, latest in latest }) }
-                Section("Channel groups") { choices($selection.channelGroups, channelDirectory.merging(visible.channelGroups) { _, latest in latest }) }
+                ForEach(routes) { route in
+                    TalkRouteChoices(address: route.id, model: route.model, selection: selection(for: route),
+                                     heading: routes.count > 1 ? heading(for: route) : nil, search: search)
+                }
+                if routes.isEmpty {
+                    Text("Connect to a server to add targets.").foregroundStyle(.secondary)
+                }
+                if search.isEmpty && draft.contains(where: { entry in routes.contains { $0.id == entry.address } }) {
+                    Section {
+                        Button("Clear selection") {
+                            let visibleRoutes = Set(routes.map(\.id))
+                            draft.removeAll { visibleRoutes.contains($0.address) }
+                        }
+                    }
+                }
             }
             .searchable(text: $search, prompt: "Find a target")
-            .navigationTitle("Targets")
-            .task(id: model.generation) {
-                serverDirectory = [:]
-                channelDirectory = [:]
-                guard let session = model.connectedSession else { return }
-                let generation = model.generation
-                for kind in [GroupKind.server, .channel] {
-                    let result = await session.listPermissionDirectoryGroups(kind: kind, generation: generation)
-                    guard !Task.isCancelled, model.generation == generation, model.connectedSession === session else { return }
-                    guard result.error == nil else { continue }
-                    let names = Dictionary(result.groups.map { ($0.id, $0.name) }, uniquingKeysWith: { _, current in current })
-                    if kind == .server { serverDirectory = names } else { channelDirectory = names }
-                }
-            }
+            .navigationTitle("Add Targets")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear selection") { selection = .init(nil) }
-                        .disabled(selection.count == 0)
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        destinations = draft
+                        dismiss()
+                    }
                 }
             }
         }
@@ -118,42 +129,125 @@ struct TalkTargetsView: View {
         #endif
     }
 
-    private func choices<Key: Hashable>(_ selected: Binding<[Key: String]>, _ available: [Key: String]) -> some View {
-        let items = selected.wrappedValue.merging(available) { _, current in current }
-        return ForEach(matching(items), id: \.key) { item in
-            targetRow(name: item.value, selected: selected.wrappedValue[item.key] != nil,
-                      available: available[item.key] != nil) {
-                Self.toggle(item.key, name: item.value, in: &selected.wrappedValue)
+    private func heading(for route: TalkTargetRoute) -> String {
+        let sameName = routes.filter { $0.serverName == route.serverName }
+        guard sameName.count > 1 else { return route.serverName }
+        let nickname = route.model.nickname
+        let sameNickname = sameName.filter { $0.model.nickname == nickname }
+        let title = route.serverName + " · " + nickname
+        if sameNickname.count > 1, let index = sameNickname.firstIndex(where: { $0.id == route.id }) {
+            return title + " · " + String(index + 1)
+        }
+        return title
+    }
+
+    private func selection(for route: TalkTargetRoute) -> Binding<TalkTargetSelection> {
+        Binding {
+            TalkTargetSelection(draft.first { $0.address == route.id })
+        } set: { selected in
+            let entry = TalkGroup.Destination(address: route.id, serverName: route.serverName,
+                                              members: selected.members, channels: selected.channels,
+                                              serverGroups: selected.serverGroups, channelGroups: selected.channelGroups)
+            if let index = draft.firstIndex(where: { $0.address == route.id }) {
+                if entry.hasTargets { draft[index] = entry }
+                else { draft.remove(at: index) }
+            } else if entry.hasTargets {
+                draft.append(entry)
+            }
+        }
+    }
+}
+
+private struct TalkRouteChoices: View {
+    let address: TalkGroup.Address
+
+    private struct ChoiceID<Key: Hashable>: Hashable {
+        let route: TalkGroup.Address
+        let kind: WritableKeyPath<TalkTargetSelection, [Key: String]>
+        let key: Key
+    }
+
+    private struct Choice<Key: Hashable>: Identifiable {
+        let id: ChoiceID<Key>
+        let name: String
+        let available: Bool
+    }
+
+    @ObservedObject var model: ServerModel
+    @Binding var selection: TalkTargetSelection
+    let heading: String?
+    let search: String
+    @State private var serverDirectory: [UInt64: String] = [:]
+    @State private var channelDirectory: [UInt64: String] = [:]
+
+    var body: some View {
+        let visible = AvailableTalkTargets(model.channels)
+        let members = matches(\.members, visible.members)
+        let channels = matches(\.channels, visible.channels)
+        let serverGroups = matches(\.serverGroups, serverDirectory.merging(visible.serverGroups) { _, latest in latest })
+        let channelGroups = matches(\.channelGroups, channelDirectory.merging(visible.channelGroups) { _, latest in latest })
+        Section {
+            choices("Members", members)
+            choices("TS Channels", channels)
+            choices("Server groups", serverGroups)
+            choices("Channel groups", channelGroups)
+        } header: {
+            if let heading, !members.isEmpty || !channels.isEmpty || !serverGroups.isEmpty || !channelGroups.isEmpty {
+                Text(verbatim: heading).textCase(nil)
+            }
+        }
+        .task(id: model.generation) {
+            serverDirectory = [:]
+            channelDirectory = [:]
+            guard let session = model.connectedSession else { return }
+            let generation = model.generation
+            for kind in [GroupKind.server, .channel] {
+                let result = await session.listPermissionDirectoryGroups(kind: kind, generation: generation)
+                guard !Task.isCancelled, model.generation == generation, model.connectedSession === session else { return }
+                guard result.error == nil else { continue }
+                let names = Dictionary(result.groups.map { ($0.id, $0.name) }, uniquingKeysWith: { _, current in current })
+                if kind == .server { serverDirectory = names } else { channelDirectory = names }
             }
         }
     }
 
-    private func matching<Key: Hashable>(_ items: [Key: String]) -> [(key: Key, value: String)] {
-        items.filter { search.isEmpty || $0.value.localizedStandardContains(search) }
-            .sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+    private func matches<Key: Hashable>(_ kind: WritableKeyPath<TalkTargetSelection, [Key: String]>,
+                                        _ available: [Key: String]) -> [Choice<Key>] {
+        let items = selection[keyPath: kind].merging(available) { _, current in current }
+        let matchesRoute = heading?.localizedStandardContains(search) == true
+        return items.compactMap { key, name in
+            guard search.isEmpty || matchesRoute || name.localizedStandardContains(search) else { return nil }
+            return Choice(id: ChoiceID(route: address, kind: kind, key: key), name: name, available: available[key] != nil)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private func targetRow(name: String, selected: Bool, available: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(verbatim: name)
-                Spacer()
-                if !available {
-                    Text("Unavailable").font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder private func choices<Key: Hashable>(_ title: LocalizedStringKey, _ matches: [Choice<Key>]) -> some View {
+        if !matches.isEmpty {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(matches) { item in
+                let kind = item.id.kind
+                let key = item.id.key
+                let isSelected = selection[keyPath: kind][key] != nil
+                Button {
+                    if selection[keyPath: kind].removeValue(forKey: key) == nil {
+                        selection[keyPath: kind][key] = item.name
+                    }
+                } label: {
+                    HStack {
+                        Text(verbatim: item.name)
+                        Spacer()
+                        if !item.available {
+                            Text("Unavailable").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .disabled(!isSelected && (!item.available || selection.count >= TalkTargetSelection.maximumCount))
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .disabled(!selected && (!available || selection.count >= TalkTargetSelection.maximumCount))
-    }
-
-    private static func toggle<Key: Hashable>(_ key: Key, name: String, in items: inout [Key: String]) {
-        if items.removeValue(forKey: key) == nil {
-            items[key] = name
         }
     }
 }

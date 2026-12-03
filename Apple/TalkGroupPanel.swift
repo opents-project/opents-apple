@@ -62,7 +62,8 @@ struct TalkGroupPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }).frame(minHeight: 160, maxHeight: .infinity)
+            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { channelActions }
+                .frame(minHeight: 160, maxHeight: .infinity)
             Divider()
             if let sourceFailure {
                 Label(sourceFailure, systemImage: "exclamationmark.triangle")
@@ -124,6 +125,43 @@ struct TalkGroupPanel: View {
         .disabled(held != nil)
     }
 
+    @ViewBuilder private var channelActions: some View {
+        #if os(iOS)
+        if !groups.isEmpty {
+            Button { editing = TalkGroup(name: "") } label: {
+                channelActionLabel("New Intercom Channel", icon: "plus")
+            }
+            .disabled(held != nil)
+            if let only = groups.first, groups.count == 1 {
+                Button { editing = only } label: {
+                    channelActionLabel("Edit Intercom Channel", icon: "pencil")
+                }
+                .disabled(held != nil)
+            } else {
+                Menu {
+                    ForEach(groups) { group in
+                        Button { editing = group } label: { Text(verbatim: group.name) }
+                    }
+                } label: {
+                    channelActionLabel("Edit Intercom Channel", icon: "pencil")
+                }
+                .disabled(held != nil)
+            }
+        }
+        #else
+        EmptyView()
+        #endif
+    }
+
+    #if os(iOS)
+    private func channelActionLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .labelStyle(.iconOnly)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+    #endif
+
     private var pads: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
             ForEach(groups) { group in
@@ -140,6 +178,7 @@ struct TalkGroupPanel: View {
                         if held == nil { editing = group }
                     }
             }
+            #if os(macOS)
             Button {
                 editing = TalkGroup(name: "")
             } label: {
@@ -155,18 +194,6 @@ struct TalkGroupPanel: View {
                     .strokeBorder(.separator)
                     .allowsHitTesting(false)
             }
-            .disabled(held != nil)
-            #if os(iOS)
-            Menu {
-                ForEach(groups) { group in
-                    Button { editing = group } label: { Text(verbatim: group.name) }
-                }
-            } label: {
-                Label("Edit Intercom Channel", systemImage: "pencil")
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .font(.callout)
             .disabled(held != nil)
             #endif
         }
@@ -309,7 +336,7 @@ private struct TalkGroupEditor: View {
     let save: (TalkGroup) -> Void
     let remove: (UUID) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var choosing: ServerTabs.Tab?
+    @State private var choosing = false
     @State private var confirmsRemoval = false
 
     private var connections: [ServerTabs.Tab] {
@@ -317,6 +344,88 @@ private struct TalkGroupEditor: View {
     }
 
     var body: some View {
+        editor
+        .confirmationDialog("Delete this intercom channel?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+            Button("Delete Intercom Channel", role: .destructive) { remove(group.id) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $choosing) {
+            TalkTargetsView(routes: targetRoutes, destinations: $group.destinations)
+        }
+    }
+
+    private var targetRoutes: [TalkTargetRoute] {
+        var seen = Set<TalkGroup.Address>()
+        let routes = connections.compactMap { tab -> TalkTargetRoute? in
+            guard let address = talkGroupAddress(tab.model), seen.insert(address).inserted else { return nil }
+            return TalkTargetRoute(id: address, model: tab.model, serverName: tabs.label(for: tab).title)
+        }
+        return routes.sorted {
+            if $0.serverName != $1.serverName { return $0.serverName.localizedStandardCompare($1.serverName) == .orderedAscending }
+            if $0.id.server != $1.id.server { return $0.id.server < $1.id.server }
+            return $0.model.nickname.localizedStandardCompare($1.model.nickname) == .orderedAscending
+        }
+    }
+
+    private var canSave: Bool {
+        !group.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            group.destinations.contains(where: \.hasTargets)
+    }
+
+    private func saveDraft() {
+        group.name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        save(group)
+    }
+
+    private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
+        let label = tabs.label(for: tab)
+        return label.subtitle.map { label.title + " · " + $0 } ?? label.title
+    }
+
+    private var addTargets: some View {
+        Button("Add Targets", systemImage: "plus") { choosing = true }
+            .disabled(connections.isEmpty)
+    }
+
+    @ViewBuilder private var editor: some View {
+        #if os(iOS)
+        NavigationStack {
+            Form {
+                Section("Intercom Channel Name") {
+                    TextField("Intercom Channel Name", text: $group.name)
+                        .submitLabel(.done)
+                }
+                Section {
+                    addTargets
+                } header: {
+                    Text("Targets")
+                } footer: {
+                    if connections.isEmpty { Text("Connect to a server to add targets.") }
+                }
+                ForEach(group.destinations) { destination in
+                    Section {
+                        destinationRows(destination)
+                    } header: {
+                        let tab = connections.first { talkGroupAddress($0.model) == destination.address }
+                        Text(verbatim: tab.map(connectionTitle) ?? destination.serverName)
+                    }
+                }
+                if !isNew {
+                    Section {
+                        Button("Delete Intercom Channel", role: .destructive) { confirmsRemoval = true }
+                    }
+                }
+            }
+            .navigationTitle(isNew ? "New Intercom Channel" : "Edit Intercom Channel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: saveDraft).disabled(!canSave)
+                }
+            }
+        }
+        #else
         VStack(alignment: .leading, spacing: 14) {
             Text(isNew ? "New Intercom Channel" : "Edit Intercom Channel").font(.title2.weight(.semibold))
             HStack(spacing: 12) {
@@ -337,15 +446,7 @@ private struct TalkGroupEditor: View {
                     }
                     .frame(minHeight: 80, maxHeight: 260)
                 }
-                Menu {
-                    ForEach(connections) { tab in
-                        let label = tabs.label(for: tab)
-                        Button(label.subtitle.map { label.title + " · " + $0 } ?? label.title) { choosing = tab }
-                    }
-                } label: {
-                    Label("Add Targets", systemImage: "plus")
-                }
-                .disabled(connections.isEmpty)
+                addTargets
                 if connections.isEmpty {
                     Text("Connect to a server to add targets.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -357,62 +458,41 @@ private struct TalkGroupEditor: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button(isNew ? "Create Intercom Channel" : "Done") {
-                    group.name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    save(group)
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(group.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || !group.destinations.contains(where: \.hasTargets))
+                Button(isNew ? "Create Intercom Channel" : "Done", action: saveDraft)
+                    .keyboardShortcut(.defaultAction).disabled(!canSave)
             }
         }
         .padding(18)
-        #if os(macOS)
         .frame(minWidth: 460, idealWidth: 490)
         #endif
-        .confirmationDialog("Delete this intercom channel?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
-            Button("Delete Intercom Channel", role: .destructive) { remove(group.id) }
-            Button("Cancel", role: .cancel) {}
-        }
-        .sheet(item: $choosing) { tab in
-            if let address = talkGroupAddress(tab.model) {
-                TalkTargetsView(selection: Binding {
-                    let existing = group.destinations.first { $0.address == address }
-                    return TalkTargetSelection(existing)
-                } set: { selection in
-                    let destination = TalkGroup.Destination(address: address, serverName: tabs.label(for: tab).title,
-                                                            members: selection.members, channels: selection.channels,
-                                                            serverGroups: selection.serverGroups, channelGroups: selection.channelGroups)
-                    if let index = group.destinations.firstIndex(where: { $0.id == address }) {
-                        if destination.hasTargets { group.destinations[index] = destination }
-                        else { group.destinations.remove(at: index) }
-                    } else if destination.hasTargets { group.destinations.append(destination) }
-                }, model: tab.model)
-            }
-        }
     }
 
     private func destinationSection(_ destination: TalkGroup.Destination) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: destination.serverName).font(.callout.weight(.semibold))
-            ForEach(destination.members.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
-                targetRow(entry.value, icon: "person") {
-                    let _ = editDestination(destination.id) { $0.members.removeValue(forKey: entry.key) }
-                }
+            destinationRows(destination)
+        }
+    }
+
+    @ViewBuilder private func destinationRows(_ destination: TalkGroup.Destination) -> some View {
+        ForEach(destination.members.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
+            targetRow(entry.value, icon: "person") {
+                let _ = editDestination(destination.id) { $0.members.removeValue(forKey: entry.key) }
             }
-            ForEach(destination.channels.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
-                targetRow(entry.value, icon: "bubble") {
-                    let _ = editDestination(destination.id) { $0.channels.removeValue(forKey: entry.key) }
-                }
+        }
+        ForEach(destination.channels.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
+            targetRow(entry.value, icon: "bubble") {
+                let _ = editDestination(destination.id) { $0.channels.removeValue(forKey: entry.key) }
             }
-            ForEach((destination.serverGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
-                targetRow(entry.value, icon: "person.3") {
-                    editDestination(destination.id) { $0.serverGroups?.removeValue(forKey: entry.key) }
-                }
+        }
+        ForEach((destination.serverGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
+            targetRow(entry.value, icon: "person.3") {
+                editDestination(destination.id) { $0.serverGroups?.removeValue(forKey: entry.key) }
             }
-            ForEach((destination.channelGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
-                targetRow(entry.value, icon: "person.2") {
-                    editDestination(destination.id) { $0.channelGroups?.removeValue(forKey: entry.key) }
-                }
+        }
+        ForEach((destination.channelGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
+            targetRow(entry.value, icon: "person.2") {
+                editDestination(destination.id) { $0.channelGroups?.removeValue(forKey: entry.key) }
             }
         }
     }
@@ -421,11 +501,19 @@ private struct TalkGroupEditor: View {
         HStack {
             Label { Text(verbatim: name) } icon: { Image(systemName: icon).foregroundStyle(.secondary) }
             Spacer(minLength: 8)
-            Button("Remove Target", systemImage: "minus.circle", action: remove)
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
+            Button(action: remove) {
+                Image(systemName: "minus.circle")
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+            }
+                .buttonStyle(.borderless)
                 .help(Text("Remove Target"))
                 .accessibilityLabel(Text("Remove Target: \(name)"))
-        }.padding(.leading, 8)
+        }
+        #if os(macOS)
+        .padding(.leading, 8)
+        #endif
     }
 
     @discardableResult

@@ -253,7 +253,7 @@ final class ServerModel: ObservableObject {
                     if let self, let voice = self.audio.voice,
                        update.audioGeneration != previous?.audioGeneration
                         || (update.reconnecting && previous?.reconnecting != true) {
-                        self.talkHistory.collect(from: voice, server: self.server, finish: true)
+                        self.talkHistory.collect(from: voice, server: self.server, serverKey: self.channelTreeServerKey, finish: true)
                     }
                     self?.applySnapshot(update, previous: previous)
                     if update.reconnecting {
@@ -285,7 +285,7 @@ final class ServerModel: ObservableObject {
                 }
                 self?.receiveChat(connection.takeChat())
                 if let self, let voice = self.audio.voice {
-                    self.talkHistory.collect(from: voice, server: self.server)
+                    self.talkHistory.collect(from: voice, server: self.server, serverKey: self.channelTreeServerKey)
                 }
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
@@ -567,7 +567,7 @@ final class ServerModel: ObservableObject {
         if let session {
             receiveChat(session.takeChat(), notify: false)
         }
-        if let voice = audio.voice { talkHistory.collect(from: voice, server: server, finish: true) }
+        if let voice = audio.voice { talkHistory.collect(from: voice, server: server, serverKey: channelTreeServerKey, finish: true) }
         chatAccount = nil
         chatObservation = nil
         chatReading = nil

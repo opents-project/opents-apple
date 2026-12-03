@@ -51,6 +51,56 @@
         }
       }
     },
+    "Yourself": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自己"
+          }
+        }
+      }
+    },
+    "Your sent voice messages remain saved when hidden.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏后仍会保存你发出的对讲语音。"
+          }
+        }
+      }
+    },
+    "Clear Filters": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空筛选"
+          }
+        }
+      }
+    },
+    "No Matching Talk Senders": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的发话人"
+          }
+        }
+      }
+    },
+    "Find a Talk Sender": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索发话人"
+          }
+        }
+      }
+    },
     "Filter Talk Senders": {
       "localizations": {
         "zh-Hans": {
