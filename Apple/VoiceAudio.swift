@@ -182,6 +182,13 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func publishDevices() {
+        #if os(macOS)
+        // Muting an existing Voice Processing I/O route does not require a rebuild.
+        if installedTap, let input = engine?.inputNode, input.isVoiceProcessingEnabled,
+           input.isVoiceProcessingInputMuted != !microphone {
+            input.isVoiceProcessingInputMuted = !microphone
+        }
+        #endif
         resetTalkControls()
         voice?.setDevices(microphone: installedTap, output: player != nil,
                           micMuted: installedTap && !microphone, outputMuted: player != nil && !output)
