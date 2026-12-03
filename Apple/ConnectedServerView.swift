@@ -2609,6 +2609,7 @@ private struct HostMessageDialog: View {
     let prompt: HostMessagePrompt
     let confirm: (Bool) -> Void
     @State private var ignore = false
+    @State private var messageHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -2622,11 +2623,14 @@ private struct HostMessageDialog: View {
                         Text(verbatim: prompt.server).foregroundStyle(.secondary).lineLimit(2)
                     }
                     .layoutPriority(1)
-                    ViewThatFits(in: .vertical) {
-                        message.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { message }
+                    ScrollView {
+                        message
+                            .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                messageHeight = height
+                            }
                     }
-                    .frame(maxHeight: min(320, geometry.size.height * 0.50))
+                    .frame(height: max(1, min(messageHeight, 320, geometry.size.height * 0.50)))
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle("Do not show this message again", isOn: $ignore)
                         HStack {
