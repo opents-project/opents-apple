@@ -193,7 +193,11 @@ private struct AdaptiveConnectionToolbar: ViewModifier {
 
 @ToolbarContentBuilder
 private func mobileConnectionTitle(tabs: ServerTabs) -> some ToolbarContent {
-    if #available(iOS 26.0, *) {
+    if #available(iOS 27.0, *), UIDevice.current.userInterfaceIdiom == .phone {
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
+            .sharedBackgroundVisibility(.hidden)
+            .visibilityPriority(.high)
+    } else if #available(iOS 26.0, *) {
         ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
             .sharedBackgroundVisibility(.hidden)
     } else {
@@ -219,11 +223,22 @@ struct MobileServerConnectionMenu: View {
                     content: connectionPopover,
                 )
                 .frame(width: 44, height: 44)
-            } else if phone && tabs.showsConnectionSwitcher {
-                Button { showingConnections = true } label: {
-                    phoneTriggerLabel
-                }
-                .buttonStyle(.plain)
+            } else if phone && !iconOnly {
+                PhoneConnectionTitleButton(
+                    title: tabs.label(for: selected).title,
+                    menu: tabs.showsConnectionSwitcher ? nil : UIMenu(children: [
+                        UIAction(title: String(localized: "New Connection"), image: UIImage(systemName: "plus"),
+                                 attributes: tabs.connection == nil ? [] : .disabled) { _ in
+                            tabs.requestConnection()
+                        },
+                        UIAction(title: String(localized: "Disconnect"),
+                                 image: UIImage(systemName: "bolt.horizontal.circle"),
+                                 attributes: selected.model.active ? .destructive : [.destructive, .disabled]) { _ in
+                            tabs.disconnect(selected.model)
+                        },
+                    ]),
+                    openSwitcher: { showingConnections = true },
+                )
                 .popover(isPresented: $showingConnections) {
                     connectionPopover
                         .presentationCompactAdaptation(.popover)
@@ -280,17 +295,7 @@ struct MobileServerConnectionMenu: View {
                     Text("Connections")
                 }
             }
-        } label: {
-            if phone && !iconOnly { phoneTriggerLabel }
-            else { triggerLabel }
-        }
-    }
-
-    private var phoneTriggerLabel: some View {
-        triggerLabel
-            .frame(minWidth: 88, maxWidth: 176, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel(Text(verbatim: tabs.label(for: tabs.selected).title))
+        } label: { triggerLabel }
     }
 
     @ViewBuilder private var triggerLabel: some View {
@@ -421,6 +426,56 @@ struct MobileServerConnectionMenu: View {
     private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
         let label = tabs.label(for: tab)
         return label.subtitle.map { "\(label.title) · \($0)" } ?? label.title
+    }
+}
+
+private struct PhoneConnectionTitleButton: UIViewRepresentable {
+    let title: String
+    let menu: UIMenu?
+    let openSwitcher: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .system)
+        button.contentHorizontalAlignment = .leading
+        button.addAction(UIAction { [weak coordinator = context.coordinator] _ in
+            coordinator?.openSwitcher?()
+        }, for: .touchUpInside)
+        button.accessibilityIdentifier = "mobile-connection-switcher"
+        button.accessibilityHint = String(localized: "Connections")
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = title
+        configuration.titleLineBreakMode = .byTruncatingTail
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var attributes = incoming
+            attributes.font = .preferredFont(forTextStyle: .headline)
+            return attributes
+        }
+        configuration.image = UIImage(systemName: "chevron.down",
+                                      withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small))
+        configuration.imagePlacement = .trailing
+        configuration.imagePadding = 5
+        configuration.contentInsets = .zero
+        configuration.baseForegroundColor = .label
+        button.configuration = configuration
+        button.accessibilityLabel = title
+        button.menu = menu
+        button.showsMenuAsPrimaryAction = menu != nil
+        context.coordinator.openSwitcher = menu == nil ? openSwitcher : nil
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        let ideal = min(176, max(88, uiView.intrinsicContentSize.width))
+        return CGSize(width: min(ideal, proposal.width ?? ideal), height: 44)
+    }
+
+    final class Coordinator {
+        var openSwitcher: (() -> Void)?
     }
 }
 
