@@ -8,14 +8,14 @@ enum MacVoicePlaybackVolumeCheck {
     static func main() throws {
         if CommandLine.arguments.count == 2 {
             let store = UserDefaults(suiteName: CommandLine.arguments[1])!
-            precondition(MacVoicePlaybackVolume(store: store).gain == 0.25)
+            precondition(VoicePlaybackVolume(store: store).gain == 0.25)
             return
         }
 
         let suite = "org.opents-project.tests.playbackVolume.\(UUID())"
         let store = UserDefaults(suiteName: suite)!
         defer { store.removePersistentDomain(forName: suite) }
-        let volume = MacVoicePlaybackVolume(store: store)
+        let volume = VoicePlaybackVolume(store: store)
         precondition(volume.gain == 1)
 
         let firstRoute = try OfflinePlayback()

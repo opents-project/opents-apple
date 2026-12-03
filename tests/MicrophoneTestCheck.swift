@@ -88,6 +88,30 @@ enum MicrophoneTestCheck {
         precondition(String(decoding: replay[0..<4], as: UTF8.self) == "RIFF")
         precondition(String(decoding: replay[8..<12], as: UTF8.self) == "WAVE")
 
+        let previewGate = CaptureGate()
+        let previewMeter = LocalInputMeter()
+        let resumedMeter = LocalInputMeter()
+        let previewConverter = AVAudioConverter(from: format, to: format)!
+        let half = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480)!
+        half.frameLength = 480
+        for channel in 0..<2 { half.floatChannelData![channel].update(repeating: 1, count: 480) }
+        previewGate.configure(held: true, threshold: nil)
+        previewGate.consume(half, converter: previewConverter, epoch: 4, send: resumedMeter.measure)
+        previewGate.setPreview(.init(measure: { previewMeter.measure($0) }, conversionFailed: {
+            preconditionFailure("Unexpected preview conversion failure")
+        }))
+        previewGate.consume(half, converter: previewConverter, epoch: 0) { _ in preconditionFailure("Preview transmitted audio") }
+        precondition(previewMeter.level == nil)
+        previewGate.consume(half, converter: previewConverter, epoch: 0) { _ in preconditionFailure("Preview transmitted audio") }
+        precondition(previewMeter.level == 0)
+        previewGate.consume(half, converter: previewConverter, epoch: 0) { _ in preconditionFailure("Preview transmitted audio") }
+        previewGate.setPreview(nil)
+        for channel in 0..<2 { half.floatChannelData![channel].update(repeating: 0.1, count: 480) }
+        previewGate.consume(half, converter: previewConverter, epoch: 5, send: resumedMeter.measure)
+        precondition(resumedMeter.level == nil)
+        previewGate.consume(half, converter: previewConverter, epoch: 5, send: resumedMeter.measure)
+        precondition(abs(resumedMeter.level! + 20) < 0.01)
+
         precondition(CaptureGate.recommendedThreshold(Array(repeating: -55, count: 55) + Array(repeating: -5, count: 5)) == -43)
         precondition(CaptureGate.recommendedThreshold(Array(repeating: -14, count: 100)) == nil)
         precondition(CaptureGate.recommendedThreshold(Array(repeating: -60, count: 10)) == nil)

@@ -1,6 +1,36 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Preferred input unavailable": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首选输入设备不可用"
+          }
+        }
+      }
+    },
+    "Start the microphone test to list available input devices.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始麦克风测试后可查看可用的输入设备。"
+          }
+        }
+      }
+    },
+    "The microphone test is unavailable while audio is busy.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频正在使用，暂时无法测试麦克风。"
+          }
+        }
+      }
+    },
     "Audio Settings": {
       "extractionState": "manual",
       "localizations": {

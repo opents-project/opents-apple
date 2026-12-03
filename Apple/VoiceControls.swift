@@ -159,9 +159,9 @@ struct VoiceControls: View {
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
     @State private var showingRecording = false
+    @State private var showingAudioSettings = false
     #if os(macOS)
     @State private var audioPopover: AudioPopover?
-    @State private var showingAudioSettings = false
     @ObservedObject private var hotKey = TalkHotKey.shared
     private enum AudioPopover: Hashable, Identifiable {
         case talkShortcut, whisperShortcut
@@ -222,6 +222,9 @@ struct VoiceControls: View {
         .onChange(of: reason != nil) { _, unavailable in if unavailable { releaseAccessibleTalk() } }
         .onChange(of: model.currentChannel) { _, _ in releaseAccessibleTalk() }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
+        .sheet(isPresented: $showingAudioSettings) {
+            MicrophoneTestView(settingsAudio: audio, showsAudioSettings: true)
+        }
         .sheet(isPresented: $showingRecording) {
             VoiceRecordingView(audio: audio) {
                 guard let session = model.connectedSession, let channel = model.currentChannel else { return }
@@ -363,8 +366,8 @@ struct VoiceControls: View {
     private var settings: some View {
         Menu {
             VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
-            #if os(macOS)
             Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
+            #if os(macOS)
             Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
             Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
@@ -384,9 +387,6 @@ struct VoiceControls: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help(Text(audio.recordingActive ? "Recording" : "Audio"))
-        .sheet(isPresented: $showingAudioSettings) {
-            MicrophoneTestView(settingsAudio: audio, showsAudioSettings: true)
-        }
         .popover(item: $audioPopover) { item in
             switch item {
             case .talkShortcut: TalkShortcutControl()

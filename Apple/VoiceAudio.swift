@@ -1,8 +1,7 @@
 import AVFoundation
-import SwiftUI
-#if os(macOS)
 import Combine
-#elseif os(iOS)
+import SwiftUI
+#if os(iOS)
 import UIKit
 #endif
 
@@ -37,17 +36,26 @@ final class VoiceAudio: ObservableObject {
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var playbackPump: VoicePlaybackPump?
+    private var playbackVolumeObservation: AnyCancellable?
     private(set) var playbackMeter = PlaybackQueueMeter()
     private var observer: NSObjectProtocol?
     #if os(iOS)
     @Published private(set) var audioInterrupted = false
     @Published private(set) var speakerOverride = false
+    @Published private(set) var microphoneInputModeInUse: MicrophoneInputMode?
     private var sessionObservers: [NSObjectProtocol] = []
     private var audioSessionRevision: UInt64 = 0
     private var interruptedSettings: (mic: Bool, play: Bool)?
     private static let sessionUsers = NSHashTable<VoiceAudio>(options: [.weakMemory, .objectPointerPersonality])
+    static var hasActiveAudioSession: Bool { !sessionUsers.allObjects.isEmpty }
     private var usesAudioSession: Bool { Self.sessionUsers.contains(self) }
     private var lastEngineRecovery: ContinuousClock.Instant?
+    private struct MicrophonePreview {
+        let meter: LocalInputMeter
+        let temporaryInput: Bool
+        let onEvent: @MainActor (MicrophoneTestInputEvent) -> Void
+    }
+    private var microphonePreview: MicrophonePreview?
     private var supportsSpeakerOverride: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     var canToggleSpeaker: Bool {
         supportsSpeakerOverride && tabSelected && usesAudioSession && engine != nil && !audioInterrupted
@@ -190,8 +198,17 @@ final class VoiceAudio: ObservableObject {
         }
         #endif
         resetTalkControls()
+        publishDeviceState()
+    }
+
+    private func publishDeviceState() {
+        #if os(iOS)
+        let captureMuted = !microphone || microphonePreview != nil
+        #else
+        let captureMuted = !microphone
+        #endif
         voice?.setDevices(microphone: installedTap, output: player != nil,
-                          micMuted: installedTap && !microphone, outputMuted: player != nil && !output)
+                          micMuted: installedTap && captureMuted, outputMuted: player != nil && !output)
     }
 
     private var channelAllowsTransmission = true
@@ -246,7 +263,7 @@ final class VoiceAudio: ObservableObject {
 
     private func activateConnectionAudio() {
         #if os(macOS)
-        macMicrophoneInputMode = MacMicrophoneInputMode.saved
+        macMicrophoneInputMode = MicrophoneInputMode.saved
         devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
         deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
@@ -260,6 +277,7 @@ final class VoiceAudio: ObservableObject {
         #if os(macOS)
         deviceMonitor = nil
         #elseif os(iOS)
+        interruptMicrophonePreview()
         audioSessionRevision &+= 1
         sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         sessionObservers.removeAll()
@@ -278,14 +296,14 @@ final class VoiceAudio: ObservableObject {
     #if os(macOS)
     func refreshOtherAudioDucking() {
         guard let engine, microphone else { return }
-        MacAudioDucking.apply(to: engine.inputNode)
+        VoiceProcessingSettings.apply(to: engine.inputNode)
     }
 
-    @Published private(set) var macMicrophoneInputMode = MacMicrophoneInputMode.saved
+    @Published private(set) var macMicrophoneInputMode = MicrophoneInputMode.saved
 
-    func setMacMicrophoneInputMode(_ mode: MacMicrophoneInputMode) {
+    func setMicrophoneInputMode(_ mode: MicrophoneInputMode) {
         guard mode != macMicrophoneInputMode else { return }
-        UserDefaults.standard.set(mode.rawValue, forKey: MacMicrophoneInputMode.key)
+        UserDefaults.standard.set(mode.rawValue, forKey: MicrophoneInputMode.key)
         macMicrophoneInputMode = mode
         // Respect microphone mute; rebuild a live engine without enabling a muted mic.
         if tabSelected, voice != nil { configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput) }
@@ -294,7 +312,6 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
     private var captureRoute: MacVoiceCaptureRoute?
-    private var playbackVolumeObservation: AnyCancellable?
 
     var hasInputRoute: Bool { installedTap }
     var hasOutputRoute: Bool { player != nil }
@@ -317,7 +334,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func handoffAudio(to target: VoiceAudio) {
-        target.macMicrophoneInputMode = MacMicrophoneInputMode.saved
+        target.macMicrophoneInputMode = MicrophoneInputMode.saved
         var targetDevices = MacDeviceSelection(serverKey: target.serverKey)
         let targetMic = target.resumeMicrophone && MicrophoneCapture.isAuthorized
         guard tabSelected, !target.tabSelected, target.engine == nil,
@@ -677,7 +694,7 @@ final class VoiceAudio: ObservableObject {
     private var canTransmit: Bool {
         guard tabSelected, channelAllowsTransmission, microphone, output, voice != nil else { return false }
         #if os(iOS)
-        return !audioInterrupted
+        return !audioInterrupted && microphonePreview == nil
         #else
         return true
         #endif
@@ -705,8 +722,96 @@ final class VoiceAudio: ObservableObject {
     }
 
     #if os(iOS)
+    func refreshMicrophoneInputMode() {
+        guard tabSelected, installedTap, !audioInterrupted else { return }
+        let wasTransmittingContinuously = continuousArmed
+        let keepsPreview = microphonePreview != nil
+        lastEngineRecovery = nil
+        configure(mic: microphone, play: requestedOutput, inputForPreview: keepsPreview, preserveRecording: true)
+        if keepsPreview {
+            if installedTap { continuousArmed = wasTransmittingContinuously }
+            else { interruptMicrophonePreview() }
+        } else if wasTransmittingContinuously {
+            setContinuousTransmission(true)
+        }
+    }
+
+    func refreshPreferredMicrophoneInput() {
+        guard tabSelected, usesAudioSession, installedTap, !audioInterrupted else { return }
+        clearSpeakerOverride()
+        if microphonePreview != nil {
+            refreshMicrophoneInputMode()
+        } else {
+            MicrophoneCapture.applyPreferredInput()
+        }
+    }
+
+    func refreshOtherAudioDucking() {
+        guard tabSelected, installedTap, let engine else { return }
+        VoiceProcessingSettings.apply(to: engine.inputNode)
+    }
+
+    func beginMicrophonePreview(meter: LocalInputMeter,
+                                onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String? {
+        guard tabSelected, voice != nil, !audioInterrupted, installedTap || (!recordingStarting && !recordingActive),
+              microphonePreview == nil else {
+            throw NSError(domain: "OpenTS", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                String(localized: "The microphone test is unavailable while audio is busy.")])
+        }
+        let preview = MicrophonePreview(meter: meter, temporaryInput: !installedTap, onEvent: onEvent)
+        microphonePreview = preview
+        let wasTransmittingContinuously = continuousArmed
+        if installedTap { installMicrophonePreview(preview) }
+        suspendManualCapture()
+        releaseWhisperForConnection()
+        if preview.temporaryInput {
+            configure(mic: microphone, play: requestedOutput, inputForPreview: true)
+            guard installedTap else {
+                microphonePreview = nil
+                throw NSError(domain: "OpenTS", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                    String(localized: "Microphone format unavailable")])
+            }
+        } else {
+            publishDeviceState()
+            continuousArmed = wasTransmittingContinuously
+        }
+        return AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
+    }
+
+    func endMicrophonePreview(meter: LocalInputMeter) {
+        guard let preview = microphonePreview, preview.meter === meter else { return }
+        gate.setPreview(nil)
+        microphonePreview = nil
+        if preview.temporaryInput {
+            configure(mic: microphone, play: requestedOutput)
+        } else {
+            publishDeviceState()
+            updateTransmission()
+        }
+    }
+
+    private func installMicrophonePreview(_ preview: MicrophonePreview) {
+        let previewGate = gate
+        previewGate.setPreview(.init(measure: { [meter = preview.meter] samples in meter.measure(samples) }, conversionFailed: {
+            [weak self, weak meter = preview.meter, weak previewGate] in
+            Task { @MainActor in
+                guard let self, let meter, let previewGate, self.gate === previewGate,
+                      let preview = self.microphonePreview, preview.meter === meter else { return }
+                self.endMicrophonePreview(meter: meter)
+                preview.onEvent(.interrupted)
+            }
+        }))
+    }
+
+    private func interruptMicrophonePreview() {
+        guard let preview = microphonePreview else { return }
+        gate.setPreview(nil)
+        microphonePreview = nil
+        preview.onEvent(.interrupted)
+    }
+
     private func joinAudioSession(mic: Bool, processing: Bool) throws {
-        let alreadyActive = !Self.sessionUsers.allObjects.isEmpty
+        let alreadyActive = Self.hasActiveAudioSession
         // Only the selected connection can change the input category or mode.
         if tabSelected || !alreadyActive {
             try MicrophoneCapture.activateSession(microphone: mic, processing: processing,
@@ -741,6 +846,7 @@ final class VoiceAudio: ObservableObject {
                 if type == AVAudioSession.InterruptionType.began.rawValue {
                     guard self.interruptedSettings == nil else { return }
                     self.interruptedSettings = (self.resumeMicrophone, self.requestedOutput)
+                    self.interruptMicrophonePreview()
                     Self.sessionUsers.remove(self)
                     self.speakerOverride = false
                     self.lastEngineRecovery = nil
@@ -774,9 +880,23 @@ final class VoiceAudio: ObservableObject {
                       self.interruptedSettings == nil, self.engine != nil else { return }
                 self.speakerOverride = false
                 self.lastEngineRecovery = nil
-                self.configure(mic: self.microphone, play: self.output, preferVoiceProcessing: !self.standardInput)
+                if self.microphonePreview != nil {
+                    self.refreshMicrophoneInputMode()
+                } else {
+                    self.configure(mic: self.microphone, play: self.output, preferVoiceProcessing: !self.standardInput)
+                }
             }
         })
+        if #available(iOS 26, *) {
+            sessionObservers.append(center.addObserver(forName: AVAudioSession.availableInputsChangeNotification,
+                                                       object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.audioSessionRevision == revision, self.voice === observedVoice,
+                          self.tabSelected, self.installedTap, !self.audioInterrupted, !self.speakerOverride else { return }
+                    MicrophoneCapture.applyPreferredInput()
+                }
+            })
+        }
     }
 
     private func recoverEngine(_ engine: AVAudioEngine, inputFormat: AVAudioFormat?, voice: Voice) {
@@ -813,6 +933,7 @@ final class VoiceAudio: ObservableObject {
                 let inputFailure = String(localized: "Microphone unavailable: \(failure)")
                 message = [inputFailure, message].compactMap { $0 }.joined(separator: "\n")
             } else {
+                interruptMicrophonePreview()
                 stopEngine()
                 clearSpeakerOverride()
                 leaveAudioSession()
@@ -822,9 +943,9 @@ final class VoiceAudio: ObservableObject {
     }
     #endif
 
-    private func stopEngine() {
+    private func stopEngine(preserveRecording: Bool = false) {
         suspendManualCapture()
-        stopRecording()
+        if !preserveRecording { stopRecording() }
         voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
         gate.configure(held: false, threshold: nil)
         gate = CaptureGate()
@@ -832,6 +953,9 @@ final class VoiceAudio: ObservableObject {
         observer = nil
         if installedTap { engine?.inputNode.removeTap(onBus: 0) }
         installedTap = false
+        #if os(iOS)
+        microphoneInputModeInUse = nil
+        #endif
         let previous = player
         playbackPump?.stop()
         playbackPump = nil
@@ -840,8 +964,8 @@ final class VoiceAudio: ObservableObject {
         engine?.stop()
         previous?.stop()
         engine = nil
-        #if os(macOS)
         playbackVolumeObservation = nil
+        #if os(macOS)
         captureRoute?.replace(nil)
         captureRoute = nil
         devices.actual = [:]
@@ -851,25 +975,31 @@ final class VoiceAudio: ObservableObject {
         resetTalkControls()
     }
 
-    private func configure(mic: Bool, play: Bool, preferVoiceProcessing: Bool = true) {
+    private func configure(mic: Bool, play: Bool, preferVoiceProcessing: Bool = true,
+                           inputForPreview: Bool = false, preserveRecording: Bool = false) {
         #if os(iOS)
         guard let voice else { return }
         let mic = mic && tabSelected
+        if !inputForPreview { interruptMicrophonePreview() }
         #else
         guard tabSelected, let voice else { return }
         #endif
-        stopEngine()
+        stopEngine(preserveRecording: preserveRecording)
         standardInput = false
         message = nil
         requestedOutput = play
-        if mic {
-            do { try startAudio(voice, mic: true, play: play, preferVoiceProcessing: preferVoiceProcessing); return }
+        if mic || inputForPreview {
+            do {
+                try startAudio(voice, mic: true, microphoneEnabled: mic, play: play, preferVoiceProcessing: preferVoiceProcessing,
+                               preserveRecording: preserveRecording)
+                return
+            }
             catch {
-                stopEngine()
+                stopEngine(preserveRecording: preserveRecording)
                 message = String(localized: "Microphone unavailable: \(error.localizedDescription)")
             }
         }
-        do { try startAudio(voice, mic: false, play: play, preferVoiceProcessing: false) }
+        do { try startAudio(voice, mic: false, microphoneEnabled: false, play: play, preferVoiceProcessing: false) }
         catch {
             stopEngine()
             #if os(iOS)
@@ -881,18 +1011,19 @@ final class VoiceAudio: ObservableObject {
         }
     }
 
-    private func startAudio(_ voice: Voice, mic: Bool, play: Bool, preferVoiceProcessing: Bool) throws {
+    private func startAudio(_ voice: Voice, mic: Bool, microphoneEnabled: Bool, play: Bool, preferVoiceProcessing: Bool,
+                            preserveRecording: Bool = false) throws {
         #if os(macOS)
         let systemProcessingRequested = macMicrophoneInputMode == .systemProcessing
         #else
-        let systemProcessingRequested = true
+        let systemProcessingRequested = MicrophoneInputMode.saved == .systemProcessing
         #endif
         func attempt(bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
             if mic && preferVoiceProcessing && systemProcessingRequested {
-                do { try start(voice, mic: true, play: play, processing: true, bind: bind, verify: verify); return }
-                catch { stopEngine() }
+                do { try start(voice, mic: true, microphoneEnabled: microphoneEnabled, play: play, processing: true, bind: bind, verify: verify); return }
+                catch { stopEngine(preserveRecording: preserveRecording) }
             }
-            try start(voice, mic: mic, play: play, processing: false, bind: bind, verify: verify)
+            try start(voice, mic: mic, microphoneEnabled: microphoneEnabled, play: play, processing: false, bind: bind, verify: verify)
             if mic {
                 standardInput = true
                 if systemProcessingRequested {
@@ -914,7 +1045,7 @@ final class VoiceAudio: ObservableObject {
         #endif
     }
 
-    private func start(_ voice: Voice, mic: Bool, play: Bool, processing: Bool,
+    private func start(_ voice: Voice, mic: Bool, microphoneEnabled: Bool, play: Bool, processing: Bool,
                        bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
         #if os(iOS)
         try joinAudioSession(mic: mic, processing: processing)
@@ -938,7 +1069,7 @@ final class VoiceAudio: ObservableObject {
         if processing {
             try engine.inputNode.setVoiceProcessingEnabled(true)
             #if os(macOS)
-            MacAudioDucking.apply(to: engine.inputNode)
+            VoiceProcessingSettings.apply(to: engine.inputNode)
             #endif
         }
         try bind(engine)
@@ -950,6 +1081,7 @@ final class VoiceAudio: ObservableObject {
             }
             captureRoute = route
             #else
+            if let microphonePreview { installMicrophonePreview(microphonePreview) }
             try MicrophoneCapture.install(on: engine) { [gate, recordingFeed] buffer, converter in
                 let epoch = voice.captureEpoch()
                 gate.consume(buffer, converter: converter, epoch: epoch) { samples in
@@ -969,7 +1101,11 @@ final class VoiceAudio: ObservableObject {
         try engine.start()
         try verify(engine)
         self.player = player
-        microphone = mic
+        #if os(iOS)
+        if processing { VoiceProcessingSettings.apply(to: engine.inputNode) }
+        if mic { microphoneInputModeInUse = processing ? .systemProcessing : .standard }
+        #endif
+        microphone = microphoneEnabled
         output = play
         player.volume = play ? 1 : 0
         startPlayback(player, voice: voice)
@@ -987,11 +1123,9 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func startPlayback(_ player: AVAudioPlayerNode, voice: Voice) {
-        #if os(macOS)
         if let mixer = engine?.mainMixerNode {
-            playbackVolumeObservation = MacVoicePlaybackVolume.shared.bind(to: mixer)
+            playbackVolumeObservation = VoicePlaybackVolume.shared.bind(to: mixer)
         }
-        #endif
         let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) { [recordingFeed] in
             let frame = voice.playbackFrame()
             recordingFeed.playback(frame)

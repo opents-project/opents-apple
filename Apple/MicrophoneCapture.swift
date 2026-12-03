@@ -1,16 +1,22 @@
 import AVFoundation
+#if os(iOS)
+import OSLog
+#endif
 
-#if os(macOS)
-enum MacMicrophoneInputMode: String {
+enum MicrophoneInputMode: String {
     case systemProcessing, standard
+    #if os(macOS)
     static let key = "audio.macMicrophoneInputMode"
+    #else
+    static let key = "audio.iosMicrophoneInputMode"
+    #endif
 
     static var saved: Self {
         UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .systemProcessing
     }
 }
 
-enum MacAudioDucking {
+enum VoiceProcessingSettings {
     static let automaticGainKey = "audio.systemVoiceAutomaticGain"
 
     enum Level: String, CaseIterable {
@@ -33,8 +39,13 @@ enum MacAudioDucking {
         if let stored = UserDefaults.standard.string(forKey: levelKey), let level = Level(rawValue: stored) {
             return level
         }
+        #if os(macOS)
         let old = UserDefaults.standard.object(forKey: "audio.reduceOtherAppDucking") as? Bool
         return old == false ? .systemDefault : .minimum
+        #else
+        // Maintain the previous iOS behavior until the user chooses a level.
+        return .systemDefault
+        #endif
     }
 
     static func apply(to node: AVAudioInputNode) {
@@ -46,12 +57,25 @@ enum MacAudioDucking {
         )
     }
 }
-#endif
 
 enum MicrophoneCapture {
     static var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
     #if os(iOS)
+    static let preferredInputKey = "audio.iosPreferredInput"
+    private static let routeLogger = Logger(subsystem: "org.opents.ios", category: "AudioRoute")
+
+    static func applyPreferredInput(to session: AVAudioSession = .sharedInstance()) {
+        let uid = UserDefaults.standard.string(forKey: preferredInputKey)
+        let preferred = session.availableInputs?.first { $0.uid == uid }
+        guard session.preferredInput?.uid != preferred?.uid else { return }
+        do {
+            try session.setPreferredInput(preferred)
+        } catch {
+            routeLogger.error("Could not set preferred audio input: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     static func activateSession(microphone: Bool, processing: Bool, alreadyActive: Bool = false,
                                 defaultToSpeaker: Bool = true) throws {
         let session = AVAudioSession.sharedInstance()
@@ -64,6 +88,7 @@ enum MicrophoneCapture {
             try session.setCategory(category, mode: mode, options: options)
         }
         if !alreadyActive || configurationChanged { try session.setActive(true) }
+        if microphone { applyPreferredInput(to: session) }
     }
     #endif
 
@@ -96,10 +121,16 @@ enum MicrophoneCapture {
 
 /// The input tap may run concurrently with button and device changes.
 final class CaptureGate: @unchecked Sendable {
+    struct Preview: Sendable {
+        let measure: @Sendable ([Float]) -> Void
+        let conversionFailed: @Sendable () -> Void
+    }
+
     private let lock = NSLock()
     private var epoch: UInt64 = 0
     private var held = false
     private var remainder: [Float] = []
+    private var preview: Preview?
 
     private var threshold: Double?
     private var calibration: [Double]?
@@ -122,6 +153,17 @@ final class CaptureGate: @unchecked Sendable {
         }
         held = value
         threshold = newThreshold
+    }
+
+    func setPreview(_ preview: Preview?) {
+        lock.withLock {
+            self.preview = preview
+            // Discard partial samples and reset the converter across the preview boundary.
+            epoch = 0
+            remainder.removeAll(keepingCapacity: true)
+            tailFrames = 0
+            level = -90
+        }
     }
 
     func startCalibration() {
@@ -155,6 +197,7 @@ final class CaptureGate: @unchecked Sendable {
     func consume(_ input: AVAudioPCMBuffer, converter: AVAudioConverter, epoch newEpoch: UInt64 = 1, send: ([Float]) -> Void) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        let newEpoch = preview == nil ? newEpoch : 1
         if epoch != newEpoch {
             converter.reset()
             remainder.removeAll(keepingCapacity: true)
@@ -162,10 +205,13 @@ final class CaptureGate: @unchecked Sendable {
             level = -90
             epoch = newEpoch
         }
-        guard epoch != 0, held || threshold != nil || calibration != nil else { return true }
+        guard epoch != 0, preview != nil || held || threshold != nil || calibration != nil else { return true }
         let format = converter.outputFormat
         let capacity = ceil(Double(input.frameLength) * format.sampleRate / input.format.sampleRate) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(capacity)) else { return false }
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(capacity)) else {
+            preview?.conversionFailed()
+            return false
+        }
         var supplied = false
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, result in
@@ -174,7 +220,10 @@ final class CaptureGate: @unchecked Sendable {
             result.pointee = .haveData
             return input
         }
-        guard status != .error, let channels = output.floatChannelData else { return false }
+        guard status != .error, let channels = output.floatChannelData else {
+            preview?.conversionFailed()
+            return false
+        }
         let count = Int(output.frameLength)
         let width = Int(format.channelCount)
         if width == 1 {
@@ -188,7 +237,9 @@ final class CaptureGate: @unchecked Sendable {
         let samplesPerPacket = 960 * width
         while remainder.count >= samplesPerPacket {
             let frame = remainder.prefix(samplesPerPacket)
-            if calibration != nil {
+            if let preview {
+                preview.measure(Array(frame))
+            } else if calibration != nil {
                 level = MicrophoneCapture.levelDBFS(frame)
                 if calibration.map({ $0.count < 150 }) == true { calibration?.append(level) }
             } else if let threshold {

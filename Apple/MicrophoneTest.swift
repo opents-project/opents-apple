@@ -37,9 +37,16 @@ enum MicrophoneTestInputEvent: Sendable { case configurationChanged, conversionF
 
 @MainActor
 protocol MicrophoneTestSource: AnyObject {
+    var actualInputMode: MicrophoneInputMode? { get }
     func start(meter: LocalInputMeter, preferVoiceProcessing: Bool,
                onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String?
     func stop()
+    func refreshVoiceProcessingSettings()
+}
+
+extension MicrophoneTestSource {
+    var actualInputMode: MicrophoneInputMode? { nil }
+    func refreshVoiceProcessingSettings() {}
 }
 
 @MainActor
@@ -49,6 +56,7 @@ final class MicrophoneTest: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var playbackError: String?
     private(set) var inputName: String?
+    var actualInputMode: MicrophoneInputMode? { source?.actualInputMode }
     private var meter: LocalInputMeter?
     private var source: MicrophoneTestSource?
     private var request: Task<Void, Never>?
@@ -57,6 +65,8 @@ final class MicrophoneTest: ObservableObject {
     var level: Double? { meter?.level }
     var receivingOnlyZeros: Bool { meter?.receivingOnlyZeros == true }
 
+    func refreshVoiceProcessingSettings() { source?.refreshVoiceProcessingSettings() }
+
     private let permission: () async -> Bool
     private let makeSource: (() -> MicrophoneTestSource)?
     #if os(macOS)
@@ -64,8 +74,7 @@ final class MicrophoneTest: ObservableObject {
     @Published private(set) var outputDevices: [MacAudioDevice] = []
     @Published private(set) var outputUID: String?
     @Published private(set) var inputUID: String?
-    @Published private(set) var inputMode = MacMicrophoneInputMode.saved
-    private(set) var actualInputMode: MacMicrophoneInputMode?
+    @Published private(set) var inputMode = MicrophoneInputMode.saved
 
     func refreshInputDevices() {
         let inventory = MacAudioHardware.inventory()
@@ -86,7 +95,7 @@ final class MicrophoneTest: ObservableObject {
         if inputMode == .systemProcessing { restartIfTesting() }
     }
 
-    func selectInputMode(_ mode: MacMicrophoneInputMode) {
+    func selectInputMode(_ mode: MicrophoneInputMode) {
         guard inputMode != mode else { return }
         inputMode = mode
         restartIfTesting()
@@ -153,9 +162,6 @@ final class MicrophoneTest: ObservableObject {
             }
             guard meter === run else { return }
             inputName = name
-            #if os(macOS)
-            actualInputMode = (input as? LocalMicrophoneInput)?.actualInputMode
-            #endif
             state = .running
         } catch {
             fail(String(localized: "Microphone unavailable: \(error.localizedDescription)"))
@@ -171,9 +177,6 @@ final class MicrophoneTest: ObservableObject {
         source?.stop()
         source = nil
         inputName = nil
-        #if os(macOS)
-        actualInputMode = nil
-        #endif
         state = .idle
     }
 
@@ -224,19 +227,47 @@ final class MicrophoneTest: ObservableObject {
     }
 }
 
+#if os(iOS)
+@MainActor
+final class ConnectedMicrophoneTestSource: MicrophoneTestSource {
+    private weak var audio: VoiceAudio?
+    private var meter: LocalInputMeter?
+    var actualInputMode: MicrophoneInputMode? { audio?.microphoneInputModeInUse }
+
+    init(audio: VoiceAudio) { self.audio = audio }
+
+    func start(meter: LocalInputMeter, preferVoiceProcessing: Bool,
+               onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String? {
+        guard let audio else {
+            throw NSError(domain: "OpenTS", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                String(localized: "Audio interrupted.")])
+        }
+        let name = try audio.beginMicrophonePreview(meter: meter, onEvent: onEvent)
+        self.meter = meter
+        return name
+    }
+
+    func stop() {
+        guard let meter else { return }
+        self.meter = nil
+        audio?.endMicrophonePreview(meter: meter)
+    }
+}
+#endif
+
 @MainActor
 private final class LocalMicrophoneInput: MicrophoneTestSource {
     private static let logger = Logger(subsystem: "org.opents.macos", category: "MicrophoneTest")
     private var engine: AVAudioEngine?
     private var gate: CaptureGate?
     private var observers: [NSObjectProtocol] = []
+    private(set) var actualInputMode: MicrophoneInputMode?
     #if os(macOS)
     private let inputUID: String?
     private let outputUID: String?
-    private let mode: MacMicrophoneInputMode
-    private(set) var actualInputMode: MacMicrophoneInputMode?
+    private let mode: MicrophoneInputMode
 
-    init(inputUID: String?, outputUID: String?, mode: MacMicrophoneInputMode) {
+    init(inputUID: String?, outputUID: String?, mode: MicrophoneInputMode) {
         self.inputUID = inputUID
         self.outputUID = outputUID
         self.mode = mode
@@ -253,11 +284,15 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
             #if os(macOS)
             let systemProcessingRequested = mode == .systemProcessing
             #else
-            let systemProcessingRequested = true
+            let systemProcessingRequested = MicrophoneInputMode.saved == .systemProcessing
             #endif
             for processing in preferVoiceProcessing && systemProcessingRequested ? [true, false] : [false] {
                 do {
                     #if os(iOS)
+                    guard !VoiceAudio.hasActiveAudioSession else {
+                        throw NSError(domain: "OpenTS", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                            String(localized: "The microphone test is unavailable while audio is busy.")])
+                    }
                     try MicrophoneCapture.activateSession(microphone: true, processing: processing)
                     sessionActive = true
                     #endif
@@ -266,7 +301,7 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                     if processing {
                         try engine.inputNode.setVoiceProcessingEnabled(true)
                         #if os(macOS)
-                        MacAudioDucking.apply(to: engine.inputNode)
+                        VoiceProcessingSettings.apply(to: engine.inputNode)
                         #endif
                     }
                     try bind(engine)
@@ -288,10 +323,11 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                     if processing { MacAudioHardware.alignVoiceProcessingSampleRates(in: engine) }
                     #endif
                     try engine.start()
-                    let actual = try name(engine)
-                    #if os(macOS)
-                    actualInputMode = processing ? .systemProcessing : .standard
+                    #if os(iOS)
+                    if processing { VoiceProcessingSettings.apply(to: engine.inputNode) }
                     #endif
+                    let actual = try name(engine)
+                    actualInputMode = processing ? .systemProcessing : .standard
                     observe(engine, notify: notify)
                     gate.configure(held: true, threshold: nil)
                     return actual
@@ -370,6 +406,11 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
         #endif
     }
 
+    func refreshVoiceProcessingSettings() {
+        guard let engine, actualInputMode == .systemProcessing else { return }
+        VoiceProcessingSettings.apply(to: engine.inputNode)
+    }
+
     func stop() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -380,8 +421,11 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
         gate = nil
         engine?.stop()
         engine = nil
+        actualInputMode = nil
         #if os(iOS)
-        if sessionActive { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        if sessionActive, !VoiceAudio.hasActiveAudioSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         sessionActive = false
         #endif
     }

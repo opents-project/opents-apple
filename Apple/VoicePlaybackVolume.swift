@@ -1,11 +1,10 @@
-#if os(macOS)
 import AVFAudio
 import Combine
 import Foundation
 
 @MainActor
-final class MacVoicePlaybackVolume: ObservableObject {
-    static let shared = MacVoicePlaybackVolume()
+final class VoicePlaybackVolume: ObservableObject {
+    static let shared = VoicePlaybackVolume()
 
     @Published private(set) var gain: Double
 
@@ -35,4 +34,3 @@ final class MacVoicePlaybackVolume: ObservableObject {
         return min(max(gain, 0), 1)
     }
 }
-#endif
