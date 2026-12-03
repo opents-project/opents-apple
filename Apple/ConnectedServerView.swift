@@ -273,17 +273,32 @@ struct ConnectedServerView: View {
         return .init(store: artwork, session: session, generation: model.generation)
     }
 
+    private var visibleHostMessage: HostMessagePrompt? {
+        guard isSelectedConnection, let prompt = model.hostMessagePrompt,
+              !HostMessagePreferences.contains(prompt) else { return nil }
+        return prompt
+    }
+
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
-            .sheet(item: Binding<HostMessagePrompt?>(get: {
-                guard isSelectedConnection, let prompt = model.hostMessagePrompt,
-                      !HostMessagePreferences.contains(prompt) else { return nil }
-                return prompt
-            }, set: { _ in })) { prompt in
+            #if os(iOS)
+            .allowsHitTesting(visibleHostMessage == nil)
+            .accessibilityHidden(visibleHostMessage != nil)
+            .overlay {
+                if let prompt = visibleHostMessage {
+                    HostMessageDialog(prompt: prompt) { ignore in
+                        model.acknowledgeHostMessage(prompt, ignore: ignore)
+                    }
+                    .id(prompt.id)
+                }
+            }
+            #else
+            .sheet(item: Binding<HostMessagePrompt?>(get: { visibleHostMessage }, set: { _ in })) { prompt in
                 HostMessageSheet(prompt: prompt) { ignore in
                     model.acknowledgeHostMessage(prompt, ignore: ignore)
                 }
             }
+            #endif
             .task(id: groupAssignmentProbe) {
                 await refreshGroupAssignment(groupAssignmentProbe)
             }
@@ -2589,6 +2604,60 @@ private struct ChannelDescription: View {
 }
 
 
+#if os(iOS)
+private struct HostMessageDialog: View {
+    let prompt: HostMessagePrompt
+    let confirm: (Bool) -> Void
+    @State private var ignore = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Host Message").font(.headline).accessibilityAddTraits(.isHeader)
+                        Text(verbatim: prompt.server).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .layoutPriority(1)
+                    ViewThatFits(in: .vertical) {
+                        message.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { message }
+                    }
+                    .frame(maxHeight: min(320, geometry.size.height * 0.50))
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Do not show this message again", isOn: $ignore)
+                        HStack {
+                            Spacer()
+                            Button("OK") { confirm(ignore) }
+                                .buttonStyle(.borderedProminent)
+                                .keyboardShortcut(.defaultAction)
+                        }
+                    }
+                    .layoutPriority(2)
+                }
+                .padding(20)
+                .frame(maxWidth: 420)
+                .background(.background, in: RoundedRectangle(cornerRadius: 24))
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+                .padding(20)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityIdentifier("host-message-dialog")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var message: some View {
+        Text(verbatim: prompt.message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+    }
+}
+#else
 private struct HostMessageSheet: View {
     let prompt: HostMessagePrompt
     let confirm: (Bool) -> Void
@@ -2605,9 +2674,7 @@ private struct HostMessageSheet: View {
             }
             .frame(idealHeight: 120, maxHeight: 250)
             Toggle("Do not show this message again", isOn: $ignore)
-                #if os(macOS)
                 .toggleStyle(.checkbox)
-                #endif
             HStack {
                 Spacer()
                 Button("OK") { confirm(ignore) }
@@ -2615,12 +2682,8 @@ private struct HostMessageSheet: View {
             }
         }
         .padding(24)
-        #if os(macOS)
         .frame(minWidth: 360, idealWidth: 440)
-        #endif
         .interactiveDismissDisabled()
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #endif
     }
 }
+#endif
