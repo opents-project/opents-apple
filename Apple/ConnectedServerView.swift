@@ -1107,7 +1107,13 @@ struct ConnectedServerView: View {
                     channelRowActions(room)
                     #else
                     Button("Details", systemImage: "info.circle") { openSidebarDetails(.channel(id)) }
-                    channelJoinAction(room)
+                    if room.id == model.currentChannel {
+                        if !model.reconnecting {
+                            ServerInviteCopyButton(address: model.address, channelID: room.id)
+                        }
+                    } else {
+                        channelJoinAction(room)
+                    }
                     #endif
                 }
             case .member(let target):
@@ -1117,8 +1123,13 @@ struct ConnectedServerView: View {
                     memberActions(for: match.member, in: match.room, target: target, inContextMenu: true)
                 }
                 #else
-                if findMember(target) != nil {
+                if let match = findMember(target) {
                     Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
+                    if match.member.isSelf {
+                        Button("Change Nickname", systemImage: "pencil", action: editNickname).disabled(!canEditSelf)
+                    } else if let uid = match.member.uid, !uid.isEmpty {
+                        privateMessageButton(target)
+                    }
                 }
                 #endif
             }
