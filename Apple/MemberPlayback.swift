@@ -234,9 +234,6 @@ private struct MemberRow: View {
     @Environment(\.sidebarMemberHover) private var sidebarMemberHover
     #endif
 
-    private let iconWidth: CGFloat = 18
-    private let summarySpacing: CGFloat = 5
-
     private var voice: Voice? { audio.voice }
     private var isSpeaking: Bool {
         guard contact != .blocked, let voice else { return false }
@@ -274,10 +271,10 @@ private struct MemberRow: View {
             .font(.system(size: 14, weight: .medium))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(speaking ? Color.green : Color.secondary)
-            .frame(width: iconWidth, height: iconWidth)
+            .frame(width: ChannelTreeRowLayout.iconWidth, height: ChannelTreeRowLayout.iconWidth)
             .accessibilityLabel(Text(label ?? ""))
             .accessibilityHidden(label == nil)
-        return HStack(spacing: summarySpacing) {
+        return HStack(spacing: ChannelTreeRowLayout.iconSpacing) {
             if let awayReason, !awayReason.isEmpty {
                 statusIcon
                     .help(Text(verbatim: awayReason))

@@ -137,6 +137,11 @@ extension EnvironmentValues {
 }
 #endif
 
+enum ChannelTreeRowLayout {
+    static let iconWidth: CGFloat = 18
+    static let iconSpacing: CGFloat = 5
+}
+
 struct ChannelRows<ChannelMenu: View>: View {
     let nodes: [ChannelNode]
     let current: UInt64?
@@ -177,14 +182,18 @@ struct ChannelRows<ChannelMenu: View>: View {
     private func link(_ node: ChannelNode) -> some View {
         NavigationLink(value: SidebarSelection.channel(node.id)) {
             HStack {
-                Label {
-                    Text(node.room.name)
-                        #if os(macOS)
-                        .font(.body)
-                        #endif
-                } icon: {
+                #if os(macOS)
+                HStack(spacing: ChannelTreeRowLayout.iconSpacing) {
                     Image(systemName: current == node.id ? "person.wave.2.fill" : "bubble.left")
+                        .foregroundStyle(selection == .channel(node.id) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                        .frame(width: ChannelTreeRowLayout.iconWidth)
+                        .accessibilityHidden(true)
+                    Text(node.room.name)
+                        .font(.body)
                 }
+                #else
+                Label(node.room.name, systemImage: current == node.id ? "person.wave.2.fill" : "bubble.left")
+                #endif
                 Spacer(minLength: 4)
                 if node.room.iconId != 0 {
                     ServerArtworkImage(source: .customIcon(node.room.iconId))

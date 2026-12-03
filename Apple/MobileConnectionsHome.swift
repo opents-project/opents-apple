@@ -94,7 +94,16 @@ struct MobileConnectionsHome: View {
                 .listRowSeparator(.hidden)
             }
             Section {
-                Button("Microphone test", systemImage: "mic") { utility = .microphone }
+                Button {
+                    utility = .microphone
+                } label: {
+                    HStack(spacing: MobileBookmarkRowLayout.iconSpacing) {
+                        Image(systemName: "mic")
+                            .frame(width: MobileBookmarkRowLayout.iconWidth)
+                            .accessibilityHidden(true)
+                        Text("Microphone test")
+                    }
+                }
             }
         }
         .listStyle(.insetGrouped)

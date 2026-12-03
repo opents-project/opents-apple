@@ -83,14 +83,29 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
     }
 }
 
+#if os(iOS)
+enum MobileBookmarkRowLayout {
+    static let iconWidth: CGFloat = 36
+    static let iconSpacing: CGFloat = 12
+}
+#endif
+
 struct BookmarkRowLabel: View {
     let bookmark: ServerBookmark
     var inSidebar = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        #if os(iOS)
+        let spacing = MobileBookmarkRowLayout.iconSpacing
+        #else
+        let spacing: CGFloat = 10
+        #endif
+        HStack(spacing: spacing) {
             Image(systemName: "bookmark")
                 .foregroundStyle(.secondary)
+                #if os(iOS)
+                .frame(width: MobileBookmarkRowLayout.iconWidth)
+                #endif
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 #if os(macOS)
@@ -484,10 +499,10 @@ struct BookmarkSection: View {
 
     #if os(iOS)
     private func mobileRowLabel(_ title: Text, symbol: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: MobileBookmarkRowLayout.iconSpacing) {
             Image(systemName: symbol)
                 .foregroundStyle(Color.accentColor)
-                .frame(width: 36, height: 36)
+                .frame(width: MobileBookmarkRowLayout.iconWidth, height: MobileBookmarkRowLayout.iconWidth)
                 .background(inSidebar ? .clear : Color.accentColor.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityHidden(true)
@@ -504,6 +519,9 @@ struct BookmarkSection: View {
             Label(title, systemImage: symbol)
             #endif
         }
+        #if os(iOS)
+        .listRowInsets(Self.managementInsets)
+        #endif
     }
 
     private func bookmarkRows(_ members: [ServerBookmark], in folderID: BookmarkFolder.ID?,
