@@ -239,6 +239,8 @@ struct MobileServerConnectionMenu: View {
                     ]),
                     openSwitcher: { showingConnections = true },
                 )
+                .frame(width: PhoneConnectionTitleButton.width(for: tabs.label(for: selected).title), height: 44)
+                .fixedSize(horizontal: true, vertical: false)
                 .popover(isPresented: $showingConnections) {
                     connectionPopover
                         .presentationCompactAdaptation(.popover)
@@ -469,9 +471,10 @@ private struct PhoneConnectionTitleButton: UIViewRepresentable {
         context.coordinator.openSwitcher = menu == nil ? openSwitcher : nil
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        let ideal = min(176, max(88, uiView.intrinsicContentSize.width))
-        return CGSize(width: min(ideal, proposal.width ?? ideal), height: 44)
+    static func width(for title: String) -> CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .headline)
+        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+        return min(176, max(88, ceil(textWidth) + 20))
     }
 
     final class Coordinator {
