@@ -319,9 +319,10 @@ struct MobileServerConnectionMenu: View {
     }
 
     private var connectionRowHeight: CGFloat { typeSize.isAccessibilitySize ? 82 : 50 }
-    private let popoverIconWidth: CGFloat = 16
-    private let popoverIconSpacing: CGFloat = 7
-    private let popoverHorizontalInset: CGFloat = 12
+    private let popoverIconWidth: CGFloat = 20
+    private let popoverIconSpacing: CGFloat = 10
+    private let popoverLeadingInset: CGFloat = 16
+    private let popoverTrailingInset: CGFloat = 12
 
     private var connectionPopover: some View {
         VStack(spacing: 0) {
@@ -343,7 +344,8 @@ struct MobileServerConnectionMenu: View {
                 .disabled(!tabs.selected.model.active)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, popoverHorizontalInset)
+            .padding(.leading, popoverLeadingInset)
+            .padding(.trailing, popoverTrailingInset)
         }
         .frame(idealWidth: 300, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
@@ -392,7 +394,8 @@ struct MobileServerConnectionMenu: View {
                                    reconnecting: tab.model.reconnecting)
         }
         .frame(height: connectionRowHeight, alignment: .center)
-        .padding(.horizontal, popoverHorizontalInset)
+        .padding(.leading, popoverLeadingInset)
+        .padding(.trailing, popoverTrailingInset)
     }
 
     private func connectionPopoverAction(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil,
@@ -403,6 +406,7 @@ struct MobileServerConnectionMenu: View {
         } label: {
             HStack(alignment: .center, spacing: popoverIconSpacing) {
                 Image(systemName: icon)
+                    .imageScale(.medium)
                     .frame(width: popoverIconWidth)
                     .accessibilityHidden(true)
                 Text(title)
@@ -411,7 +415,8 @@ struct MobileServerConnectionMenu: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(role == .destructive ? Color.red : Color.accentColor)
+        .font(.body.weight(.regular))
+        .foregroundStyle(role == .destructive ? Color(uiColor: .systemRed) : Color.primary)
     }
 
     @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
