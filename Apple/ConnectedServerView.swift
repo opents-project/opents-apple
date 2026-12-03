@@ -97,10 +97,6 @@ struct ConnectedServerView: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.verticalSizeClass) private var heightClass
 
-    private var usesMobileConnectionsSidebar: Bool {
-        widthClass == .regular && (UIDevice.current.userInterfaceIdiom == .pad || widePhoneSplit)
-    }
-
     private var usesCompactNavigation: Bool { usesPhoneColumnNavigation || widthClass == .compact }
     #endif
 
@@ -197,13 +193,11 @@ struct ConnectedServerView: View {
         .mobileAxisToolbar { vertical in
             if tabSelected {
                 if tiled, let mobileTabs {
-                    if !mobileTabs.showsConnectionSwitcher {
-                        if #available(iOS 27.1, *), vertical {
-                            ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailChannelActions }
-                                .axisBehavior(.verticalPreferred)
-                        } else {
-                            ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
-                        }
+                    if #available(iOS 27.1, *), vertical {
+                        ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailChannelActions }
+                            .axisBehavior(.verticalPreferred)
+                    } else {
+                        ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
@@ -934,13 +928,7 @@ struct ConnectedServerView: View {
                             } else {
                                 Text("Channels")
                             }
-                            Spacer()
-                            if mobileTabs?.showsConnectionSwitcher != false {
-                                mobileChannelActionsMenu
-                                    .labelStyle(.iconOnly)
-                                    .buttonStyle(.borderless)
-                                    .accessibilityIdentifier("mobile-sidebar-channel-actions")
-                            }
+
                         }
                     } else if model.reconnecting {
                         Label("Reconnecting…", systemImage: "arrow.clockwise")
@@ -1544,18 +1532,18 @@ struct ConnectedServerView: View {
             ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
             }
-            if !usesMobileConnectionsSidebar {
-                ToolbarItem(placement: .primaryAction) {
-                    mobileChannelActionsMenu.labelStyle(.iconOnly)
-                }
-                .visibilityPriority(.low)
+            if #available(iOS 27.1, *), vertical {
+                ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailChannelActions }
+                    .axisBehavior(.verticalPreferred)
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
             }
             ToolbarOverflowMenu { moreActions(includesAwayStatus: false) }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+                mobileDetailChannelActions
                 Menu {
-                    if !usesMobileConnectionsSidebar { mobileChannelActionsMenu }
                     moreActions(includesAwayStatus: false)
                 } label: { Label("More", systemImage: "ellipsis.circle") }
             }
