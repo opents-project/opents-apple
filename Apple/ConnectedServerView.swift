@@ -995,7 +995,11 @@ struct ConnectedServerView: View {
 
     private var channelRows: some View {
         ChannelRows(nodes: model.channels, current: model.currentChannel, expanded: channelExpansion,
-                    audio: model.audio, generation: model.generation, selection: $selection, memberDragScope: memberDragScope)
+                    audio: model.audio, generation: model.generation, selection: $selection, memberDragScope: memberDragScope) { room in
+            #if os(iOS)
+            mobileChannelRowMenu(room)
+            #endif
+        }
     }
 
     private var memberDragScope: MemberDragScope? {
@@ -1102,20 +1106,9 @@ struct ConnectedServerView: View {
         if items.count == 1, let item = items.first {
             switch item {
             case .channel(let id):
-                if let room = model.room(id) {
-                    #if os(macOS)
-                    channelRowActions(room)
-                    #else
-                    Button("Details", systemImage: "info.circle") { openSidebarDetails(.channel(id)) }
-                    if room.id == model.currentChannel {
-                        if !model.reconnecting {
-                            ServerInviteCopyButton(address: model.address, channelID: room.id)
-                        }
-                    } else {
-                        channelJoinAction(room)
-                    }
-                    #endif
-                }
+                #if os(macOS)
+                if let room = model.room(id) { channelRowActions(room) }
+                #endif
             case .member(let target):
                 #if os(macOS)
                 if let match = findMember(target) {
@@ -1135,6 +1128,24 @@ struct ConnectedServerView: View {
             }
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder private func mobileChannelRowMenu(_ room: Room) -> some View {
+        Button("Details", systemImage: "info.circle") { openSidebarDetails(.channel(room.id)) }
+        if room.id == model.currentChannel {
+            if !model.reconnecting, let invite = ServerInvite.shareURL(address: model.address, channelID: room.id) {
+                let generation = model.generation
+                Button("Copy channel invite link", systemImage: "link") {
+                    guard isSelectedConnection, model.currentChannel == room.id,
+                          liveChannel(room.id, generation: generation) != nil else { return }
+                    ServerInviteCopyButton.copy(invite)
+                }
+            }
+        } else {
+            channelJoinAction(room)
+        }
+    }
+    #endif
 
     private func openSidebarDetails(_ target: SidebarSelection) {
         guard isSelectedConnection else { return }

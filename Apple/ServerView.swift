@@ -137,7 +137,7 @@ extension EnvironmentValues {
 }
 #endif
 
-struct ChannelRows: View {
+struct ChannelRows<ChannelMenu: View>: View {
     let nodes: [ChannelNode]
     let current: UInt64?
     @Binding var expanded: Set<UInt64>
@@ -145,6 +145,7 @@ struct ChannelRows: View {
     let generation: UInt64
     @Binding var selection: SidebarSelection?
     let memberDragScope: MemberDragScope?
+    @ViewBuilder var channelMenu: (Room) -> ChannelMenu
     #if os(iOS)
     @Environment(\.mobileChannelViewport) private var viewport
     #endif
@@ -162,7 +163,8 @@ struct ChannelRows: View {
                     }
                     if let children = node.children {
                         ChannelRows(nodes: children, current: current, expanded: $expanded, audio: audio,
-                                    generation: generation, selection: $selection, memberDragScope: memberDragScope)
+                                    generation: generation, selection: $selection, memberDragScope: memberDragScope,
+                                    channelMenu: channelMenu)
                     }
                 } label: { link(node) }
                 .id(node.id)
@@ -207,6 +209,9 @@ struct ChannelRows: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            .contentShape(Rectangle())
+            #endif
             .modifier(MemberChannelDrop(scope: memberDragScope, channel: node.id))
             #if os(iOS)
             .onGeometryChange(for: CGFloat?.self) { proxy in
@@ -217,5 +222,8 @@ struct ChannelRows: View {
             } action: { viewport?.update(node.id, offset: $0) }
             #endif
         }
+        #if os(iOS)
+        .contextMenu { channelMenu(node.room) }
+        #endif
     }
 }
