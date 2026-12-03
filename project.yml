@@ -8,7 +8,7 @@ settings:
     INFOPLIST_KEY_NSMicrophoneUsageDescription: "Use your microphone to test the input level or speak in a TeamSpeak channel."
     GENERATE_INFOPLIST_FILE: YES
     SWIFT_VERSION: 5.0
-    MARKETING_VERSION: 1.1.1
+    MARKETING_VERSION: 1.2.0
     CURRENT_PROJECT_VERSION: 1
     OTHER_LDFLAGS: "$(inherited) -framework Security -framework SystemConfiguration -framework CoreFoundation -lc++ -lz -liconv"
 packages:
