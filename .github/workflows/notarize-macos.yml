@@ -8,6 +8,7 @@ on:
       - 'Apple/**'
       - 'core/**'
       - 'project.yml'
+      - 'Config/macOS.entitlements'
       - 'scripts/build-apple-core.sh'
       - 'scripts/generate-macos-appcast.sh'
       - 'scripts/verify-sparkle-signature.swift'
@@ -73,7 +74,6 @@ jobs:
     environment: Build
     steps:
       - uses: actions/checkout@v4
-        if: env.RELEASE_TAG != ''
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -117,7 +117,9 @@ jobs:
               --sign "$APPLE_SIGNING_IDENTITY" "$sparkle/Versions/B/$component"
           done
           codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$sparkle"
-          codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" OpenTS.app
+          codesign --force --options runtime --timestamp --keychain "$keychain" \
+            --entitlements "$GITHUB_WORKSPACE/Config/macOS.entitlements" \
+            --sign "$APPLE_SIGNING_IDENTITY" OpenTS.app
           codesign --verify --deep --strict OpenTS.app
           ditto -c -k --keepParent OpenTS.app submit.zip
           xcrun notarytool submit submit.zip --apple-id "$NOTARY_APPLE_ID" \
