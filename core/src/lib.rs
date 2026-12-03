@@ -380,6 +380,10 @@ impl Session {
         }
     }
 
+    pub fn take_host_message(&self, generation: u64) -> Option<String> {
+        self.inbox.lock().unwrap().take_host_message(generation)
+    }
+
     pub fn take_chat(&self) -> Vec<ChatLine> {
         self.inbox.lock().unwrap().drain()
     }
@@ -620,6 +624,24 @@ async fn stop_or_timeout(
         biased;
         _ = closed => Ok(()),
         _ = deadline, if !ready => Err("Server connection timed out".into()),
+    }
+}
+
+const HOST_MESSAGE_DISCONNECT: &str = "The server ended the connection with a host message.";
+
+fn host_message_disconnect(message: &str) -> String {
+    if message.trim().is_empty() {
+        HOST_MESSAGE_DISCONNECT.into()
+    } else {
+        format!("{HOST_MESSAGE_DISCONNECT}\n{message}")
+    }
+}
+
+fn connection_event_error(error: tsclientlib::Error) -> String {
+    if matches!(error, tsclientlib::Error::ConnectTs(tsclientlib::TsError::ServerModalQuit)) {
+        host_message_disconnect("")
+    } else {
+        error.to_string()
     }
 }
 
@@ -1006,7 +1028,23 @@ async fn run(
         };
         let event = event
             .ok_or("Connection closed")?
-            .map_err(|e| e.to_string())?;
+            .map_err(connection_event_error)?;
+        if !ready {
+            let mut host_quit = None;
+            if let Ok(book) = con.get_state() {
+                if book.server.hostmessage_mode == ts_bookkeeping::HostMessageMode::Modalquit {
+                    host_quit = Some(host_message_disconnect(&book.server.hostmessage));
+                }
+            }
+            if let Some(reason) = host_quit {
+                if con.disconnect(DisconnectOptions::new()).is_ok() {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                        while con.events().next().await.is_some() {}
+                    }).await;
+                }
+                return Err(reason);
+            }
+        }
         if ready
             && !matches!(event, StreamItem::DisconnectedTemporarily(_))
             && con.get_state().is_err()
@@ -1029,7 +1067,8 @@ async fn run(
                 continue;
             }
             StreamItem::MessageEvent(InMessage::ChannelListFinished(_)) => {
-                if !ready {
+                let first = !ready;
+                if first {
                     if let Some(command) =
                         app_version.as_deref().and_then(app_metadata::announcement)
                     {
@@ -1044,7 +1083,19 @@ async fn run(
                     io.voice.clear_spatial_positions();
                 }
                 files.set_server_key(&key);
-                inbox.lock().unwrap().set_server(key.clone());
+                {
+                    let mut inbox = inbox.lock().unwrap();
+                    inbox.set_server(key.clone());
+                    if first && !server.hostmessage.trim().is_empty() {
+                        match server.hostmessage_mode {
+                            ts_bookkeeping::HostMessageMode::Log =>
+                                inbox.log_host_message(server.name.clone(), server.hostmessage.clone()),
+                            ts_bookkeeping::HostMessageMode::Modal =>
+                                inbox.host_message(audio_generation, Some(server.hostmessage.clone())),
+                            ts_bookkeeping::HostMessageMode::None | ts_bookkeeping::HostMessageMode::Modalquit => {}
+                        }
+                    }
+                }
                 subscription_policy.connect(&mut con, &key).map_err(|e| e.to_string())?;
                 server_key = Some(key);
             }
@@ -1312,7 +1363,11 @@ async fn run(
                 capture_clock.reset();
                 io = replace_audio(&io, current_voice);
                 audio_generation += 1;
-                inbox.lock().unwrap().reset_pokes(audio_generation);
+                {
+                    let mut inbox = inbox.lock().unwrap();
+                    inbox.reset_pokes(audio_generation);
+                    inbox.host_message(audio_generation, None);
+                }
                 *state.lock().unwrap() = Snapshot {
                     server_key: server_key.clone(),
                     reconnecting: true,

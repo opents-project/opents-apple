@@ -110,6 +110,7 @@ pub(crate) struct Inbox {
     sequence: u64,
     server_key: String,
     lines: VecDeque<ChatLine>,
+    host_message: Option<(u64, String)>,
     poke_generation: u64,
     pokes: VecDeque<ClientPoke>,
     blocked_senders: HashSet<String>,
@@ -118,6 +119,22 @@ pub(crate) struct Inbox {
 impl Inbox {
     pub(crate) fn set_server(&mut self, key: String) {
         self.server_key = key;
+    }
+
+    pub(crate) fn host_message(&mut self, generation: u64, message: Option<String>) {
+        self.host_message = message.map(|text| (generation, text));
+    }
+
+    pub(crate) fn take_host_message(&mut self, generation: u64) -> Option<String> {
+        if self.host_message.as_ref()?.0 == generation {
+            self.host_message.take().map(|(_, text)| text)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn log_host_message(&mut self, server: String, text: String) {
+        self.append(ChatScope::Server, server, text, false);
     }
 
     pub(crate) fn set_blocked_senders(&mut self, uids: Vec<String>) {

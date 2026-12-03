@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -40,6 +41,36 @@ struct ChannelNode: Identifiable {
     }
 }
 
+struct HostMessagePrompt: Identifiable, Equatable {
+    let id = UUID()
+    let server: String
+    let serverKey: String
+    let message: String
+    let generation: UInt64
+
+    var preferenceKey: String {
+        SHA256.hash(data: Data((serverKey + "\0" + message).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+enum HostMessagePreferences {
+    static let key = "ignoredHostMessages.v1"
+    static var hasIgnoredMessages: Bool {
+        !(UserDefaults.standard.stringArray(forKey: key) ?? []).isEmpty
+    }
+
+    static func contains(_ prompt: HostMessagePrompt) -> Bool {
+        UserDefaults.standard.stringArray(forKey: key)?.contains(prompt.preferenceKey) == true
+    }
+
+    static func ignore(_ prompt: HostMessagePrompt) {
+        var records = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        records.insert(prompt.preferenceKey)
+        UserDefaults.standard.set(records.sorted(), forKey: key)
+    }
+}
+
 @MainActor
 final class ServerModel: ObservableObject {
     @Published var address = UserDefaults.standard.string(forKey: "lastServer") ?? ""
@@ -65,6 +96,7 @@ final class ServerModel: ObservableObject {
     @Published private(set) var chatSending: ChatConversation?
     @Published private(set) var chatErrors: [ChatConversation: String] = [:]
     @Published private(set) var pendingPokes: [ClientPoke] = []
+    @Published private(set) var hostMessagePrompt: HostMessagePrompt?
     private let chatHistory = ChatHistoryStore.shared
     private let contacts = LocalContacts.shared
     private let whisperReception = WhisperReception.shared
@@ -202,7 +234,13 @@ final class ServerModel: ObservableObject {
                     ClientDiagnostics.shared.record(.connectionFailed, connection: diagnostic)
                     self?.diagnosticConnection = nil
                     self?.disconnect()
-                    self?.error = NSLocalizedString(failure, comment: "Connection error")
+                    let hostDisconnect = "The server ended the connection with a host message."
+                    if failure == hostDisconnect || failure.hasPrefix(hostDisconnect + "\n") {
+                        self?.error = String(localized: "The server ended the connection with a host message.")
+                            + failure.dropFirst(hostDisconnect.count)
+                    } else {
+                        self?.error = NSLocalizedString(failure, comment: "Connection error")
+                    }
                     return
                 }
                 if update != previous {
@@ -243,6 +281,12 @@ final class ServerModel: ObservableObject {
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
                     self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
+                    if let message = connection.takeHostMessage(generation: update.audioGeneration),
+                       let key = update.serverKey {
+                        let prompt = HostMessagePrompt(server: update.server, serverKey: key,
+                                                       message: message, generation: update.audioGeneration)
+                        if !HostMessagePreferences.contains(prompt) { self?.hostMessagePrompt = prompt }
+                    }
                 }
                 try? await Task.sleep(for: .milliseconds(350))
             }
@@ -286,6 +330,7 @@ final class ServerModel: ObservableObject {
     func applySnapshot(_ update: Snapshot, previous: Snapshot?) {
         if update.audioGeneration != generation || update.reconnecting {
             if !pendingPokes.isEmpty { pendingPokes = [] }
+            hostMessagePrompt = nil
         }
         generation = update.audioGeneration
         reconnecting = update.reconnecting
@@ -505,6 +550,13 @@ final class ServerModel: ObservableObject {
         if !pendingPokes.isEmpty { pendingPokes.removeFirst() }
     }
 
+    func acknowledgeHostMessage(_ prompt: HostMessagePrompt, ignore: Bool) {
+        guard hostMessagePrompt == prompt, generation == prompt.generation,
+              !reconnecting, channelTreeServerKey == prompt.serverKey else { return }
+        if ignore { HostMessagePreferences.ignore(prompt) }
+        hostMessagePrompt = nil
+    }
+
     func disconnect() {
         if let diagnosticConnection {
             ClientDiagnostics.shared.record(.disconnected, connection: diagnosticConnection)
@@ -522,6 +574,7 @@ final class ServerModel: ObservableObject {
         chatSending = nil
         chatErrors = [:]
         pendingPokes = []
+        hostMessagePrompt = nil
         pendingInvitePrivilegeKey = nil
         invitePrivilegeKeyResult = nil
         #if os(macOS)

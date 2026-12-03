@@ -7,6 +7,7 @@ struct AppSettingsView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage(ClientNotificationKind.enabledKey) private var notificationsEnabled = false
     @AppStorage(AwayPreferences.asksForReasonKey) private var asksForAwayReason = true
+    @State private var hasIgnoredHostMessages = HostMessagePreferences.hasIgnoredMessages
     @State private var authorization: UNAuthorizationStatus?
     @State private var requestingAuthorization = false
     @State private var authorizationFailed = false
@@ -37,6 +38,15 @@ struct AppSettingsView: View {
                     ServerAwayReasonSetting(server: model.server, key: key).id(key)
                 }
             }
+            Section("Host Message") {
+                Text("Show previously ignored host messages the next time you connect.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Restore Host Message Prompts") {
+                    UserDefaults.standard.removeObject(forKey: HostMessagePreferences.key)
+                    hasIgnoredHostMessages = false
+                }
+                .disabled(!hasIgnoredHostMessages)
+            }
             Section("System notifications") {
                 Toggle("Show system notifications", isOn: Binding(
                     get: { notificationsEnabled }, set: changeNotifications
@@ -65,6 +75,9 @@ struct AppSettingsView: View {
             #endif
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            hasIgnoredHostMessages = HostMessagePreferences.hasIgnoredMessages
+        }
         .task { await refreshAuthorization() }
         .onChange(of: phase) { _, value in
             if value == .active { Task { await refreshAuthorization() } }

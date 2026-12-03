@@ -275,6 +275,15 @@ struct ConnectedServerView: View {
 
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
+            .sheet(item: Binding<HostMessagePrompt?>(get: {
+                guard isSelectedConnection, let prompt = model.hostMessagePrompt,
+                      !HostMessagePreferences.contains(prompt) else { return nil }
+                return prompt
+            }, set: { _ in })) { prompt in
+                HostMessageSheet(prompt: prompt) { ignore in
+                    model.acknowledgeHostMessage(prompt, ignore: ignore)
+                }
+            }
             .task(id: groupAssignmentProbe) {
                 await refreshGroupAssignment(groupAssignmentProbe)
             }
@@ -2559,5 +2568,42 @@ private struct ChannelDescription: View {
         loadError = nil
         defer { loading = false }
         loadError = await model.readChannelDescription(room.id)
+    }
+}
+
+
+private struct HostMessageSheet: View {
+    let prompt: HostMessagePrompt
+    let confirm: (Bool) -> Void
+    @State private var ignore = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Host Message").font(.headline)
+            Text(verbatim: prompt.server).foregroundStyle(.secondary)
+            ScrollView {
+                Text(verbatim: prompt.message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(idealHeight: 120, maxHeight: 250)
+            Toggle("Do not show this message again", isOn: $ignore)
+                #if os(macOS)
+                .toggleStyle(.checkbox)
+                #endif
+            HStack {
+                Spacer()
+                Button("OK") { confirm(ignore) }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        #if os(macOS)
+        .frame(minWidth: 360, idealWidth: 440)
+        #endif
+        .interactiveDismissDisabled()
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        #endif
     }
 }

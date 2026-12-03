@@ -1,6 +1,56 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "The server ended the connection with a host message.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器通过主机消息结束了连接。"
+          }
+        }
+      }
+    },
+    "Show previously ignored host messages the next time you connect.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下次连接时，重新显示此前忽略的主机消息。"
+          }
+        }
+      }
+    },
+    "Host Message": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主机消息"
+          }
+        }
+      }
+    },
+    "Do not show this message again": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不再显示此消息"
+          }
+        }
+      }
+    },
+    "Restore Host Message Prompts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复主机消息提示"
+          }
+        }
+      }
+    },
     "Channel Management": {
       "extractionState": "manual",
       "localizations": {
