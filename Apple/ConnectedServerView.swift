@@ -1116,6 +1116,10 @@ struct ConnectedServerView: View {
                     Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
                     memberActions(for: match.member, in: match.room, target: target, inContextMenu: true)
                 }
+                #else
+                if findMember(target) != nil {
+                    Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
+                }
                 #endif
             }
         }
