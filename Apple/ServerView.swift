@@ -59,8 +59,8 @@ struct ServerView: View {
                                        login: $model.login)
                 TextField("Your nickname", text: $model.nickname)
                 ConnectionLoginFields(login: $model.login)
-                Button("Microphone test", systemImage: "mic") { testingMicrophone = true }
-                    .sheet(isPresented: $testingMicrophone) { MicrophoneTestView() }
+                Button("Audio Settings", systemImage: "slider.horizontal.3") { testingMicrophone = true }
+                    .sheet(isPresented: $testingMicrophone) { MicrophoneTestView(showsAudioSettings: true) }
                 Button("Identities", systemImage: "person.text.rectangle") { managingIdentities = true }
                     .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $model.selectedIdentityUID) }
                 Button("Local contacts", systemImage: "person.2") { managingContacts = true }

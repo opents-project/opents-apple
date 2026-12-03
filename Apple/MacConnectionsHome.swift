@@ -29,7 +29,7 @@ struct MacConnectionsHome: View {
                 detail
                     .frame(maxHeight: .infinity, alignment: .topLeading)
                 Divider()
-                Button("Microphone test", systemImage: "mic") { utility = .microphone }
+                Button("Audio Settings", systemImage: "slider.horizontal.3") { utility = .microphone }
                     .buttonStyle(.borderless)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 12)
@@ -135,7 +135,7 @@ struct MacConnectionsHome: View {
     @ViewBuilder
     private func utilitySheet(_ utility: Utility) -> some View {
         switch utility {
-        case .microphone: MicrophoneTestView()
+        case .microphone: MicrophoneTestView(showsAudioSettings: true)
         case .diagnostics: ClientDiagnosticsView()
         #if DEBUG
         case .offlineFiles: OfflineFilesView()

@@ -246,6 +246,7 @@ final class VoiceAudio: ObservableObject {
 
     private func activateConnectionAudio() {
         #if os(macOS)
+        macMicrophoneInputMode = MacMicrophoneInputMode.saved
         devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
         deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
@@ -275,6 +276,21 @@ final class VoiceAudio: ObservableObject {
     }
 
     #if os(macOS)
+    func refreshOtherAudioDucking() {
+        guard let engine, microphone else { return }
+        MacAudioDucking.apply(to: engine.inputNode)
+    }
+
+    @Published private(set) var macMicrophoneInputMode = MacMicrophoneInputMode.saved
+
+    func setMacMicrophoneInputMode(_ mode: MacMicrophoneInputMode) {
+        guard mode != macMicrophoneInputMode else { return }
+        UserDefaults.standard.set(mode.rawValue, forKey: MacMicrophoneInputMode.key)
+        macMicrophoneInputMode = mode
+        // Respect microphone mute; rebuild a live engine without enabling a muted mic.
+        if tabSelected, voice != nil { configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput) }
+    }
+
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
     private var captureRoute: MacVoiceCaptureRoute?
@@ -287,24 +303,27 @@ final class VoiceAudio: ObservableObject {
         guard tabSelected else { return }
         let previous = devices.preferred[side]
         devices.choose(side, uid: uid)
-        if previous != devices.preferred[side], voice != nil, side == .output || installedTap {
-            configure(mic: microphone, play: requestedOutput)
+        if previous != devices.preferred[side], voice != nil, side == .output || resumeMicrophone {
+            configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput)
         }
     }
 
     func refreshDevices() {
         guard tabSelected, voice != nil else { return }
-        if devices.updateInventory(MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil) {
+        if devices.updateInventory(MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil,
+                                   followsSystemInput: macMicrophoneInputMode == .systemProcessing) {
             configure(mic: microphone, play: requestedOutput)
         }
     }
 
     func handoffAudio(to target: VoiceAudio) {
+        target.macMicrophoneInputMode = MacMicrophoneInputMode.saved
         var targetDevices = MacDeviceSelection(serverKey: target.serverKey)
         let targetMic = target.resumeMicrophone && MicrophoneCapture.isAuthorized
         guard tabSelected, !target.tabSelected, target.engine == nil,
               let engine, engine.isRunning, let player, let targetVoice = target.voice,
               installedTap == targetMic,
+              macMicrophoneInputMode == target.macMicrophoneInputMode,
               devices.preferred == targetDevices.preferred else { return }
 
         // Stop submitting or playing the old connection before changing either route.
@@ -863,19 +882,27 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func startAudio(_ voice: Voice, mic: Bool, play: Bool, preferVoiceProcessing: Bool) throws {
+        #if os(macOS)
+        let systemProcessingRequested = macMicrophoneInputMode == .systemProcessing
+        #else
+        let systemProcessingRequested = true
+        #endif
         func attempt(bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
-            if mic && preferVoiceProcessing {
+            if mic && preferVoiceProcessing && systemProcessingRequested {
                 do { try start(voice, mic: true, play: play, processing: true, bind: bind, verify: verify); return }
                 catch { stopEngine() }
             }
             try start(voice, mic: mic, play: play, processing: false, bind: bind, verify: verify)
             if mic {
                 standardInput = true
-                message = String(localized: "Voice processing unavailable. Using standard microphone input.")
+                if systemProcessingRequested {
+                    message = String(localized: "Voice processing unavailable. Using standard microphone input.")
+                }
             }
         }
         #if os(macOS)
-        try MacDeviceSelection.start(bindings: devices.bindings(microphone: mic)) { ids in
+        let bindings = devices.bindings(microphone: mic, followsSystemInput: systemProcessingRequested)
+        try MacDeviceSelection.start(bindings: bindings) { ids in
             do {
                 try attempt(bind: { try MacAudioHardware.bind(ids, to: $0) }, verify: { engine in
                     devices.actual = try MacAudioHardware.readback(engine, microphone: mic, expected: ids, defaults: devices.inventory?.defaults ?? [:])
@@ -908,7 +935,12 @@ final class VoiceAudio: ObservableObject {
         self.engine = engine
         let player = AVAudioPlayerNode()
         engine.attach(player)
-        if processing { try engine.inputNode.setVoiceProcessingEnabled(true) }
+        if processing {
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            #if os(macOS)
+            MacAudioDucking.apply(to: engine.inputNode)
+            #endif
+        }
         try bind(engine)
         if mic {
             #if os(macOS)

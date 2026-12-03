@@ -11,6 +11,9 @@ struct AppSettingsView: View {
     @State private var authorization: UNAuthorizationStatus?
     @State private var requestingAuthorization = false
     @State private var authorizationFailed = false
+    #if os(macOS)
+    @State private var showingAudioSettings = false
+    #endif
 
     var body: some View {
         #if os(iOS)
@@ -26,11 +29,17 @@ struct AppSettingsView: View {
         }
         #else
         settingsForm.frame(width: 520, height: 560)
+            .sheet(isPresented: $showingAudioSettings) {
+                MicrophoneTestView(settingsAudio: model.connectedSession != nil ? model.audio : nil, showsAudioSettings: true)
+            }
         #endif
     }
 
     private var settingsForm: some View {
         Form {
+            #if os(macOS)
+            Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
+            #endif
             Section("Away Status") {
                 Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
                 if model.connectedSession != nil, !model.server.isEmpty {

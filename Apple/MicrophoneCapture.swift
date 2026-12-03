@@ -1,5 +1,53 @@
 import AVFoundation
 
+#if os(macOS)
+enum MacMicrophoneInputMode: String {
+    case systemProcessing, standard
+    static let key = "audio.macMicrophoneInputMode"
+
+    static var saved: Self {
+        UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .systemProcessing
+    }
+}
+
+enum MacAudioDucking {
+    static let automaticGainKey = "audio.systemVoiceAutomaticGain"
+
+    enum Level: String, CaseIterable {
+        case systemDefault, minimum, medium, maximum
+
+        var systemValue: AVAudioVoiceProcessingOtherAudioDuckingConfiguration.Level {
+            switch self {
+            case .systemDefault: .default
+            case .minimum: .min
+            case .medium: .mid
+            case .maximum: .max
+            }
+        }
+    }
+
+    static let levelKey = "audio.otherAppsDuckingLevel"
+    static let adaptiveKey = "audio.otherAppsAdaptiveDucking"
+
+    static var currentLevel: Level {
+        if let stored = UserDefaults.standard.string(forKey: levelKey), let level = Level(rawValue: stored) {
+            return level
+        }
+        let old = UserDefaults.standard.object(forKey: "audio.reduceOtherAppDucking") as? Bool
+        return old == false ? .systemDefault : .minimum
+    }
+
+    static func apply(to node: AVAudioInputNode) {
+        guard node.isVoiceProcessingEnabled else { return }
+        node.isVoiceProcessingAGCEnabled = UserDefaults.standard.object(forKey: automaticGainKey) as? Bool ?? true
+        node.voiceProcessingOtherAudioDuckingConfiguration = .init(
+            enableAdvancedDucking: ObjCBool(UserDefaults.standard.bool(forKey: adaptiveKey)),
+            duckingLevel: currentLevel.systemValue
+        )
+    }
+}
+#endif
+
 enum MicrophoneCapture {
     static var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
@@ -28,6 +76,13 @@ enum MicrophoneCapture {
               let converter = AVAudioConverter(from: format, to: target) else {
             throw NSError(domain: "OpenTS", code: 1, userInfo: [NSLocalizedDescriptionKey: String(localized: "Microphone format unavailable")])
         }
+        #if os(macOS)
+        if input.isVoiceProcessingEnabled, format.channelCount > 2 {
+            // Voice Processing I/O can expose the aggregate device's channel count.
+            // Keep the microphone pair instead of inferring a surround downmix.
+            converter.channelMap = [0, 1]
+        }
+        #endif
         input.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in receive(buffer, converter) }
     }
 

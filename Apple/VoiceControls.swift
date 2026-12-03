@@ -9,36 +9,6 @@ struct VoiceMenu: View {
     @ObservedObject private var hotKey = TalkHotKey.shared
     @ObservedObject private var whisperHotKey = TalkHotKey.whisper
 
-    @ViewBuilder
-    private func deviceMenu(_ side: DeviceSide) -> some View {
-        let selection = audio.devices
-        let options = selection.inventory?.devices[side] ?? []
-        let uid = selection.preferred[side]
-        let active = side == .input ? audio.hasInputRoute : audio.hasOutputRoute
-        Menu(side == .input ? "Input device" : "Output device") {
-            Picker("Preferred device", selection: Binding(get: { uid }, set: { audio.selectDevice(side, uid: $0) })) {
-                Text("Follow system default").tag(nil as String?)
-                ForEach(options, id: \.uid) { device in
-                    Text(verbatim: device.name).tag(Optional(device.uid))
-                }
-                if let uid, !options.contains(where: { $0.uid == uid }) {
-                    Text("\(selection.savedNames[side] ?? uid) (unavailable)").tag(Optional(uid))
-                }
-            }
-            .pickerStyle(.inline)
-            Divider()
-            if let device = selection.actual[side] {
-                Text("Current device: \(device.name)")
-            } else if active {
-                Text("Current device: Unknown")
-            } else {
-                Text("Current device: Inactive")
-            }
-            if selection.inventory == nil {
-                Button("Retry device discovery", action: audio.refreshDevices)
-            }
-        }
-    }
     #endif
 
     var body: some View {
@@ -62,8 +32,6 @@ struct VoiceMenu: View {
         #endif
         Toggle("Block incoming whispers on this device", isOn: $whisperReception.isBlocked)
         #if os(macOS)
-        deviceMenu(.input)
-        deviceMenu(.output)
         Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
             .disabled(audio.captureMode != .pushToTalk)
         Toggle("Global whisper (\(whisperHotKey.shortcut.label))", isOn: $audio.globalWhisperShortcut)
@@ -193,9 +161,10 @@ struct VoiceControls: View {
     @State private var showingRecording = false
     #if os(macOS)
     @State private var audioPopover: AudioPopover?
+    @State private var showingAudioSettings = false
     @ObservedObject private var hotKey = TalkHotKey.shared
     private enum AudioPopover: Hashable, Identifiable {
-        case playbackVolume, talkShortcut, whisperShortcut
+        case talkShortcut, whisperShortcut
         var id: Self { self }
     }
     #endif
@@ -395,7 +364,7 @@ struct VoiceControls: View {
         Menu {
             VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
             #if os(macOS)
-            Button("Voice playback volume", systemImage: "speaker.wave.2") { audioPopover = .playbackVolume }
+            Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
             Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
             #endif
@@ -415,9 +384,11 @@ struct VoiceControls: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help(Text(audio.recordingActive ? "Recording" : "Audio"))
+        .sheet(isPresented: $showingAudioSettings) {
+            MicrophoneTestView(settingsAudio: audio, showsAudioSettings: true)
+        }
         .popover(item: $audioPopover) { item in
             switch item {
-            case .playbackVolume: MacVoicePlaybackVolumeControl()
             case .talkShortcut: TalkShortcutControl()
             case .whisperShortcut: TalkShortcutControl(kind: .whisper)
             }
@@ -536,24 +507,6 @@ private struct CompactVoiceControlsLayout: Layout {
     private func minimumTrailingWidth(_ trailing: LayoutSubview, ideal: CGFloat) -> CGFloat {
         guard expandsTalk else { return ideal }
         return trailing.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-    }
-}
-#endif
-
-#if os(macOS)
-private struct MacVoicePlaybackVolumeControl: View {
-    @ObservedObject private var volume = MacVoicePlaybackVolume.shared
-
-    var body: some View {
-        VStack(alignment: .leading) {
-            LabeledContent("Voice playback volume") {
-                Text(volume.gain, format: .percent.precision(.fractionLength(0)))
-            }
-            Slider(value: Binding(get: { volume.gain }, set: volume.setGain), in: 0...1, step: 0.01)
-                .accessibilityLabel("Voice playback volume")
-        }
-        .padding()
-        .frame(width: 260)
     }
 }
 #endif

@@ -1,6 +1,147 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Audio Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频设置"
+          }
+        }
+      }
+    },
+    "Automatic Gain Control": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动增益"
+          }
+        }
+      }
+    },
+    "Automatically adjusts microphone volume to keep your voice level steady.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动调节麦克风音量，让说话声音更稳定。"
+          }
+        }
+      }
+    },
+    "Automatically lowers the volume of other apps when someone speaks.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有人说话时自动降低其他应用的音量。"
+          }
+        }
+      }
+    },
+    "Other App Audio Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他应用音量压低"
+          }
+        }
+      }
+    },
+    "System Default Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统默认"
+          }
+        }
+      }
+    },
+    "Minimum Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低"
+          }
+        }
+      }
+    },
+    "Medium Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中等"
+          }
+        }
+      }
+    },
+    "Maximum Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高"
+          }
+        }
+      }
+    },
+    "Adaptive Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自适应压低"
+          }
+        }
+      }
+    },
+    "Microphone Input Mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风输入模式"
+          }
+        }
+      }
+    },
+    "System Call Mode (Echo Cancellation)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统通话模式（回声消除）"
+          }
+        }
+      }
+    },
+    "Standard Microphone Input": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通麦克风输入"
+          }
+        }
+      }
+    },
     "The server ended the connection with a host message.": {
       "localizations": {
         "zh-Hans": {

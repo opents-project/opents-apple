@@ -49,6 +49,15 @@ enum MacAudioDevicesCheck {
         routes = MacDeviceSelection(store: UserDefaults(suiteName: suite)!)
         routes.inventory = initial
         precondition(routes.bindings(microphone: true) == selected && routes.actual.isEmpty)
+        precondition(routes.bindings(microphone: true, followsSystemInput: true) == [.output: phones.id])
+        var followsSystem = routes
+        var changedInput = initial
+        let replacementMic = MacAudioDevice(id: 14, uid: "other-mic", name: "Other Microphone")
+        changedInput.devices[.input] = [mic, replacementMic]
+        changedInput.defaults[.input] = replacementMic.id
+        precondition(followsSystem.updateInventory(changedInput, microphone: true, outputActive: true,
+                                                   followsSystemInput: true))
+        precondition(followsSystem.bindings(microphone: true) == selected)
 
         var serverA = MacDeviceSelection(store: store, serverKey: "A")
         serverA.inventory = initial

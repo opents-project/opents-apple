@@ -1,4 +1,5 @@
 import AVFoundation
+import OSLog
 import SwiftUI
 
 /// A separate meter owns the input level and the last five seconds of each test.
@@ -43,25 +44,67 @@ protocol MicrophoneTestSource: AnyObject {
 
 @MainActor
 final class MicrophoneTest: ObservableObject {
-    enum State: Equatable { case idle, requesting, starting, running, playing, failed(String) }
+    enum State: Equatable { case idle, requesting, starting, running, failed(String) }
     @Published private(set) var state = State.idle
+    @Published private(set) var isPlaying = false
+    @Published private(set) var playbackError: String?
     private(set) var inputName: String?
     private var meter: LocalInputMeter?
     private var source: MicrophoneTestSource?
     private var request: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private var playbackCompletion: Task<Void, Never>?
-    #if os(iOS)
-    private var playbackSessionActive = false
-    #endif
     var level: Double? { meter?.level }
     var receivingOnlyZeros: Bool { meter?.receivingOnlyZeros == true }
 
     private let permission: () async -> Bool
-    private let makeSource: () -> MicrophoneTestSource
+    private let makeSource: (() -> MicrophoneTestSource)?
+    #if os(macOS)
+    @Published private(set) var inputDevices: [MacAudioDevice] = []
+    @Published private(set) var outputDevices: [MacAudioDevice] = []
+    @Published private(set) var outputUID: String?
+    @Published private(set) var inputUID: String?
+    @Published private(set) var inputMode = MacMicrophoneInputMode.saved
+    private(set) var actualInputMode: MacMicrophoneInputMode?
+
+    func refreshInputDevices() {
+        let inventory = MacAudioHardware.inventory()
+        inputDevices = inventory?.devices[.input] ?? []
+        outputDevices = inventory?.devices[.output] ?? []
+    }
+
+    func selectInputDevice(_ uid: String?) {
+        guard inputUID != uid else { return }
+        inputUID = uid
+        restartIfTesting()
+    }
+
+    func selectOutputDevice(_ uid: String?) {
+        guard outputUID != uid else { return }
+        outputUID = uid
+        stopPlayback()
+        if inputMode == .systemProcessing { restartIfTesting() }
+    }
+
+    func selectInputMode(_ mode: MacMicrophoneInputMode) {
+        guard inputMode != mode else { return }
+        inputMode = mode
+        restartIfTesting()
+    }
+
+    private func restartIfTesting() {
+        switch state {
+        case .requesting, .starting, .running, .failed:
+            stop()
+            start()
+        case .idle:
+            break
+        }
+    }
+    #endif
 
     init(permission: @escaping () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) },
-         makeSource: @escaping @MainActor () -> MicrophoneTestSource = { LocalMicrophoneInput() }) {
+         makeSource: (@MainActor () -> MicrophoneTestSource)? = nil) {
         self.permission = permission
         self.makeSource = makeSource
     }
@@ -88,7 +131,13 @@ final class MicrophoneTest: ObservableObject {
     }
 
     private func open(_ run: LocalInputMeter, preferVoiceProcessing: Bool = true) {
-        let input = makeSource()
+        #if os(macOS)
+        let input = makeSource?() ?? LocalMicrophoneInput(
+            inputUID: inputMode == .systemProcessing ? nil : inputUID,
+            outputUID: outputUID, mode: inputMode)
+        #else
+        let input = makeSource?() ?? LocalMicrophoneInput()
+        #endif
         source = input
         do {
             let name = try input.start(meter: run, preferVoiceProcessing: preferVoiceProcessing) { [weak self, weak run] event in
@@ -104,6 +153,9 @@ final class MicrophoneTest: ObservableObject {
             }
             guard meter === run else { return }
             inputName = name
+            #if os(macOS)
+            actualInputMode = (input as? LocalMicrophoneInput)?.actualInputMode
+            #endif
             state = .running
         } catch {
             fail(String(localized: "Microphone unavailable: \(error.localizedDescription)"))
@@ -111,45 +163,58 @@ final class MicrophoneTest: ObservableObject {
     }
 
     func stop() {
+        stopPlayback()
+        playbackError = nil
         meter = nil
         request?.cancel()
         request = nil
         source?.stop()
         source = nil
         inputName = nil
-        playbackCompletion?.cancel()
-        playbackCompletion = nil
-        player?.stop()
-        player = nil
-        #if os(iOS)
-        if playbackSessionActive {
-            playbackSessionActive = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        #if os(macOS)
+        actualInputMode = nil
         #endif
         state = .idle
     }
 
+    func stopPlayback() {
+        playbackCompletion?.cancel()
+        playbackCompletion = nil
+        player?.stop()
+        player = nil
+        isPlaying = false
+    }
+
     func playRecentAudio() {
-        guard state == .running, let data = meter?.playbackData() else { return }
-        stop()
+        guard state == .running, !isPlaying, let data = meter?.playbackData() else { return }
+        playbackError = nil
         do {
-            #if os(iOS)
-            try MicrophoneCapture.activateSession(microphone: false, processing: false)
-            playbackSessionActive = true
-            #endif
             let player = try AVAudioPlayer(data: data, fileTypeHint: AVFileType.wav.rawValue)
-            self.player = player
+            #if os(macOS)
+            if let outputUID {
+                guard MacAudioHardware.inventory()?.devices[.output]?.contains(where: { $0.uid == outputUID }) == true else {
+                    throw DeviceBindingFailure(side: .output)
+                }
+                player.currentDevice = outputUID
+                guard player.currentDevice == outputUID else {
+                    throw DeviceBindingFailure(side: .output)
+                }
+            }
+            #endif
             guard player.play() else {
                 throw CocoaError(.fileReadUnknown)
             }
-            state = .playing
+            self.player = player
+            isPlaying = true
             playbackCompletion = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(player.duration)) } catch { return }
-                self?.stop()
+                while player.isPlaying {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                }
+                guard !Task.isCancelled else { return }
+                self?.stopPlayback()
             }
         } catch {
-            fail(String(localized: "Playback unavailable: \(error.localizedDescription)"))
+            playbackError = String(localized: "Playback unavailable: \(error.localizedDescription)")
         }
     }
 
@@ -161,9 +226,22 @@ final class MicrophoneTest: ObservableObject {
 
 @MainActor
 private final class LocalMicrophoneInput: MicrophoneTestSource {
+    private static let logger = Logger(subsystem: "org.opents.macos", category: "MicrophoneTest")
     private var engine: AVAudioEngine?
     private var gate: CaptureGate?
     private var observers: [NSObjectProtocol] = []
+    #if os(macOS)
+    private let inputUID: String?
+    private let outputUID: String?
+    private let mode: MacMicrophoneInputMode
+    private(set) var actualInputMode: MacMicrophoneInputMode?
+
+    init(inputUID: String?, outputUID: String?, mode: MacMicrophoneInputMode) {
+        self.inputUID = inputUID
+        self.outputUID = outputUID
+        self.mode = mode
+    }
+    #endif
     #if os(iOS)
     private var sessionActive = false
     #endif
@@ -172,7 +250,12 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                onEvent: @escaping @MainActor (MicrophoneTestInputEvent) -> Void) throws -> String? {
         func attempt(bind: (AVAudioEngine) throws -> Void, name: (AVAudioEngine) throws -> String?) throws -> String? {
             // Match the call's voice-processing preference and plain-input fallback.
-            for processing in preferVoiceProcessing ? [true, false] : [false] {
+            #if os(macOS)
+            let systemProcessingRequested = mode == .systemProcessing
+            #else
+            let systemProcessingRequested = true
+            #endif
+            for processing in preferVoiceProcessing && systemProcessingRequested ? [true, false] : [false] {
                 do {
                     #if os(iOS)
                     try MicrophoneCapture.activateSession(microphone: true, processing: processing)
@@ -180,7 +263,12 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                     #endif
                     let engine = AVAudioEngine()
                     self.engine = engine
-                    if processing { try engine.inputNode.setVoiceProcessingEnabled(true) }
+                    if processing {
+                        try engine.inputNode.setVoiceProcessingEnabled(true)
+                        #if os(macOS)
+                        MacAudioDucking.apply(to: engine.inputNode)
+                        #endif
+                    }
                     try bind(engine)
                     let gate = CaptureGate()
                     let inputFormat = engine.inputNode.outputFormat(forBus: 0)
@@ -196,12 +284,21 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
                         if !gate.consume(buffer, converter: converter, send: meter.measure) { notify(.conversionFailed) }
                     }
                     self.gate = gate
+                    #if os(macOS)
+                    if processing { MacAudioHardware.alignVoiceProcessingSampleRates(in: engine) }
+                    #endif
                     try engine.start()
                     let actual = try name(engine)
+                    #if os(macOS)
+                    actualInputMode = processing ? .systemProcessing : .standard
+                    #endif
                     observe(engine, notify: notify)
                     gate.configure(held: true, threshold: nil)
                     return actual
                 } catch {
+                    if processing {
+                        Self.logger.error("Voice processing fallback: \(String(reflecting: error), privacy: .public)")
+                    }
                     stop()
                     if !processing { throw error }
                 }
@@ -209,18 +306,48 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
             return nil
         }
         #if os(macOS)
-        var selection = MacDeviceSelection()
-        selection.inventory = MacAudioHardware.inventory()
-        let input = selection.bindings(microphone: true).filter { $0.key == .input }
-        var actual: String?
-        try MacDeviceSelection.start(bindings: input) { ids in
-            actual = try attempt(bind: { try MacAudioHardware.bind(ids, to: $0) }, name: { engine in
-                let id = engine.inputNode.auAudioUnit.deviceID
-                try MacDeviceSelection.verify(.input, actual: id, bindings: ids, defaults: selection.inventory?.defaults ?? [:])
-                return MacAudioHardware.device(id)?.name
-            })
+        let inventory = MacAudioHardware.inventory()
+        let available = inventory?.devices[.input] ?? []
+        let expected: MacAudioDevice?
+        if let inputUID {
+            guard let chosen = available.first(where: { $0.uid == inputUID }) else {
+                throw DeviceBindingFailure(side: .input)
+            }
+            expected = chosen
+        } else {
+            expected = available.first { $0.id == inventory?.defaults[.input] }
         }
-        return actual
+        var processingBindings: [DeviceSide: UInt32] = [:]
+        return try attempt(bind: { engine in
+            var bindings: [DeviceSide: UInt32] = [:]
+            let processing = engine.inputNode.isVoiceProcessingEnabled
+            if (!processing || inputUID != nil), let expected { bindings[.input] = expected.id }
+            if processing, let outputUID {
+                guard let output = inventory?.devices[.output]?.first(where: { $0.uid == outputUID }) else {
+                    throw DeviceBindingFailure(side: .output)
+                }
+                bindings[.output] = output.id
+            }
+            if processing { processingBindings = bindings }
+            try MacAudioHardware.bind(bindings, to: engine)
+        }, name: { engine in
+            let id = MacAudioHardware.inputDeviceID(engine, bindings: processingBindings, defaults: inventory?.defaults ?? [:])
+            if engine.inputNode.isVoiceProcessingEnabled {
+                let ducking = engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration
+                Self.logger.notice("Voice processing readback: input=\(id), expected=\(expected?.id ?? 0), output=\(engine.outputNode.auAudioUnit.deviceID), ducking=\(ducking.duckingLevel.rawValue), adaptive=\(ducking.enableAdvancedDucking.boolValue), muted=\(engine.inputNode.isVoiceProcessingInputMuted)")
+            }
+            if let expected, id != expected.id { throw DeviceBindingFailure(side: .input) }
+            if inventory != nil, !available.contains(where: { $0.id == id }) {
+                throw DeviceBindingFailure(side: .input)
+            }
+            if engine.inputNode.isVoiceProcessingEnabled, let outputUID {
+                let outputID = engine.outputNode.auAudioUnit.deviceID
+                guard MacAudioHardware.device(outputID)?.uid == outputUID else {
+                    throw DeviceBindingFailure(side: .output)
+                }
+            }
+            return MacAudioHardware.device(id)?.name
+        })
         #else
         return try attempt(bind: { _ in }, name: { _ in AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName })
         #endif

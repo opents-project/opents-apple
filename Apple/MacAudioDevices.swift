@@ -61,20 +61,21 @@ struct MacDeviceSelection {
         preferred[side] = uid
     }
 
-    func bindings(microphone: Bool) -> [DeviceSide: AudioDeviceID] {
+    func bindings(microphone: Bool, followsSystemInput: Bool = false) -> [DeviceSide: AudioDeviceID] {
         var ids: [DeviceSide: AudioDeviceID] = [:]
-        for side in DeviceSide.allCases where side == .output || microphone {
+        for side in DeviceSide.allCases where side == .output || (microphone && !followsSystemInput) {
             ids[side] = inventory?.devices[side]?.first { $0.uid == preferred[side] }?.id
         }
         return ids
     }
 
-    mutating func updateInventory(_ latest: DeviceInventory?, microphone: Bool, outputActive: Bool) -> Bool {
+    mutating func updateInventory(_ latest: DeviceInventory?, microphone: Bool, outputActive: Bool,
+                                  followsSystemInput: Bool = false) -> Bool {
         let previous = inventory
         guard latest != previous else { return false }
-        let oldBindings = bindings(microphone: microphone)
+        let oldBindings = bindings(microphone: microphone, followsSystemInput: followsSystemInput)
         inventory = latest
-        let updated = bindings(microphone: microphone)
+        let updated = bindings(microphone: microphone, followsSystemInput: followsSystemInput)
         if oldBindings != updated || !outputActive { return true }
         return DeviceSide.allCases.contains { side in
             (side == .output || microphone) && previous?.defaults[side] != latest?.defaults[side] &&
@@ -162,12 +163,22 @@ enum MacAudioHardware {
     }
 
     static func bind(_ ids: [DeviceSide: AudioDeviceID], to engine: AVAudioEngine) throws {
+        let ids = effectiveBindings(ids, for: engine)
         for side in DeviceSide.allCases {
             guard let id = ids[side] else { continue }
             let unit = side == .input ? engine.inputNode.auAudioUnit : engine.outputNode.auAudioUnit
             do { try unit.setDeviceID(id) }
             catch { throw DeviceBindingFailure(side: side) }
         }
+    }
+
+    private static func effectiveBindings(_ ids: [DeviceSide: AudioDeviceID],
+                                          for engine: AVAudioEngine) -> [DeviceSide: AudioDeviceID] {
+        guard !ids.isEmpty, engine.inputNode.isVoiceProcessingEnabled,
+              let defaults = inventory()?.defaults else { return ids }
+        // The system can initialize Voice Processing I/O directly on its defaults.
+        // Rebinding the same devices can disturb the duplex unit's reference route.
+        return ids.filter { defaults[$0.key] != $0.value }
     }
 
     static func alignVoiceProcessingSampleRates(in engine: AVAudioEngine) {
@@ -184,11 +195,27 @@ enum MacAudioHardware {
                          expected: [DeviceSide: AudioDeviceID], defaults: [DeviceSide: AudioDeviceID]) throws -> [DeviceSide: MacAudioDevice] {
         var active: [DeviceSide: MacAudioDevice] = [:]
         for side in DeviceSide.allCases where side == .output || microphone {
-            let id = side == .input ? engine.inputNode.auAudioUnit.deviceID : engine.outputNode.auAudioUnit.deviceID
+            let id = side == .input ? inputDeviceID(engine, bindings: expected, defaults: defaults)
+                : engine.outputNode.auAudioUnit.deviceID
             try MacDeviceSelection.verify(side, actual: id, bindings: expected, defaults: defaults)
             active[side] = device(id)
         }
         return active
+    }
+
+    static func inputDeviceID(_ engine: AVAudioEngine, bindings: [DeviceSide: AudioDeviceID],
+                              defaults: [DeviceSide: AudioDeviceID]) -> AudioDeviceID {
+        let input = engine.inputNode.auAudioUnit.deviceID
+        // On unbound Voice Processing I/O, both nodes can report the shared
+        // unit's reference speaker. Core Audio chooses the system mic in this mode.
+        if engine.inputNode.isVoiceProcessingEnabled,
+           bindings.allSatisfy({ defaults[$0.key] == $0.value }),
+           let output = defaults[.output], output != kAudioObjectUnknown,
+           input == output, engine.outputNode.auAudioUnit.deviceID == output,
+           let microphone = defaults[.input], microphone != kAudioObjectUnknown {
+            return microphone
+        }
+        return input
     }
 }
 
