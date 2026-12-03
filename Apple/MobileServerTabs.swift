@@ -320,8 +320,8 @@ struct MobileServerConnectionMenu: View {
 
     private var connectionRowHeight: CGFloat { typeSize.isAccessibilitySize ? 82 : 50 }
     private let popoverIconWidth: CGFloat = 20
-    private let popoverIconSpacing: CGFloat = 10
-    private let popoverLeadingInset: CGFloat = 16
+    private let popoverIconSpacing: CGFloat = 11
+    private let popoverLeadingInset: CGFloat = 28
     private let popoverTrailingInset: CGFloat = 12
 
     private var connectionPopover: some View {
@@ -406,16 +406,18 @@ struct MobileServerConnectionMenu: View {
         } label: {
             HStack(alignment: .center, spacing: popoverIconSpacing) {
                 Image(systemName: icon)
+                    .font(.body.weight(.regular))
                     .imageScale(.medium)
                     .frame(width: popoverIconWidth)
                     .accessibilityHidden(true)
                 Text(title)
+                    .font(.body)
+                    .fontWeight(.regular)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .font(.body.weight(.regular))
         .foregroundStyle(role == .destructive ? Color(uiColor: .systemRed) : Color.primary)
     }
 
