@@ -1,6 +1,88 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Find a target": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索目标"
+          }
+        }
+      }
+    },
+    "This removes all saved voice messages from this device and cannot be undone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将永久删除此设备保存的所有对讲语音。"
+          }
+        }
+      }
+    },
+    "Excluded senders are hidden from live playback and history. Their saved voice messages return when included again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消勾选后，将静音此人的实时对讲并隐藏其历史记录。重新勾选即可回听。"
+          }
+        }
+      }
+    },
+    "No Talk Senders Yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无对讲发话人"
+          }
+        }
+      }
+    },
+    "No Talks Match the Sender Filter": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有符合筛选条件的对讲记录"
+          }
+        }
+      }
+    },
+    "Filter Talk Senders": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筛选对讲发话人"
+          }
+        }
+      }
+    },
+    "Push-to-talk shortcut: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按键说话快捷键：%@"
+          }
+        }
+      }
+    },
+    "Audio Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频设置"
+          }
+        }
+      }
+    },
     "Preferred input unavailable": {
       "localizations": {
         "zh-Hans": {
@@ -27,17 +109,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "音频正在使用，暂时无法测试麦克风。"
-          }
-        }
-      }
-    },
-    "Audio Settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音频设置"
           }
         }
       }
@@ -69,105 +140,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "有人说话时自动降低其他应用的音量。"
-          }
-        }
-      }
-    },
-    "Other App Audio Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他应用音量压低"
-          }
-        }
-      }
-    },
-    "System Default Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "系统默认"
-          }
-        }
-      }
-    },
-    "Minimum Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最低"
-          }
-        }
-      }
-    },
-    "Medium Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中等"
-          }
-        }
-      }
-    },
-    "Maximum Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最高"
-          }
-        }
-      }
-    },
-    "Adaptive Ducking": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自适应压低"
-          }
-        }
-      }
-    },
-    "Microphone Input Mode": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "麦克风输入模式"
-          }
-        }
-      }
-    },
-    "System Call Mode (Echo Cancellation)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "系统通话模式（回声消除）"
-          }
-        }
-      }
-    },
-    "Standard Microphone Input": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "普通麦克风输入"
           }
         }
       }
@@ -464,50 +436,6 @@
         }
       }
     },
-    "Whisper History": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密语历史"
-          }
-        }
-      }
-    },
-    "No whispers yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无密语"
-          }
-        }
-      }
-    },
-    "Sent whisper": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已发送密语"
-          }
-        }
-      }
-    },
-    "Received whisper": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收到密语"
-          }
-        }
-      }
-    },
     "Clear History": {
       "extractionState": "manual",
       "localizations": {
@@ -515,17 +443,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "清空历史"
-          }
-        }
-      }
-    },
-    "Clear whisper history?": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清空密语历史？"
           }
         }
       }
@@ -661,13 +578,6 @@
         }
       }
     },
-    "Enable global whisper": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "启用全局耳语" }
-        }
-      }
-    },
     "Notifications and Sounds": {
       "extractionState": "manual",
       "localizations": {
@@ -675,50 +585,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "通知与提示音"
-          }
-        }
-      }
-    },
-    "Whisper shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密语快捷键"
-          }
-        }
-      }
-    },
-    "Whisper shortcut…": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密语快捷键…"
-          }
-        }
-      }
-    },
-    "Global whisper (%@)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局密语（%@）"
-          }
-        }
-      }
-    },
-    "Whisper shortcut unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密语快捷键不可用"
           }
         }
       }
@@ -818,17 +684,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "空间声音定位适合戴耳机使用。"
-          }
-        }
-      }
-    },
-    "Block incoming whispers on this device": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "屏蔽传入耳语"
           }
         }
       }
@@ -1093,39 +948,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "离线或不可见"
-          }
-        }
-      }
-    },
-    "Whisper Targets": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "密语目标"
-          }
-        }
-      }
-    },
-    "Stop whispering": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停止密语"
-          }
-        }
-      }
-    },
-    "Hold to Whisper": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按住密语"
           }
         }
       }
@@ -3422,16 +3244,6 @@
         }
       }
     },
-    "Push to Talk Panel": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按住说话面板"
-          }
-        }
-      }
-    },
     "No connected servers": {
       "localizations": {
         "zh-Hans": {
@@ -5319,13 +5131,453 @@
         }
       }
     },
-    "Push-to-Talk Panel": {
+    "Intercom": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按键发言面板"
+            "value": "对讲"
+          }
+        }
+      }
+    },
+    "Intercom Channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对讲频道"
+          }
+        }
+      }
+    },
+    "TS Channels": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TS 频道"
+          }
+        }
+      }
+    },
+    "New Intercom Channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建对讲频道"
+          }
+        }
+      }
+    },
+    "Intercom Channel Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对讲频道名称"
+          }
+        }
+      }
+    },
+    "Choose Targets": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择目标"
+          }
+        }
+      }
+    },
+    "Talk History": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对讲历史"
+          }
+        }
+      }
+    },
+    "No Talk History": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有对讲历史"
+          }
+        }
+      }
+    },
+    "Could not save local talk history": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存本机对讲历史"
+          }
+        }
+      }
+    },
+    "Clear local talk history?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空本机对讲历史？"
+          }
+        }
+      }
+    },
+    "Not played live": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未实时播放"
+          }
+        }
+      }
+    },
+    "Play voice message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放语音"
+          }
+        }
+      }
+    },
+    "Could not send to: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分目标未发出：%@"
+          }
+        }
+      }
+    },
+    "Transmitting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对讲中…"
+          }
+        }
+      }
+    },
+    "Edit Intercom Channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑对讲频道"
+          }
+        }
+      }
+    },
+    "Create Intercom Channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建对讲频道"
+          }
+        }
+      }
+    },
+    "Targets": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标"
+          }
+        }
+      }
+    },
+    "Add Targets": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加目标"
+          }
+        }
+      }
+    },
+    "Choose the people, TS channels, or groups that should receive this intercom channel.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择能收到此对讲频道语音的成员、TS 频道或群组。"
+          }
+        }
+      }
+    },
+    "Connect to a server to add targets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接服务器后可添加目标。"
+          }
+        }
+      }
+    },
+    "Delete Intercom Channel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除对讲频道"
+          }
+        }
+      }
+    },
+    "Delete this intercom channel?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这个对讲频道？"
+          }
+        }
+      }
+    },
+    "Remove Target": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除目标"
+          }
+        }
+      }
+    },
+    "Remove Target: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除目标：%@"
+          }
+        }
+      }
+    },
+    "Turn on the microphone to use intercom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风已关闭，打开后才能对讲"
+          }
+        }
+      }
+    },
+    "Turn on audio output to use intercom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "声音输出已关闭，打开后才能对讲"
+          }
+        }
+      }
+    },
+    "Intercom cannot use the microphone right now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法使用麦克风对讲"
+          }
+        }
+      }
+    },
+    "Talk history storage limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对讲历史上限"
+          }
+        }
+      }
+    },
+    "Oldest voice messages are removed first when the limit is reached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超过上限时，先清理最早的语音。"
+          }
+        }
+      }
+    },
+    "Reduce the history storage limit?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降低对讲历史上限？"
+          }
+        }
+      }
+    },
+    "Reduce Limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降低上限"
+          }
+        }
+      }
+    },
+    "Reducing the limit removes the oldest saved voice messages first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降低上限会从最早的语音开始清理。"
+          }
+        }
+      }
+    },
+    "Other App Audio Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他应用音量压低"
+          }
+        }
+      }
+    },
+    "System Default Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统默认"
+          }
+        }
+      }
+    },
+    "Minimum Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低"
+          }
+        }
+      }
+    },
+    "Medium Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中等"
+          }
+        }
+      }
+    },
+    "Maximum Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高"
+          }
+        }
+      }
+    },
+    "Adaptive Ducking": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自适应压低"
+          }
+        }
+      }
+    },
+    "Microphone Input Mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风输入模式"
+          }
+        }
+      }
+    },
+    "System Call Mode (Echo Cancellation)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统通话模式（回声消除）"
+          }
+        }
+      }
+    },
+    "Standard Microphone Input": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通麦克风输入"
           }
         }
       }
@@ -10524,17 +10776,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "激活以开始发言"
-          }
-        }
-      }
-    },
-    "Whisper control active": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "耳语操作中"
           }
         }
       }

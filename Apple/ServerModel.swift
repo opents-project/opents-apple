@@ -99,9 +99,10 @@ final class ServerModel: ObservableObject {
     @Published private(set) var hostMessagePrompt: HostMessagePrompt?
     private let chatHistory = ChatHistoryStore.shared
     private let contacts = LocalContacts.shared
-    private let whisperReception = WhisperReception.shared
+    private let talkHistory = TalkGroupHistory.shared
+    private var talkFilterObservation: AnyCancellable?
+    private var talkHistoryObservation: AnyCancellable?
     private var contactsObservation: AnyCancellable?
-    private var whisperReceptionObservation: AnyCancellable?
     private(set) var chatAccount: ChatAccount?
     private var chatObservation: AnyCancellable?
     private var chatReading: ChatConversation?
@@ -147,8 +148,13 @@ final class ServerModel: ObservableObject {
 
     init(channelTreeDefaults: UserDefaults = .standard) {
         self.channelTreeDefaults = channelTreeDefaults
-        whisperReceptionObservation = whisperReception.$isBlocked.sink { [weak self] blocked in
-            self?.session?.setIncomingWhispersBlocked(blocked: blocked)
+        talkFilterObservation = talkHistory.$filteredSenders.sink { [weak self] senders in
+            self?.session?.audio().setFilteredTalkSenders(uids: Array(senders.keys))
+        }
+        talkHistoryObservation = talkHistory.$revision.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            self.audio.voice?.clearTalkHistory()
+            self.session?.audio().clearTalkHistory()
         }
         contactsObservation = contacts.$entries.sink { [weak self] entries in
             guard let self else { return }
@@ -223,7 +229,7 @@ final class ServerModel: ObservableObject {
             appVersion: appVersion, login: login.coreOptions,
             blockedSenders: LocalContacts.blockedUIDs(in: contacts.entries)
         )
-        connection.setIncomingWhispersBlocked(blocked: whisperReception.isBlocked)
+        connection.audio().setFilteredTalkSenders(uids: Array(talkHistory.filteredSenders.keys))
         session = connection
         active = true
         observer = Task { [weak self] in
@@ -244,10 +250,10 @@ final class ServerModel: ObservableObject {
                     return
                 }
                 if update != previous {
-                    if let account = self?.chatAccount, !update.reconnecting,
-                       let key = update.serverKey, !update.identityUid.isEmpty,
-                       account != ChatAccount(server: key, identity: update.identityUid) {
-                        _ = connection.audio().takeWhisperActivity()
+                    if let self, let voice = self.audio.voice,
+                       update.audioGeneration != previous?.audioGeneration
+                        || (update.reconnecting && previous?.reconnecting != true) {
+                        self.talkHistory.collect(from: voice, server: self.server, finish: true)
                     }
                     self?.applySnapshot(update, previous: previous)
                     if update.reconnecting {
@@ -265,6 +271,7 @@ final class ServerModel: ObservableObject {
                             ClientDiagnostics.shared.record(reconnected ? .reconnected : .connected, connection: diagnostic)
                             if let self {
                                 let voice = connection.audio()
+                                voice.setFilteredTalkSenders(uids: Array(self.talkHistory.filteredSenders.keys))
                                 voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
                                 self.audio.connect(voice, serverKey: update.serverKey ?? "address:\(destination)")
                             }
@@ -277,7 +284,9 @@ final class ServerModel: ObservableObject {
                     previous = update
                 }
                 self?.receiveChat(connection.takeChat())
-                self?.receiveWhisperActivity(connection.audio())
+                if let self, let voice = self.audio.voice {
+                    self.talkHistory.collect(from: voice, server: self.server)
+                }
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
                     self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
@@ -349,7 +358,6 @@ final class ServerModel: ObservableObject {
             currentChannel = update.currentChannel
             if update.rooms != previous?.rooms {
                 channels = ChannelNode.tree(update.rooms)
-                audio.checkWhisperRecipients(in: channels)
             }
         }
         refreshTransmission()
@@ -540,12 +548,6 @@ final class ServerModel: ObservableObject {
         ClientNotifications.post(.poke, connectionID: notificationConnectionID)
     }
 
-    private func receiveWhisperActivity(_ voice: Voice) {
-        guard let account = chatAccount else { return }
-        let events = voice.takeWhisperActivity()
-        if !events.isEmpty { WhisperHistoryStore.shared.append(events, account: account) }
-    }
-
     func dismissPoke() {
         if !pendingPokes.isEmpty { pendingPokes.removeFirst() }
     }
@@ -564,8 +566,8 @@ final class ServerModel: ObservableObject {
         }
         if let session {
             receiveChat(session.takeChat(), notify: false)
-            receiveWhisperActivity(session.audio())
         }
+        if let voice = audio.voice { talkHistory.collect(from: voice, server: server, finish: true) }
         chatAccount = nil
         chatObservation = nil
         chatReading = nil

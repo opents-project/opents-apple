@@ -2,13 +2,11 @@ import SwiftUI
 
 struct VoiceMenu: View {
     @ObservedObject var audio: VoiceAudio
-    @ObservedObject private var whisperReception = WhisperReception.shared
     var includesMuteControls = true
     var showActivationThreshold: (() -> Void)?
     #if os(macOS)
     @ObservedObject private var hotKey = TalkHotKey.shared
-    @ObservedObject private var whisperHotKey = TalkHotKey.whisper
-
+    var showTalkShortcut: (() -> Void)?
     #endif
 
     var body: some View {
@@ -18,7 +16,21 @@ struct VoiceMenu: View {
             }
         }
         .pickerStyle(.inline)
+        #if os(macOS)
+        if audio.captureMode == .pushToTalk {
+            Divider()
+            if let showTalkShortcut {
+                Button("Push-to-talk shortcut: \(hotKey.shortcut.label)", systemImage: "chevron.forward",
+                       action: showTalkShortcut)
+            } else {
+                Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
+            }
+        }
+        #endif
         if audio.voiceActivated, let showActivationThreshold {
+            #if os(macOS)
+            Divider()
+            #endif
             Button("Activation threshold · \(Int(audio.threshold)) dBFS", systemImage: "chevron.forward",
                    action: showActivationThreshold)
         }
@@ -30,13 +42,7 @@ struct VoiceMenu: View {
                    action: audio.toggleSpeaker)
         }
         #endif
-        Toggle("Block incoming whispers on this device", isOn: $whisperReception.isBlocked)
         #if os(macOS)
-        Toggle("Global push to talk (\(hotKey.shortcut.label))", isOn: $audio.globalShortcut)
-            .disabled(audio.captureMode != .pushToTalk)
-        Toggle("Global whisper (\(whisperHotKey.shortcut.label))", isOn: $audio.globalWhisperShortcut)
-            .disabled(!audio.captureMode.allowsWhisper)
-        if audio.whisperShortcutUnavailable { Text("Whisper shortcut unavailable") }
         if includesMuteControls {
             ConnectionAudioActions(audio: audio, inMenu: true)
         }
@@ -154,19 +160,14 @@ struct VoiceControls: View {
     @ObservedObject var audio: VoiceAudio
     let compact: Bool
     let revealChannel: () -> Void
-    var whisperControl: WhisperHoldButton? = nil
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
     @State private var showingRecording = false
     @State private var showingAudioSettings = false
     #if os(macOS)
-    @State private var audioPopover: AudioPopover?
+    @State private var showingTalkShortcut = false
     @ObservedObject private var hotKey = TalkHotKey.shared
-    private enum AudioPopover: Hashable, Identifiable {
-        case talkShortcut, whisperShortcut
-        var id: Self { self }
-    }
     #endif
     @GestureState private var holding = false
     @State private var accessibleHolding = false
@@ -311,7 +312,6 @@ struct VoiceControls: View {
             audioControls.fixedSize(horizontal: true, vertical: false)
             availabilityStatus.layoutPriority(-1)
             Spacer(minLength: 4)
-            whisperControl
             talk
         }
     }
@@ -330,10 +330,7 @@ struct VoiceControls: View {
                     }
                     audioControls
                 }
-                HStack(spacing: 4) {
-                    whisperControl.fixedSize(horizontal: true, vertical: false)
-                    talk
-                }
+                talk
                 ViewThatFits(in: .horizontal) {
                     availabilityStatus.fixedSize(horizontal: true, vertical: false)
                     Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
@@ -365,12 +362,14 @@ struct VoiceControls: View {
 
     private var settings: some View {
         Menu {
-            VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
-            Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             #if os(macOS)
-            Button("Push-to-talk shortcut…", systemImage: "keyboard") { audioPopover = .talkShortcut }
-            Button("Whisper shortcut…", systemImage: "ear") { audioPopover = .whisperShortcut }
+            VoiceMenu(audio: audio, includesMuteControls: false,
+                      showActivationThreshold: { showingThreshold = true },
+                      showTalkShortcut: { showingTalkShortcut = true })
+            #else
+            VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
             #endif
+            Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Divider()
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
             Button("Voice diagnostics") { showingDiagnostics = true }
@@ -387,11 +386,8 @@ struct VoiceControls: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .help(Text(audio.recordingActive ? "Recording" : "Audio"))
-        .popover(item: $audioPopover) { item in
-            switch item {
-            case .talkShortcut: TalkShortcutControl()
-            case .whisperShortcut: TalkShortcutControl(kind: .whisper)
-            }
+        .popover(isPresented: $showingTalkShortcut) {
+            TalkShortcutControl(globalEnabled: $audio.globalShortcut)
         }
         #endif
     }
@@ -413,11 +409,11 @@ struct VoiceControls: View {
             .disabled(unavailable)
         } else if audio.voiceActivated {
             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                let transmitting = reason == nil && audio.whisperControl == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
+                let transmitting = reason == nil && audio.activeTalkGroup == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
                 talkLabel(transmitting ? "Talking…" : compactTalkStatus ?? "Voice activation")
             }
         } else {
-            let available = reason == nil && audio.whisperControl == nil
+            let available = reason == nil && audio.activeTalkGroup == nil
             #if os(iOS)
             let idleTalkLabel = compactTalkStatus ?? reason ?? "Hold to Talk"
             #else
@@ -472,7 +468,6 @@ struct VoiceControls: View {
 }
 
 #if os(iOS)
-// Keep both groups intact if the optional whisper control makes the compact row too wide.
 private struct CompactVoiceControlsLayout: Layout {
     let expandsTalk: Bool
     private let spacing: CGFloat = 6

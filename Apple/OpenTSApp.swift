@@ -218,8 +218,6 @@ private struct MacConnectionCommands: Commands {
         CommandMenu(Text(MacMenuPriority.tools)) {
             Button("Local contacts") { performLocal(.localContacts, fallback: .contacts) }
             connectionAction("Offline Messages", .offlineMessages)
-            connectionAction("Whisper Targets", .whisperTargets)
-            connectionAction("Whisper History", .whisperHistory)
             Divider()
             Button("Group permissions", action: showPermissions)
                 .disabled(tabs.selected.model.groupPermissionSession == nil)
@@ -230,7 +228,7 @@ private struct MacConnectionCommands: Commands {
         CommandGroup(after: .sidebar) {
             connectionAction("Show current channel", .showCurrentChannel)
             connectionAction("Text chat", .toggleChat)
-            connectionAction("Push-to-Talk Panel", .togglePushToTalkPanel)
+            connectionAction("Intercom", .toggleTalkGroupPanel)
             Divider()
             Toggle("Standard Channel Spacing", isOn: channelSpacingChoice(.standard))
                 .keyboardShortcut("=", modifiers: .command)

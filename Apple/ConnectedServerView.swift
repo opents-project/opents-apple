@@ -20,13 +20,14 @@ struct ConnectedServerView: View {
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var widePhoneSplit = false
     @State private var channelViewport = MobileChannelViewport()
-    @State private var chatOpenedFromCompactDetail = false
+    @State private var mobilePage = MobilePage.overview
+    @State private var pageOpenedFromCompactDetail = false
     #else
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var chatFitsAlongside = false
-    #endif
     @State private var showingChat = false
+    #endif
     @State private var chatSelection: ChatConversation?
     @State private var editorTarget: ChannelEditorTarget?
     @State private var channelPlacement: ChannelActionTarget?
@@ -68,10 +69,6 @@ struct ConnectedServerView: View {
     @State private var verifiedPrioritySpeakerPermission: PrioritySpeakerPermissionKey?
     @State private var checkingPrioritySpeakerPermission = false
     @State private var verifiedGroupAssignment: GroupAssignmentAvailability?
-    @State private var whisperTargets = WhisperTargetSelection()
-    @State private var loadedWhisperAccount: ChatAccount?
-    @State private var showingWhisperTargets = false
-    @State private var showingWhisperHistory = false
     @State private var lockedRoom: Room?
     @State private var password = ""
     #if os(macOS)
@@ -89,7 +86,7 @@ struct ConnectedServerView: View {
     @State private var moderationError: String?
     @State private var moderatingMember = false
     @State private var showRecovery = false
-    @State private var showingPushToTalk = false
+    @State private var showingTalkGroups = false
     @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
     private static let toolbarButtonSize: CGFloat = 24
     #endif
@@ -153,7 +150,11 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    // Keep enough room for the connection title, navigation item, and three trailing actions.
+    private enum MobilePage: Hashable {
+        case overview, chat, talk
+    }
+
+    // Keep room for the title and navigation before adding the optional channel action.
     @ScaledMetric(relativeTo: .headline) private var phoneToolbarMinimumWidth: CGFloat = 390
 
     private func mobileSidebar(tiled: Bool, availableWidth: CGFloat) -> some View {
@@ -161,15 +162,15 @@ struct ConnectedServerView: View {
             if tiled {
                 sidebar(tiled: true)
             } else {
-                let chatVisible = showingChat && compactColumn == .sidebar
+                let auxiliaryVisible = mobilePage != .overview && compactColumn == .sidebar
                 VStack(spacing: 0) {
                     mobileSections(tiled: false)
                     ZStack {
                         sidebar()
-                            .opacity(chatVisible ? 0 : 1)
-                            .allowsHitTesting(!chatVisible)
-                            .accessibilityHidden(chatVisible)
-                        if chatVisible { mobileChat }
+                            .opacity(auxiliaryVisible ? 0 : 1)
+                            .allowsHitTesting(!auxiliaryVisible)
+                            .accessibilityHidden(auxiliaryVisible)
+                        if auxiliaryVisible { mobileAuxiliaryPage }
                     }
                 }
             }
@@ -183,11 +184,11 @@ struct ConnectedServerView: View {
     }
 
     private func mobileDetail(tiled: Bool, availableWidth: CGFloat) -> some View {
-        let chatVisible = showingChat && (tiled || compactColumn == .detail)
-        let title = chatVisible && !tiled ? model.server : selectedDetailTitle
+        let auxiliaryVisible = mobilePage != .overview && (tiled || compactColumn == .detail)
+        let title = auxiliaryVisible && !tiled ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
-            if tiled || chatVisible { mobileSections(tiled: tiled) }
-            if chatVisible { mobileChat }
+            if tiled || auxiliaryVisible { mobileSections(tiled: tiled) }
+            if auxiliaryVisible { mobileAuxiliaryPage }
             else { channelDetail.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -218,17 +219,18 @@ struct ConnectedServerView: View {
 
     private func mobileSections(tiled: Bool) -> some View {
         let count = model.unreadChatCount
-        let page = Binding(get: { showingChat }, set: { chat in
-            showingChat = chat
-            chatOpenedFromCompactDetail = false
-            if !tiled && !chat {
+        let page = Binding(get: { mobilePage }, set: { selected in
+            mobilePage = selected
+            if !tiled && selected == .overview {
+                pageOpenedFromCompactDetail = false
                 selection = nil
                 compactColumn = .sidebar
             }
         })
         return Picker("Server page", selection: page) {
-            Text(tiled ? "Details" : "Channels").tag(false)
-            (count > 0 ? Text("Chat (\(count))") : Text("Chat")).tag(true)
+            Text(tiled ? "Details" : "Channels").tag(MobilePage.overview)
+            (count > 0 ? Text("Chat (\(count))") : Text("Chat")).tag(MobilePage.chat)
+            if mobileTabs != nil { Text("Intercom").tag(MobilePage.talk) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -237,14 +239,30 @@ struct ConnectedServerView: View {
         .accessibilityIdentifier("server.sections")
     }
 
-    private var mobileChat: some View {
-        ChatView(model: model, selection: $chatSelection)
-            .id(model.chatAccount)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    @ViewBuilder private var mobileAuxiliaryPage: some View {
+        switch mobilePage {
+        case .overview:
+            EmptyView()
+        case .chat:
+            ChatView(model: model, selection: $chatSelection)
+                .id(model.chatAccount)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .talk:
+            if isSelectedConnection, let mobileTabs {
+                if model.connectedSession != nil {
+                    TalkGroupPanel(tabs: mobileTabs)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Text("Reconnecting…")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
     }
     #else
     private func detailTitle(chatAlongside: Bool) -> String {
-        if showingPushToTalk { return String(localized: "Push to Talk Panel") }
+        if showingTalkGroups { return String(localized: "Intercom") }
         return showingChat && !chatAlongside ? String(localized: "Text chat") : selectedDetailTitle
     }
 
@@ -427,8 +445,7 @@ struct ConnectedServerView: View {
                 serverSplit(alongside: chatFitsAlongside)
                 #endif
                 Divider()
-                VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent,
-                              whisperControl: whisperControl)
+                VoiceControls(model: model, audio: model.audio, compact: narrow, revealChannel: revealCurrent)
             }
         }
     }
@@ -441,18 +458,18 @@ struct ConnectedServerView: View {
             mobileDetail(tiled: layout.isTiled, availableWidth: layout.width)
         }
         .onChange(of: compactColumn) { _, column in
-            if !layout.isTiled && column == .sidebar && chatOpenedFromCompactDetail {
-                showingChat = false
-                chatOpenedFromCompactDetail = false
+            if !layout.isTiled && column == .sidebar && pageOpenedFromCompactDetail {
+                mobilePage = .overview
+                pageOpenedFromCompactDetail = false
             }
         }
         .onChange(of: layout.isTiled, initial: true) { _, tiled in
             if tiled {
-                chatOpenedFromCompactDetail = false
-                if !showingChat, selection == nil, let current = model.currentChannel {
+                pageOpenedFromCompactDetail = false
+                if mobilePage == .overview, selection == nil, let current = model.currentChannel {
                     selection = .channel(current)
                 }
-            } else if showingChat && !chatOpenedFromCompactDetail {
+            } else if mobilePage != .overview && !pageOpenedFromCompactDetail {
                 compactColumn = .sidebar
             }
         }
@@ -513,9 +530,12 @@ struct ConnectedServerView: View {
             verifiedPrioritySpeakerPermission = nil
             #endif
             if case .member? = target {
-                showingChat = false
                 #if os(macOS)
-                showingPushToTalk = false
+                showingChat = false
+                showingTalkGroups = false
+                #else
+                mobilePage = .overview
+                pageOpenedFromCompactDetail = false
                 #endif
                 compactColumn = .detail
             }
@@ -598,35 +618,7 @@ struct ConnectedServerView: View {
 
     private var observedConnection: some View {
         connectionSelfActions
-        .sheet(isPresented: $showingWhisperTargets) {
-            if let account = whisperAccount, loadedWhisperAccount == account {
-                WhisperTargetsView(selection: Binding(
-                    get: { whisperTargets },
-                    set: { updated in
-                        guard whisperAccount == account, loadedWhisperAccount == account else { return }
-                        whisperTargets = updated
-                        updated.save(for: account)
-                    }
-                ), visible: VisibleWhisperTargets(model.channels))
-            }
-        }
-        .sheet(isPresented: $showingWhisperHistory) {
-            if let account = model.chatAccount {
-                WhisperHistoryView(account: account)
-            }
-        }
-        .onChange(of: isSelectedConnection) { _, selected in
-            if selected {
-                loadWhisperTargets(for: whisperAccount)
-            } else {
-                showingWhisperTargets = false
-                showingWhisperHistory = false
-            }
-        }
-        .onChange(of: whisperAccount, initial: true) { _, account in loadWhisperTargets(for: account) }
-        .onChange(of: model.chatAccount) { _, _ in showingWhisperHistory = false }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
-            showingWhisperTargets = false
             prioritySpeakerError = nil
         }
         .sheet(item: $editorTarget) { target in
@@ -897,8 +889,8 @@ struct ConnectedServerView: View {
 
     #if os(macOS)
     @ViewBuilder private func detailContent(chatAlongside: Bool) -> some View {
-        if let tabs, showingPushToTalk {
-            PushToTalkPanel(tabs: tabs)
+        if let tabs, showingTalkGroups {
+            TalkGroupPanel(tabs: tabs)
         } else {
             channelAndChat(alongside: chatAlongside)
         }
@@ -1009,11 +1001,11 @@ struct ConnectedServerView: View {
 
     private func sidebarSelection(tiled: Bool) -> Binding<SidebarSelection?> {
         #if os(iOS)
-        let presentsChatInList = !tiled && showingChat && !chatOpenedFromCompactDetail
-        return Binding(get: { presentsChatInList ? nil : selection }, set: { target in
-            guard !presentsChatInList, selection != target else { return }
+        let presentsAuxiliaryPage = !tiled && mobilePage != .overview && !pageOpenedFromCompactDetail
+        return Binding(get: { presentsAuxiliaryPage ? nil : selection }, set: { target in
+            guard !presentsAuxiliaryPage, selection != target else { return }
             selection = target
-            if tiled && target != nil { showingChat = false }
+            if tiled && target != nil { mobilePage = .overview }
         })
         #else
         $selection
@@ -1183,7 +1175,8 @@ struct ConnectedServerView: View {
             guard findMember(member) != nil else { return }
         }
         #if os(iOS)
-        showingChat = false
+        mobilePage = .overview
+        pageOpenedFromCompactDetail = false
         #endif
         selection = target
         compactColumn = .detail
@@ -1640,10 +1633,14 @@ struct ConnectedServerView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             HStack(spacing: 0) {
                 panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
-                            isShowing: $showingChat, otherPanel: $showingPushToTalk)
+                            isShowing: $showingChat, otherPanel: $showingTalkGroups)
                     .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
                 if tabs != nil {
-                    panelToggle("Push to Talk Panel", systemImage: "waveform", isShowing: $showingPushToTalk, otherPanel: $showingChat)
+                    panelToggle("Intercom", isShowing: $showingTalkGroups, otherPanel: $showingChat) {
+                        TalkGroupRadioIcon()
+                            .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+                            .frame(width: 15, height: 17)
+                    }
                 }
             }
             .labelStyle(.iconOnly)
@@ -1714,10 +1711,6 @@ struct ConnectedServerView: View {
             if includesAwayStatus { awayStatusButton() }
             Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
             selfTalkPowerAction
-            Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
-                .disabled(!isSelectedConnection || whisperAccount == nil)
-            Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
-                .disabled(!isSelectedConnection || model.chatAccount == nil)
             Button("Local contacts", systemImage: "person.2") { showingContacts = true }
             Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
                 .disabled(model.connectedSession == nil)
@@ -1759,10 +1752,8 @@ struct ConnectedServerView: View {
         case .toggleAway: return canEditSelf && !updatingAway
         case .changeNickname: return canEditSelf
         case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
-        case .whisperTargets: return whisperAccount != nil
-        case .whisperHistory: return model.chatAccount != nil
         case .localContacts, .myIdentity, .toggleChat, .toggleSidebar: return true
-        case .togglePushToTalkPanel: return tabs != nil
+        case .toggleTalkGroupPanel: return tabs != nil
         case .saveBookmark: return !model.address.isEmpty
         case .copyServerInvite:
             return model.connectedSession != nil && ServerInvite.shareURL(address: model.address) != nil
@@ -1780,8 +1771,6 @@ struct ConnectedServerView: View {
         case .toggleAway: toggleAwayStatus()
         case .changeNickname: editNickname()
         case .talkPower: toggleSelfTalkPowerRequest()
-        case .whisperTargets: showingWhisperTargets = true
-        case .whisperHistory: showingWhisperHistory = true
         case .localContacts: showingContacts = true
         case .myIdentity: showingIdentity = true
         case .usePrivilegeKey: showUsePrivilegeKey()
@@ -1802,9 +1791,9 @@ struct ConnectedServerView: View {
         case .copyServerInvite:
             if let url = ServerInvite.shareURL(address: model.address) { ServerInviteCopyButton.copy(url) }
         case .offlineMessages: showOfflineMessages()
-        case .toggleChat: setPanel(!showingChat, isShowing: $showingChat, otherPanel: $showingPushToTalk)
-        case .togglePushToTalkPanel:
-            setPanel(!showingPushToTalk, isShowing: $showingPushToTalk, otherPanel: $showingChat)
+        case .toggleChat: setPanel(!showingChat, isShowing: $showingChat, otherPanel: $showingTalkGroups)
+        case .toggleTalkGroupPanel:
+            setPanel(!showingTalkGroups, isShowing: $showingTalkGroups, otherPanel: $showingChat)
         case .toggleSidebar: toggleSidebarVisibility()
         }
     }
@@ -1819,10 +1808,17 @@ struct ConnectedServerView: View {
     #if os(macOS)
     private func panelToggle(_ title: LocalizedStringKey, systemImage: String, isShowing: Binding<Bool>,
                              otherPanel: Binding<Bool>) -> some View {
+        panelToggle(title, isShowing: isShowing, otherPanel: otherPanel) {
+            Image(systemName: systemImage)
+        }
+    }
+
+    private func panelToggle<Icon: View>(_ title: LocalizedStringKey, isShowing: Binding<Bool>,
+                                         otherPanel: Binding<Bool>, @ViewBuilder icon: () -> Icon) -> some View {
         Toggle(isOn: Binding(get: { isShowing.wrappedValue }, set: { visible in
             setPanel(visible, isShowing: isShowing, otherPanel: otherPanel)
         })) {
-            Label(title, systemImage: systemImage)
+            Label { Text(title) } icon: { icon() }
                 .frame(width: Self.toolbarButtonSize, height: Self.toolbarButtonSize)
         }
         .toggleStyle(.button)
@@ -1960,12 +1956,13 @@ struct ConnectedServerView: View {
 
     private func showChat(_ conversation: ChatConversation) {
         chatSelection = conversation
-        showingChat = true
         #if os(macOS)
-        showingPushToTalk = false
+        showingChat = true
+        showingTalkGroups = false
         compactColumn = .detail
         #else
-        chatOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
+        mobilePage = .chat
+        pageOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
         #endif
     }
 
@@ -2056,11 +2053,12 @@ struct ConnectedServerView: View {
 
     private func revealCurrent() {
         guard let id = model.currentChannel else { return }
-        showingChat = false
         #if os(macOS)
-        showingPushToTalk = false
-        #endif
-        #if os(iOS)
+        showingChat = false
+        showingTalkGroups = false
+        #else
+        mobilePage = .overview
+        pageOpenedFromCompactDetail = false
         if usesCompactNavigation {
             showChannelList(at: id)
             return
@@ -2080,7 +2078,7 @@ struct ConnectedServerView: View {
         #if os(iOS)
         model.join(room, password: password) {
             guard isSelectedConnection, usesCompactNavigation, selection == .channel(room.id),
-                  !showingChat else { return }
+                  mobilePage == .overview else { return }
             showChannelList(at: room.id)
         }
         #else
@@ -2364,26 +2362,6 @@ struct ConnectedServerView: View {
         }
     }
 
-    private var whisperControl: WhisperHoldButton? {
-        guard isSelectedConnection, let account = whisperAccount, loadedWhisperAccount == account,
-              whisperTargets.count > 0 else { return nil }
-        let canTalk = model.connectedSession != nil && !model.joining
-            && model.currentRoom?.audioSupported == true && model.currentRoom?.localMemberHasTalkPower == true
-        return WhisperHoldButton(audio: model.audio, targets: VisibleWhisperTargets(model.channels).active(whisperTargets),
-                                 canTalk: canTalk)
-    }
-
-    private var whisperAccount: ChatAccount? {
-        guard model.connectedSession != nil, let key = model.channelTreeServerKey,
-              !model.identityUID.isEmpty else { return nil }
-        return ChatAccount(server: key, identity: model.identityUID)
-    }
-
-    private func loadWhisperTargets(for account: ChatAccount?) {
-        loadedWhisperAccount = account
-        whisperTargets = account.map { WhisperTargetSelection.load(for: $0) } ?? .init()
-    }
-
     private func performTalkPowerChange(_ change: TalkPowerChange, in target: TalkPowerTarget) {
         Task {
             talkPowerError = nil
@@ -2431,10 +2409,10 @@ struct ConnectedServerView: View {
 #if os(macOS)
 struct MacConnectionMenu {
     enum Action: CaseIterable {
-        case showCurrentChannel, toggleAway, changeNickname, talkPower, whisperTargets, whisperHistory
+        case showCurrentChannel, toggleAway, changeNickname, talkPower
         case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
         case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
-        case toggleChat, togglePushToTalkPanel, toggleSidebar
+        case toggleChat, toggleTalkGroupPanel, toggleSidebar
     }
 
     let enabled: Set<Action>

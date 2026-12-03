@@ -45,7 +45,6 @@ final class ServerTabs: ObservableObject {
 
     @Published var permissionDirectory: PermissionDirectory?
     @Published var macUtility: MacUtility?
-    private var audioLease: (token: UUID, target: Tab)?
     #endif
 
     var hasActiveConnection: Bool { entries.contains { $0.model.active } }
@@ -62,7 +61,6 @@ final class ServerTabs: ObservableObject {
     func select(_ tab: Tab) {
         guard selected.id != tab.id, entries.contains(where: { $0.id == tab.id }) else { return }
         #if os(macOS)
-        finishAudioLease(restoreSelection: false)
         selected.model.audio.handoffAudio(to: tab.model.audio)
         #endif
         selected.model.setTabSelected(false)
@@ -85,10 +83,6 @@ final class ServerTabs: ObservableObject {
             let next = index + 1 < entries.count ? index + 1 : index - 1
             let fallback = entries.first { $0.id != tab.id && $0.model.active } ?? entries[next]
             select(fallback)
-        } else {
-            #if os(macOS)
-            finishAudioLease()
-            #endif
         }
         tab.model.disconnect()
         observers[tab.id] = nil
@@ -97,9 +91,6 @@ final class ServerTabs: ObservableObject {
 
     func requestConnection() {
         guard connection == nil else { return }
-        #if os(macOS)
-        finishAudioLease()
-        #endif
         var draft = makeConnection()
         draft.choosesSource = true
         connection = draft
@@ -204,9 +195,6 @@ final class ServerTabs: ObservableObject {
 
     func disconnectAll() {
         if connection != nil || connectionAttempt != nil { cancelConnection() }
-        #if os(macOS)
-        finishAudioLease(restoreSelection: false)
-        #endif
         for tab in entries { tab.model.disconnect() }
         observers = observers.filter { $0.key == selected.id }
         entries = [selected]
@@ -230,14 +218,7 @@ final class ServerTabs: ObservableObject {
             close(tab)
             return
         }
-        #if os(macOS)
-        let disconnectsSelection = model === selected.model
-        finishAudioLease(restoreSelection: !disconnectsSelection)
-        #endif
         model.disconnect()
-        #if os(macOS)
-        if disconnectsSelection { model.audio.setTabSelected(true) }
-        #endif
     }
 
     #if os(macOS)
@@ -251,34 +232,6 @@ final class ServerTabs: ObservableObject {
         return true
     }
 
-    func leaseAudio(for tab: Tab) -> UUID? {
-        guard audioLease == nil, entries.contains(where: { $0.id == tab.id }),
-              tab.model.active, !tab.model.server.isEmpty else { return nil }
-        let token = UUID()
-        audioLease = (token, tab)
-        if selected.id != tab.id {
-            selected.model.audio.setTabSelected(false)
-            tab.model.audio.setTabSelected(true)
-        }
-        return token
-    }
-
-    func ownsAudioLease(_ token: UUID) -> Bool { audioLease?.token == token }
-
-    func releaseAudio(_ token: UUID) {
-        guard ownsAudioLease(token) else { return }
-        finishAudioLease()
-    }
-
-    private func finishAudioLease(restoreSelection: Bool = true) {
-        guard let lease = audioLease else { return }
-        audioLease = nil
-        lease.target.model.audio.press(false)
-        if selected.id != lease.target.id {
-            lease.target.model.audio.setTabSelected(false)
-            if restoreSelection { selected.model.audio.setTabSelected(true) }
-        }
-    }
     #endif
 
     func label(for tab: Tab) -> (title: String, subtitle: String?) {
@@ -314,16 +267,6 @@ final class ServerTabs: ObservableObject {
     }
 
     private func observe(_ tab: Tab) {
-        #if os(macOS)
-        tab.model.audio.resolveWhisperShortcutTargets = { [weak self, weak model = tab.model] in
-            guard let self, let model, selected.model === model, audioLease == nil,
-                  model.connectedSession != nil, !model.joining, let server = model.channelTreeServerKey,
-                  !model.identityUID.isEmpty else { return nil }
-            let account = ChatAccount(server: server, identity: model.identityUID)
-            let selection = WhisperTargetSelection.load(for: account)
-            return VisibleWhisperTargets(model.channels).active(selection)
-        }
-        #endif
         let updates = tab.model.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }

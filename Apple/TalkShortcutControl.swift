@@ -4,23 +4,19 @@ import Carbon
 import SwiftUI
 
 struct TalkShortcutControl: View {
-    @ObservedObject private var hotKey: TalkHotKey
-    private let kind: TalkShortcutKind
+    var globalEnabled: Binding<Bool>? = nil
+    @ObservedObject private var hotKey = TalkHotKey.shared
     @State private var monitor: Any?
     @State private var recordingWindow: NSWindow?
     @State private var feedback: LocalizedStringKey?
 
-    init(kind: TalkShortcutKind = .talk) {
-        self.kind = kind
-        _hotKey = ObservedObject(wrappedValue: kind == .talk ? TalkHotKey.shared : TalkHotKey.whisper)
-    }
-
-    private var title: LocalizedStringKey { kind == .talk ? "Push-to-talk shortcut" : "Whisper shortcut" }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            LabeledContent(title) {
+            LabeledContent("Push-to-talk shortcut") {
                 Text(verbatim: hotKey.shortcut.label)
+            }
+            if let globalEnabled {
+                Toggle("Enable global push to talk", isOn: globalEnabled)
             }
             if let feedback {
                 Text(feedback).font(.caption).foregroundStyle(.red)
@@ -36,8 +32,8 @@ struct TalkShortcutControl: View {
                     Button("Record shortcut", action: startRecording)
                 }
                 Spacer()
-                Button("Restore default") { apply(kind.defaultShortcut) }
-                    .disabled(monitor != nil || hotKey.shortcut == kind.defaultShortcut)
+                Button("Restore default") { apply(TalkShortcut.standard) }
+                    .disabled(monitor != nil || hotKey.shortcut == TalkShortcut.standard)
             }
         }
         .padding()

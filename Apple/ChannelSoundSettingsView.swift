@@ -78,6 +78,7 @@ struct AppSettingsView: View {
                     ChannelSoundToggle(cue: cue)
                 }
             }
+            TalkGroupHistorySettings()
             #if os(macOS)
             GlobalShortcutSettings(audio: model.audio)
             #endif
@@ -149,8 +150,6 @@ private struct GlobalShortcutSettings: View {
         Section("Global Voice Shortcuts") {
             Toggle("Enable global push to talk", isOn: $audio.globalShortcut)
             TalkShortcutControl()
-            Toggle("Enable global whisper", isOn: $audio.globalWhisperShortcut)
-            TalkShortcutControl(kind: .whisper)
         }
     }
 }

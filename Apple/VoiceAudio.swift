@@ -221,14 +221,7 @@ final class VoiceAudio: ObservableObject {
 
     private var buttonHeld = false
     private var shortcutHeld = false
-    enum WhisperControl: Equatable {
-        case button(UUID), shortcut
-    }
-
-    @Published private(set) var whisperControl: WhisperControl?
-    private var whisperRecipients: WhisperTargets?
-    var channelTalking: Bool { talking && whisperControl == nil }
-    private var whisperHeld: Bool { whisperControl != nil }
+    var channelTalking: Bool { talking }
     private var transmissionChannel: UInt64?
 
     func updateTransmissionChannel(_ channel: UInt64?) {
@@ -247,7 +240,6 @@ final class VoiceAudio: ObservableObject {
             if interruptedSettings == nil { resumeMicrophone = microphone }
             suspendManualCapture()
             clearSpeakerOverride()
-            releaseWhisperForConnection()
         }
         if interruptedSettings == nil { activateConnectionAudio() }
         #else
@@ -286,7 +278,6 @@ final class VoiceAudio: ObservableObject {
         lastEngineRecovery = nil
         #endif
         stopEngine()
-        releaseWhisperForConnection()
         #if os(iOS)
         clearSpeakerOverride()
         leaveAudioSession()
@@ -311,8 +302,40 @@ final class VoiceAudio: ObservableObject {
 
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
-    private var captureRoute: MacVoiceCaptureRoute?
+    #endif
+    private var captureRoute: VoiceCaptureRoute?
+    @Published private(set) var activeTalkGroup: UUID?
+    private var talkGroupSource: Voice?
 
+    var canStartTalkGroup: Bool {
+        #if os(iOS)
+        guard microphonePreview == nil, !audioInterrupted else { return false }
+        #endif
+        return tabSelected && microphone && output && installedTap && captureRoute != nil
+            && !buttonHeld && !shortcutHeld && !calibrating
+    }
+
+    func beginTalkGroup(_ id: UUID, open: () -> [TalkGroupRoute],
+                        archive: (@Sendable (Data, [String], Date) -> Void)? = nil) -> Bool {
+        guard activeTalkGroup == nil, canStartTalkGroup, let captureRoute, let voice else { return false }
+        gate.configure(held: false, threshold: nil)
+        voice.setChannelCaptureSuppressed(suppressed: true)
+        talkGroupSource = voice
+        talking = false
+        activeTalkGroup = id
+        captureRoute.setGroup(TalkGroupCapture(routes: open(), archive: archive))
+        return true
+    }
+
+    func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) {
+        guard let activeTalkGroup, id == nil || id == activeTalkGroup else { return }
+        captureRoute?.setGroup(nil)
+        talkGroupSource?.setChannelCaptureSuppressed(suppressed: false)
+        talkGroupSource = nil
+        self.activeTalkGroup = nil
+        if resume { updateTransmission() }
+    }
+    #if os(macOS)
     var hasInputRoute: Bool { installedTap }
     var hasOutputRoute: Bool { player != nil }
 
@@ -346,7 +369,6 @@ final class VoiceAudio: ObservableObject {
         // Stop submitting or playing the old connection before changing either route.
         tabSelected = false
         resumeMicrophone = microphone
-        releaseWhisperForConnection()
         suspendManualCapture()
         stopRecording()
         captureRoute?.replace(nil)
@@ -410,54 +432,22 @@ final class VoiceAudio: ObservableObject {
             resetTalkControls()
         }
     }
-    @Published var globalWhisperShortcut = UserDefaults.standard.bool(forKey: "globalWhisperShortcut") {
-        didSet {
-            UserDefaults.standard.set(globalWhisperShortcut, forKey: "globalWhisperShortcut")
-            updateWhisperShortcutRegistration()
-        }
-    }
     @Published private(set) var shortcutUnavailable = false
-    @Published private(set) var whisperShortcutUnavailable = false
-    var resolveWhisperShortcutTargets: (() -> WhisperTargets?)?
 
     private func loadShortcutPreferences() {
-        let defaults = UserDefaults.standard
-        let talk = defaults.bool(forKey: "globalTalkShortcut")
-        let whisper = defaults.bool(forKey: "globalWhisperShortcut")
+        let talk = UserDefaults.standard.bool(forKey: "globalTalkShortcut")
         if globalShortcut != talk { globalShortcut = talk }
-        if globalWhisperShortcut != whisper { globalWhisperShortcut = whisper }
     }
 
-    func shortcutRegistrationRecovered(_ kind: TalkShortcutKind) {
-        switch kind {
-        case .talk: shortcutUnavailable = false
-        case .whisper: whisperShortcutUnavailable = false
-        }
+    func shortcutRegistrationRecovered() {
+        shortcutUnavailable = false
     }
 
     func setShortcutHeld(_ held: Bool) {
-        shortcutHeld = held && !whisperHeld
+        shortcutHeld = held && activeTalkGroup == nil
         updateTransmission()
     }
 
-    func setWhisperShortcutHeld(_ held: Bool) {
-        if held {
-            guard !buttonHeld, !shortcutHeld else { return }
-            beginWhisper(resolveWhisperShortcutTargets?(), from: .shortcut)
-        } else if whisperControl == .shortcut {
-            endWhisper(from: .shortcut)
-            updateWhisperShortcutRegistration()
-        }
-    }
-
-    private func updateWhisperShortcutRegistration() {
-        if globalWhisperShortcut && ((canTransmit && captureMode.allowsWhisper) || whisperControl == .shortcut) {
-            whisperShortcutUnavailable = !TalkHotKey.whisper.activate(for: self)
-        } else {
-            TalkHotKey.whisper.deactivate(for: self)
-            whisperShortcutUnavailable = false
-        }
-    }
     #endif
 
     var microphoneEnabledForTab: Bool { tabSelected ? microphone : resumeMicrophone }
@@ -473,63 +463,15 @@ final class VoiceAudio: ObservableObject {
             TalkHotKey.shared.deactivate(for: self)
             shortcutUnavailable = false
         }
-        updateWhisperShortcutRegistration()
         #endif
         updateTransmission()
     }
 
     func press(_ held: Bool) {
         guard tabSelected || !held else { return }
-        buttonHeld = held && !whisperHeld
+        guard activeTalkGroup == nil || !held else { return }
+        buttonHeld = held
         updateTransmission()
-    }
-
-    @discardableResult
-    func beginWhisper(_ targets: WhisperTargets?, from control: WhisperControl) -> Bool {
-        guard !whisperHeld, captureMode.allowsWhisper, canTransmit, !calibrating, let voice,
-              targets != nil || voiceActivated else { return false }
-        gate.configure(held: false, threshold: nil)
-        buttonHeld = false
-        shortcutHeld = false
-        whisperControl = control
-        // An empty target list blocks delivery in the core. Only nil restores channel audio.
-        let routed = voice.setWhisperTargets(targets: targets ?? .init(channels: [], clientUids: []))
-        whisperRecipients = routed ? targets : nil
-        updateTransmission()
-        return true
-    }
-
-    func checkWhisperRecipients(in channels: [ChannelNode]) {
-        guard let whisperRecipients else { return }
-        let visible = VisibleWhisperTargets(channels)
-        if !whisperRecipients.channels.allSatisfy({ visible.channels[$0] != nil }) ||
-            !whisperRecipients.clientUids.allSatisfy({ visible.members[$0] != nil }) {
-            suspendWhisper()
-            updateTransmission()
-        }
-    }
-
-    private func suspendWhisper() {
-        guard whisperRecipients != nil else { return }
-        gate.configure(held: false, threshold: nil)
-        _ = voice?.setWhisperTargets(targets: .init(channels: [], clientUids: []))
-        whisperRecipients = nil
-    }
-
-    func endWhisper(from control: WhisperControl) {
-        guard whisperControl == control else { return }
-        gate.configure(held: false, threshold: nil)
-        _ = voice?.setWhisperTargets(targets: nil)
-        whisperRecipients = nil
-        whisperControl = nil
-        updateTransmission()
-    }
-
-    private func releaseWhisperForConnection() {
-        if let control = whisperControl { endWhisper(from: control) }
-        #if os(macOS)
-        updateWhisperShortcutRegistration()
-        #endif
     }
 
     func setContinuousTransmission(_ armed: Bool) {
@@ -538,11 +480,11 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func suspendManualCapture() {
+        endTalkGroup(resume: false)
         gate.configure(held: false, threshold: nil)
         buttonHeld = false
         shortcutHeld = false
         continuousArmed = false
-        suspendWhisper()
         cancelCalibration(resume: false)
         talking = false
     }
@@ -555,7 +497,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func calibrateActivation() {
-        guard voiceActivated, canTransmit, !whisperHeld, !calibrating else { return }
+        guard voiceActivated, canTransmit, activeTalkGroup == nil, !calibrating else { return }
         calibrationFailed = false
         calibrating = true
         gate.startCalibration()
@@ -701,9 +643,13 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func updateTransmission() {
+        if activeTalkGroup != nil {
+            gate.configure(held: false, threshold: nil)
+            return
+        }
         let manuallyHeld = captureMode == .pushToTalk && (buttonHeld || shortcutHeld)
-        talking = canTransmit && (whisperHeld ? whisperRecipients != nil : manuallyHeld || continuousArmed)
-        let listening = canTransmit && voiceActivated && !calibrating && !whisperHeld
+        talking = canTransmit && (manuallyHeld || continuousArmed)
+        let listening = canTransmit && voiceActivated && !calibrating
         gate.configure(held: talking, threshold: listening ? threshold : nil)
     }
 
@@ -763,7 +709,6 @@ final class VoiceAudio: ObservableObject {
         let wasTransmittingContinuously = continuousArmed
         if installedTap { installMicrophonePreview(preview) }
         suspendManualCapture()
-        releaseWhisperForConnection()
         if preview.temporaryInput {
             configure(mic: microphone, play: requestedOutput, inputForPreview: true)
             guard installedTap else {
@@ -965,9 +910,9 @@ final class VoiceAudio: ObservableObject {
         previous?.stop()
         engine = nil
         playbackVolumeObservation = nil
-        #if os(macOS)
         captureRoute?.replace(nil)
         captureRoute = nil
+        #if os(macOS)
         devices.actual = [:]
         #endif
         microphone = false
@@ -1074,22 +1019,14 @@ final class VoiceAudio: ObservableObject {
         }
         try bind(engine)
         if mic {
-            #if os(macOS)
-            let route = MacVoiceCaptureRoute(voice: voice, gate: gate, recordingFeed: recordingFeed)
+            #if os(iOS)
+            if let microphonePreview { installMicrophonePreview(microphonePreview) }
+            #endif
+            let route = VoiceCaptureRoute(voice: voice, gate: gate, recordingFeed: recordingFeed)
             try MicrophoneCapture.install(on: engine) { buffer, converter in
                 route.receive(buffer, converter: converter)
             }
             captureRoute = route
-            #else
-            if let microphonePreview { installMicrophonePreview(microphonePreview) }
-            try MicrophoneCapture.install(on: engine) { [gate, recordingFeed] buffer, converter in
-                let epoch = voice.captureEpoch()
-                gate.consume(buffer, converter: converter, epoch: epoch) { samples in
-                    recordingFeed.capture(samples)
-                    voice.submitPcm(epoch: epoch, samples: samples)
-                }
-            }
-            #endif
             installedTap = true
         }
         engine.connect(player, to: engine.mainMixerNode, format: stereo)
@@ -1136,10 +1073,81 @@ final class VoiceAudio: ObservableObject {
     }
 }
 
-#if os(macOS)
 // A tap can finish on its original connection while the main actor changes routes.
 // Each route has its own gate, which is closed before it is detached.
-private final class MacVoiceCaptureRoute: @unchecked Sendable {
+struct TalkGroupRoute {
+    let id = UUID().uuidString
+    let voice: Voice
+    let token: UInt64
+    let targetLabel: String
+
+    var isActive: Bool { voice.groupWhisperActive(token: token) }
+    var hasSent: Bool { voice.groupWhisperHasSent(token: token) }
+
+    func close() { voice.endGroupWhisper(token: token) }
+}
+
+private final class TalkGroupCapture: @unchecked Sendable {
+    private struct PendingSegment {
+        let pcm: Data
+        let routes: [TalkGroupRoute]
+        let start: Date
+    }
+
+    let routes: [TalkGroupRoute]
+    let gate = CaptureGate()
+    private let archive: (@Sendable (Data, [String], Date) -> Void)?
+    private var segment = OutgoingTalkSegment()
+    private var pending: PendingSegment?
+
+    init(routes: [TalkGroupRoute], archive: (@Sendable (Data, [String], Date) -> Void)?) {
+        self.routes = routes
+        self.archive = archive
+        gate.configure(held: !routes.isEmpty, threshold: nil)
+    }
+
+    func stop() {
+        gate.configure(held: false, threshold: nil)
+        routes.forEach { $0.close() }
+        guard archive != nil else { return }
+        flushPending()
+        segment.finish(save)
+    }
+
+    func receive(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
+        gate.consume(buffer, converter: converter, epoch: 1) { samples in
+            let active = routes.filter(\.isActive)
+            if archive != nil {
+                if let pending, !pending.routes.contains(where: { $0.isActive && !$0.hasSent }) {
+                    flushPending()
+                }
+                // Buffer from the first frame. Sending is asynchronous and may be
+                // confirmed after the capture tap has already closed this segment.
+                segment.append(samples, targets: active.map(\.id), emit: save)
+            }
+            for route in active {
+                route.voice.submitPcm(epoch: route.token, samples: samples)
+            }
+        }
+    }
+
+    private func save(_ pcm: Data, _ routeIDs: [String], _ start: Date) {
+        flushPending()
+        pending = PendingSegment(pcm: pcm, routes: routes.filter { routeIDs.contains($0.id) }, start: start)
+        if pending?.routes.contains(where: { $0.isActive && !$0.hasSent }) != true {
+            flushPending()
+        }
+    }
+
+    private func flushPending() {
+        guard let pending else { return }
+        self.pending = nil
+        let targets = pending.routes.filter(\.hasSent).map(\.targetLabel)
+        if !targets.isEmpty { archive?(pending.pcm, targets, pending.start) }
+    }
+}
+
+private final class VoiceCaptureRoute: @unchecked Sendable {
     struct Target {
         let voice: Voice
         let gate: CaptureGate
@@ -1148,22 +1156,39 @@ private final class MacVoiceCaptureRoute: @unchecked Sendable {
 
     private let lock = NSLock()
     private var target: Target?
+    private var group: TalkGroupCapture?
 
     init(voice: Voice, gate: CaptureGate, recordingFeed: VoiceRecordingFeed) {
         target = Target(voice: voice, gate: gate, recordingFeed: recordingFeed)
     }
 
+    func setGroup(_ replacement: TalkGroupCapture?) {
+        lock.withLock {
+            group?.stop()
+            group = replacement
+        }
+    }
+
     func replace(_ target: Target?) {
-        lock.withLock { self.target = target }
+        lock.withLock {
+            group?.stop()
+            group = nil
+            self.target = target
+        }
     }
 
     func receive(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
-        guard let target = lock.withLock({ self.target }) else { return }
-        let epoch = target.voice.captureEpoch()
-        target.gate.consume(buffer, converter: converter, epoch: epoch) { samples in
-            target.recordingFeed.capture(samples)
-            target.voice.submitPcm(epoch: epoch, samples: samples)
+        lock.withLock {
+            if let group {
+                group.receive(buffer, converter: converter)
+                return
+            }
+            guard let target else { return }
+            let epoch = target.voice.captureEpoch()
+            target.gate.consume(buffer, converter: converter, epoch: epoch) { samples in
+                target.recordingFeed.capture(samples)
+                target.voice.submitPcm(epoch: epoch, samples: samples)
+            }
         }
     }
 }
-#endif

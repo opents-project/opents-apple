@@ -461,10 +461,14 @@ async fn whisper_priority_and_recording_interoperate() {
         (Vec::new(), vec![recipient_initial.identity_uid.clone()]),
         (vec![remote_room], Vec::new()),
     ] {
-        assert!(speaker.audio().set_whisper_targets(Some(WhisperTargets {
+        let voice = speaker.audio();
+        voice.set_channel_capture_suppressed(true);
+        let token = voice.begin_group_whisper(WhisperTargets {
             channels,
-            client_uids
-        })));
+            client_uids,
+        });
+        assert_ne!(token, 0);
+        assert!(!voice.group_whisper_has_sent(token));
         let expected_before = recipient.audio().diagnostics().rx_packets;
         let wrong_before = witness.audio().diagnostics().rx_packets;
         assert!(sent_frames(&speaker).await > 0);
@@ -476,25 +480,34 @@ async fn whisper_priority_and_recording_interoperate() {
         .await
         .expect("whisper did not reach the target");
         assert_eq!(witness.audio().diagnostics().rx_packets, wrong_before);
+        assert!(voice.group_whisper_has_sent(token));
+        voice.end_group_whisper(token);
+        assert!(voice.group_whisper_has_sent(token));
+        voice.set_channel_capture_suppressed(false);
     }
-    let outgoing = speaker.audio().take_whisper_activity();
-    assert_eq!(outgoing.len(), 2);
-    assert!(outgoing.iter().all(|event| event.outgoing));
-    assert_eq!(outgoing[0].members, ["WhisperQARecipient"]);
-    assert_eq!(outgoing[1].channels, ["WhisperQA"]);
-    let incoming = recipient.audio().take_whisper_activity();
+    let incoming = recipient.audio().take_talk_history(true);
     assert!(!incoming.is_empty());
-    assert!(incoming.iter().all(|event| !event.outgoing && event.members == ["WhisperQASpeaker"]));
-    assert!(witness.audio().take_whisper_activity().is_empty());
-    // An unavailable member drops capture rather than sending to the normal room.
-    assert!(speaker.audio().set_whisper_targets(Some(WhisperTargets {
+    assert!(incoming.iter().all(|clip| {
+        clip.sender == "WhisperQASpeaker"
+            && clip.sender_uid == speaker_initial.identity_uid
+            && !clip.not_played_live
+            && !clip.pcm.is_empty()
+    }));
+    assert!(witness.audio().take_talk_history(true).is_empty());
+    let voice = speaker.audio();
+    voice.set_channel_capture_suppressed(true);
+    let token = voice.begin_group_whisper(WhisperTargets {
         channels: vec![],
         client_uids: vec!["AAAAAAAAAAAAAAAAAAAAAAAAAAA=".into()],
-    })));
+    });
+    assert_ne!(token, 0);
+    // An unavailable member drops capture while ordinary channel audio is fenced.
     assert_eq!(sent_frames(&speaker).await, 0);
+    assert!(!voice.group_whisper_has_sent(token));
     let witness_before = witness.audio().diagnostics().rx_packets;
     let recipient_before = recipient.audio().diagnostics().rx_packets;
-    assert!(speaker.audio().set_whisper_targets(None));
+    voice.end_group_whisper(token);
+    voice.set_channel_capture_suppressed(false);
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::timeout(Duration::from_secs(2), async {
         while witness.audio().diagnostics().rx_packets <= witness_before {
@@ -506,20 +519,29 @@ async fn whisper_priority_and_recording_interoperate() {
     assert_eq!(recipient.audio().diagnostics().rx_packets, recipient_before);
     println!("Member and channel whispers reached only the remote target; inactive target never fell back to ordinary speech");
 
-    recipient.set_incoming_whispers_blocked(true);
-    assert!(speaker.audio().set_whisper_targets(Some(WhisperTargets {
+    recipient
+        .audio()
+        .set_filtered_talk_senders(vec![speaker_initial.identity_uid.clone()]);
+    voice.set_channel_capture_suppressed(true);
+    let token = voice.begin_group_whisper(WhisperTargets {
         channels: vec![],
         client_uids: vec![recipient_initial.identity_uid.clone()],
-    })));
+    });
+    assert_ne!(token, 0);
     let recipient_before = recipient.audio().diagnostics().rx_packets;
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(recipient.audio().diagnostics().rx_packets, recipient_before);
-    assert!(recipient.audio().take_whisper_activity().is_empty());
+    let filtered = recipient.audio().take_talk_history(true);
+    assert!(!filtered.is_empty());
+    assert!(filtered
+        .iter()
+        .all(|clip| clip.not_played_live && !clip.pcm.is_empty()));
+    voice.end_group_whisper(token);
+    voice.set_channel_capture_suppressed(false);
 
     assert!(recipient.join_channel(lobby, String::new()).await.is_none());
     wait_for(&recipient, |s| s.current_channel == Some(lobby)).await;
-    assert!(speaker.audio().set_whisper_targets(None));
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::timeout(Duration::from_secs(2), async {
         while recipient.audio().diagnostics().rx_packets <= recipient_before {
@@ -527,8 +549,8 @@ async fn whisper_priority_and_recording_interoperate() {
         }
     })
     .await
-    .expect("blocking whispers also dropped ordinary channel audio");
-    println!("Blocking incoming whispers dropped targeted packets while preserving channel audio");
+    .expect("the talk sender filter dropped ordinary channel audio");
+    println!("Filtered talks were archived without live playback; ordinary channel audio remained audible");
 
     for session in [&speaker, &recipient, &witness] {
         session.disconnect();

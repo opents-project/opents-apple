@@ -49,7 +49,7 @@ use tsclientlib::prelude::*;
 use tsclientlib::{Connection, DisconnectOptions, InMessage, StreamItem};
 use tsproto_packets::packets::{AudioData, CodecType, Direction, Flags, OutCommand, PacketType};
 pub use voice::{
-    ConnectionQuality, SpeakerMix, SpeakerSpatialPosition, Voice, VoiceDiagnostics, WhisperActivity, WhisperTargets,
+    ConnectionQuality, SpeakerMix, SpeakerSpatialPosition, Voice, VoiceDiagnostics, WhisperTargets,
 };
 
 uniffi::setup_scaffolding!();
@@ -359,10 +359,6 @@ impl Session {
 
     pub fn set_blocked_senders(&self, uids: Vec<String>) {
         self.inbox.lock().unwrap().set_blocked_senders(uids);
-    }
-
-    pub fn set_incoming_whispers_blocked(&self, blocked: bool) {
-        self.voice.lock().unwrap().set_incoming_whispers_blocked(blocked);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1544,10 +1540,10 @@ async fn run(
 
 fn replace_audio(previous: &voice::AudioIo, current: &Mutex<Arc<Voice>>) -> voice::AudioIo {
     previous.voice.set_devices(false, false, false, false);
-    let next = Voice::pair_replacing(&previous.voice);
+    let next = Voice::pair();
     let mut current = current.lock().unwrap();
-    next.voice.set_incoming_whispers_blocked(current.incoming_whispers_blocked());
     next.voice.copy_spatial_positions_from(&current);
+    next.voice.inherit_talk_filter(&current);
     *current = next.voice.clone();
     next
 }
@@ -1555,18 +1551,6 @@ fn replace_audio(previous: &voice::AudioIo, current: &Mutex<Arc<Voice>>) -> voic
 #[cfg(test)]
 mod reconnect_tests {
     use super::*;
-
-    #[test]
-    fn reconnection_keeps_the_whisper_reception_setting() {
-        let original = Voice::pair();
-        let current = Mutex::new(original.voice.clone());
-        original.voice.set_incoming_whispers_blocked(true);
-        let replacement = replace_audio(&original, &current);
-        assert!(replacement.voice.incoming_whispers_blocked());
-
-        replacement.voice.set_incoming_whispers_blocked(false);
-        assert!(!replace_audio(&replacement, &current).voice.incoming_whispers_blocked());
-    }
 
     #[tokio::test(start_paused = true)]
     async fn recovery_expires_but_manual_disconnect_stops_immediately() {
