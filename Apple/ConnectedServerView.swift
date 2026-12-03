@@ -197,6 +197,14 @@ struct ConnectedServerView: View {
         .mobileAxisToolbar { vertical in
             if tabSelected {
                 if tiled, let mobileTabs {
+                    if !mobileTabs.showsConnectionSwitcher {
+                        if #available(iOS 27.1, *), vertical {
+                            ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailChannelActions }
+                                .axisBehavior(.verticalPreferred)
+                        } else {
+                            ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
+                        }
+                    }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
                         NewConnectionToolbarButton(tabs: mobileTabs)
@@ -927,10 +935,12 @@ struct ConnectedServerView: View {
                                 Text("Channels")
                             }
                             Spacer()
-                            mobileChannelActionsMenu
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                                .accessibilityIdentifier("mobile-sidebar-channel-actions")
+                            if mobileTabs?.showsConnectionSwitcher != false {
+                                mobileChannelActionsMenu
+                                    .labelStyle(.iconOnly)
+                                    .buttonStyle(.borderless)
+                                    .accessibilityIdentifier("mobile-sidebar-channel-actions")
+                            }
                         }
                     } else if model.reconnecting {
                         Label("Reconnecting…", systemImage: "arrow.clockwise")
@@ -1569,6 +1579,12 @@ struct ConnectedServerView: View {
     #endif
 
     #if os(iOS)
+    private var mobileDetailChannelActions: some View {
+        mobileChannelActionsMenu
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("mobile-detail-channel-actions")
+    }
+
     private var mobileChannelActionsMenu: some View {
         Menu("Channel actions", systemImage: "list.bullet") { channelTreeActions }
     }
