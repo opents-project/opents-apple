@@ -1658,37 +1658,45 @@ struct ConnectedServerView: View {
                                           includesChannelActions: Bool = false) -> some View {
         Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
         if includesChannelActions { mobileChannelActionsMenu }
-        if includesAwayStatus { awayStatusButton() }
-        if let mobileTabs {
-            Menu("Bookmarks", systemImage: "bookmark") {
-                BookmarkConnectionMenuItems(connect: mobileTabs.connect(to:))
+        Section {
+            if let mobileTabs {
+                Menu("Bookmarks", systemImage: "bookmark") {
+                    BookmarkConnectionMenuItems(connect: mobileTabs.connect(to:))
+                }
+            }
+            Button("Manage bookmarks", systemImage: "bookmark") { showingBookmarkManager = true }
+            Button("Save current connection as bookmark", systemImage: "bookmark.fill", action: saveCurrentBookmark)
+        }
+        Section {
+            Button("Change Nickname", systemImage: "pencil", action: editNickname)
+                .disabled(!canEditSelf)
+            if includesAwayStatus { awayStatusButton() }
+            Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
+            selfTalkPowerAction
+            Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
+                .disabled(!isSelectedConnection || whisperAccount == nil)
+            Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
+                .disabled(!isSelectedConnection || model.chatAccount == nil)
+            Button("Local contacts", systemImage: "person.2") { showingContacts = true }
+            Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
+                .disabled(model.connectedSession == nil)
+        }
+        Section {
+            if model.connectedSession != nil {
+                Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
+                Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
+                ServerInviteCopyButton(address: model.address)
+                if let room = inviteChannel {
+                    ServerInviteCopyButton(address: model.address, channelID: room.id)
+                }
+            }
+            Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
             }
         }
-        Button("Manage bookmarks", systemImage: "bookmark") { showingBookmarkManager = true }
-        Button("Save current connection as bookmark", systemImage: "bookmark.fill", action: saveCurrentBookmark)
-        Button("Change Nickname", systemImage: "pencil", action: editNickname)
-            .disabled(!canEditSelf)
-        selfTalkPowerAction
-        Button("Whisper Targets", systemImage: "ear") { showingWhisperTargets = true }
-            .disabled(!isSelectedConnection || whisperAccount == nil)
-        Button("Whisper History", systemImage: "clock") { showingWhisperHistory = true }
-            .disabled(!isSelectedConnection || model.chatAccount == nil)
-        Button("Local contacts", systemImage: "person.2") { showingContacts = true }
-        Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
-        if model.connectedSession != nil {
-            Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
-            Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
-            ServerInviteCopyButton(address: model.address)
-            if let room = inviteChannel {
-                ServerInviteCopyButton(address: model.address, channelID: room.id)
-            }
-        }
-        Button("Settings", systemImage: "gearshape") { showingSettings = true }
-        Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
-        Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
-            .disabled(model.connectedSession == nil)
-        Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-            if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
+        Section {
+            Button("Settings", systemImage: "gearshape") { showingSettings = true }
+            Button("Client diagnostics", systemImage: "list.bullet.rectangle") { showingClientDiagnostics = true }
         }
     }
     #endif
