@@ -205,6 +205,7 @@ struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
     var iconOnly = false
     @State private var showingConnections = false
+    @State private var openDraftAfterDismissal = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -218,7 +219,7 @@ struct MobileServerConnectionMenu: View {
                     content: connectionPopover,
                 )
                 .frame(width: 44, height: 44)
-            } else if phone && !iconOnly {
+            } else if phone && tabs.showsConnectionSwitcher {
                 Button { showingConnections = true } label: {
                     phoneTriggerLabel
                 }
@@ -279,12 +280,15 @@ struct MobileServerConnectionMenu: View {
                     Text("Connections")
                 }
             }
-        } label: { triggerLabel }
+        } label: {
+            if phone && !iconOnly { phoneTriggerLabel }
+            else { triggerLabel }
+        }
     }
 
     private var phoneTriggerLabel: some View {
         triggerLabel
-            .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
+            .frame(minWidth: 88, maxWidth: 176, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(Text(verbatim: tabs.label(for: tabs.selected).title))
     }
@@ -314,21 +318,19 @@ struct MobileServerConnectionMenu: View {
 
     private var connectionPopover: some View {
         VStack(spacing: 0) {
-            if tabs.showsConnectionSwitcher {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(tabs.entries) { tab in
-                            popoverRow(tab)
-                        }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(tabs.entries) { tab in
+                        popoverRow(tab)
                     }
                 }
-                .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
-                Divider()
             }
+            .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
+            Divider()
             VStack(alignment: .leading, spacing: 4) {
-                connectionPopoverAction("New Connection", icon: "plus") { tabs.requestConnection() }
-                connectionPopoverAction(tabs.showsConnectionSwitcher ? "Disconnect from Current" : "Disconnect",
-                                        icon: "bolt.horizontal.circle", role: .destructive) {
+                connectionPopoverAction("New Connection", icon: "plus") { openDraftAfterDismissal = true }
+                    .disabled(tabs.connection != nil)
+                connectionPopoverAction("Disconnect from Current", icon: "bolt.horizontal.circle", role: .destructive) {
                     tabs.disconnect(tabs.selected.model)
                 }
                 .disabled(!tabs.selected.model.active)
@@ -338,6 +340,13 @@ struct MobileServerConnectionMenu: View {
         }
         .frame(idealWidth: 300, maxWidth: 340)
         .fixedSize(horizontal: false, vertical: true)
+        .background {
+            ConnectionPopoverDismissal {
+                guard openDraftAfterDismissal else { return }
+                openDraftAfterDismissal = false
+                tabs.requestConnection()
+            }
+        }
     }
 
     private func popoverRow(_ tab: ServerTabs.Tab) -> some View {
@@ -382,8 +391,8 @@ struct MobileServerConnectionMenu: View {
     private func connectionPopoverAction(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil,
                                          perform: @escaping () -> Void) -> some View {
         Button(role: role) {
-            showingConnections = false
             perform()
+            showingConnections = false
         } label: {
             HStack(alignment: .center, spacing: popoverIconSpacing) {
                 Image(systemName: icon)
@@ -412,6 +421,26 @@ struct MobileServerConnectionMenu: View {
     private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
         let label = tabs.label(for: tab)
         return label.subtitle.map { "\(label.title) · \($0)" } ?? label.title
+    }
+}
+
+// Requesting the form while a popover is still dismissing can lose its presentation.
+private struct ConnectionPopoverDismissal: UIViewControllerRepresentable {
+    let onDismissed: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.onDismissed = onDismissed
+    }
+
+    final class Controller: UIViewController {
+        var onDismissed: (() -> Void)?
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            onDismissed?()
+        }
     }
 }
 

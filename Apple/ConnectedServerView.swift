@@ -1573,14 +1573,31 @@ struct ConnectedServerView: View {
     @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat) -> some ToolbarContent {
         if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
             let showsChannelActions = availableWidth >= phoneToolbarMinimumWidth
-            ToolbarItemGroup(placement: phoneActionsPlacement) {
-                if showsChannelActions { mobileDetailChannelActions }
-                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
-                Menu {
-                    moreActions(includesAwayStatus: false, includesChannelActions: !showsChannelActions)
-                } label: {
-                    Label("More", systemImage: "ellipsis").labelStyle(.iconOnly)
+            ToolbarItem(placement: phoneActionsPlacement) {
+                HStack(spacing: 0) {
+                    if showsChannelActions {
+                        Menu { channelTreeActions } label: {
+                            Image(systemName: "list.bullet").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Channel actions")
+                        .accessibilityIdentifier("mobile-detail-channel-actions")
+                    }
+                    let away = selfMember?.awayMessage != nil
+                    Button(action: toggleAwayStatus) {
+                        Image(systemName: away ? "moon.fill" : "moon").frame(width: 44, height: 44)
+                    }
+                    .disabled(!canEditSelf || updatingAway)
+                    .accessibilityLabel(away ? Text("Clear Away Status") : Text("Away Status"))
+                    .accessibilityAddTraits(away ? .isSelected : [])
+                    Menu {
+                        moreActions(includesAwayStatus: false, includesChannelActions: !showsChannelActions)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("More")
                 }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
             }
         } else if #available(iOS 27.0, *) {
             ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
