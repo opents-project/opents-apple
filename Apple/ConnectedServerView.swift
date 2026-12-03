@@ -153,7 +153,10 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    private func mobileSidebar(tiled: Bool) -> some View {
+    // Keep enough room for the connection title, navigation item, and three trailing actions.
+    @ScaledMetric(relativeTo: .headline) private var phoneToolbarMinimumWidth: CGFloat = 390
+
+    private func mobileSidebar(tiled: Bool, availableWidth: CGFloat) -> some View {
         Group {
             if tiled {
                 sidebar(tiled: true)
@@ -175,11 +178,11 @@ struct ConnectedServerView: View {
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
                                        navigationTitle: model.server)
         .mobileAxisToolbar { vertical in
-            if tabSelected && !tiled { mobileActions(vertical: vertical) }
+            if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth) }
         }
     }
 
-    private func mobileDetail(tiled: Bool) -> some View {
+    private func mobileDetail(tiled: Bool, availableWidth: CGFloat) -> some View {
         let chatVisible = showingChat && (tiled || compactColumn == .detail)
         let title = chatVisible && !tiled ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
@@ -207,7 +210,7 @@ struct ConnectedServerView: View {
                         }
                     }
                 } else {
-                    mobileActions(vertical: vertical)
+                    mobileActions(vertical: vertical, availableWidth: availableWidth)
                 }
             }
         }
@@ -409,9 +412,9 @@ struct ConnectedServerView: View {
     #if os(iOS)
     private func serverSplit(layout: MobileConnectionLayout) -> some View {
         MobileConnectionSplit(layout: layout, compactColumn: $compactColumn) {
-            mobileSidebar(tiled: layout.isTiled)
+            mobileSidebar(tiled: layout.isTiled, availableWidth: layout.width)
         } detail: {
-            mobileDetail(tiled: layout.isTiled)
+            mobileDetail(tiled: layout.isTiled, availableWidth: layout.width)
         }
         .onChange(of: compactColumn) { _, column in
             if !layout.isTiled && column == .sidebar && chatOpenedFromCompactDetail {
@@ -1553,8 +1556,24 @@ struct ConnectedServerView: View {
         return model.currentRoom
     }
 
-    @ToolbarContentBuilder private func mobileActions(vertical: Bool) -> some ToolbarContent {
-        if #available(iOS 27.0, *) {
+    private var phoneActionsPlacement: ToolbarItemPlacement {
+        if #available(iOS 27.0, *) { .topBarPinnedTrailing }
+        else { .topBarTrailing }
+    }
+
+    @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat) -> some ToolbarContent {
+        if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
+            let showsChannelActions = availableWidth >= phoneToolbarMinimumWidth
+            ToolbarItemGroup(placement: phoneActionsPlacement) {
+                if showsChannelActions { mobileDetailChannelActions }
+                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+                Menu {
+                    moreActions(includesAwayStatus: false, includesChannelActions: !showsChannelActions)
+                } label: {
+                    Label("More", systemImage: "ellipsis").labelStyle(.iconOnly)
+                }
+            }
+        } else if #available(iOS 27.0, *) {
             ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
                 awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
             }
@@ -1635,8 +1654,10 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    @ViewBuilder private func moreActions(includesAwayStatus: Bool = true) -> some View {
+    @ViewBuilder private func moreActions(includesAwayStatus: Bool = true,
+                                          includesChannelActions: Bool = false) -> some View {
         Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
+        if includesChannelActions { mobileChannelActionsMenu }
         if includesAwayStatus { awayStatusButton() }
         if let mobileTabs {
             Menu("Bookmarks", systemImage: "bookmark") {

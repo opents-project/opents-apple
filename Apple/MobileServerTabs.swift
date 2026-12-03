@@ -218,12 +218,9 @@ struct MobileServerConnectionMenu: View {
                     content: connectionPopover,
                 )
                 .frame(width: 44, height: 44)
-            } else if phone && tabs.showsConnectionSwitcher {
+            } else if phone && !iconOnly {
                 Button { showingConnections = true } label: {
-                    triggerLabel
-                        .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityLabel(Text(verbatim: tabs.label(for: selected).title))
+                    phoneTriggerLabel
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showingConnections) {
@@ -285,6 +282,13 @@ struct MobileServerConnectionMenu: View {
         } label: { triggerLabel }
     }
 
+    private var phoneTriggerLabel: some View {
+        triggerLabel
+            .frame(minWidth: 88, maxWidth: 144, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel(Text(verbatim: tabs.label(for: tabs.selected).title))
+    }
+
     @ViewBuilder private var triggerLabel: some View {
         let title = tabs.label(for: tabs.selected).title
         if iconOnly {
@@ -310,18 +314,21 @@ struct MobileServerConnectionMenu: View {
 
     private var connectionPopover: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(tabs.entries) { tab in
-                        popoverRow(tab)
+            if tabs.showsConnectionSwitcher {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(tabs.entries) { tab in
+                            popoverRow(tab)
+                        }
                     }
                 }
+                .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
+                Divider()
             }
-            .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
-            Divider()
             VStack(alignment: .leading, spacing: 4) {
                 connectionPopoverAction("New Connection", icon: "plus") { tabs.requestConnection() }
-                connectionPopoverAction("Disconnect from Current", icon: "bolt.horizontal.circle", role: .destructive) {
+                connectionPopoverAction(tabs.showsConnectionSwitcher ? "Disconnect from Current" : "Disconnect",
+                                        icon: "bolt.horizontal.circle", role: .destructive) {
                     tabs.disconnect(tabs.selected.model)
                 }
                 .disabled(!tabs.selected.model.active)
