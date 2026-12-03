@@ -1098,9 +1098,10 @@ struct ConnectedServerView: View {
     #endif
 
     @ViewBuilder private func sidebarContextMenu(_ items: Set<SidebarSelection>) -> some View {
-        if items.isEmpty {
-            channelTreeActions
-        } else if items.count == 1, let item = items.first {
+        #if os(macOS)
+        if items.isEmpty { channelTreeActions }
+        #endif
+        if items.count == 1, let item = items.first {
             switch item {
             case .channel(let id):
                 if let room = model.room(id) {
@@ -1112,15 +1113,12 @@ struct ConnectedServerView: View {
                     #endif
                 }
             case .member(let target):
+                #if os(macOS)
                 if let match = findMember(target) {
                     Button("Details", systemImage: "person.crop.circle") { openSidebarDetails(.member(target)) }
-                    #if os(macOS)
                     memberActions(for: match.member, in: match.room, target: target, inContextMenu: true)
-                    #else
-                    if !match.member.isSelf, match.member.uid != nil { privateMessageButton(target) }
-                    memberPokeAction(match.member, target: target)
-                    #endif
                 }
+                #endif
             }
         }
     }
