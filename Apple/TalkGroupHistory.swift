@@ -95,18 +95,28 @@ struct SavedTalkGroupEntry: Codable, Identifiable {
     }
 }
 
+enum TalkGroupHistoryLimit: Int, CaseIterable {
+    case mb250 = 250_000_000
+    case mb500 = 500_000_000
+    case gb1 = 1_000_000_000
+    case gb2 = 2_000_000_000
+    case gb5 = 5_000_000_000
+    case unlimited = 0
+
+    var maximumBytes: Int? { self == .unlimited ? nil : rawValue }
+}
+
 @MainActor
 final class TalkGroupHistory: ObservableObject {
     static let shared = TalkGroupHistory()
-    static let defaultLimit = 1_000_000_000
-    static let limits = [250_000_000, 500_000_000, defaultLimit, 2_000_000_000, 5_000_000_000]
     private static let limitKey = "talkGroupHistory.maximumBytes.v1"
     private static let filteredSendersKey = "talkGroupHistory.filteredSenders.v1"
     private static let hideOwnTransmissionsKey = "talkGroupHistory.hideOwnTransmissions.v1"
     @Published private(set) var entries: [SavedTalkGroupEntry] = []
+    @Published private(set) var usedStorageBytes = 0
     @Published private(set) var playing: UUID?
     @Published private(set) var saveFailed = false
-    @Published private(set) var limit: Int
+    @Published private(set) var limit: TalkGroupHistoryLimit
     @Published private(set) var revision = UUID()
     @Published private(set) var filteredSenders: [String: String]
     @Published private(set) var showsOwnTransmissions: Bool
@@ -138,6 +148,11 @@ final class TalkGroupHistory: ObservableObject {
 
     var usedBytes: Int { entries.reduce(0) { $0 + $1.storageBytes } }
 
+    func wouldRemoveEntries(at limit: TalkGroupHistoryLimit) -> Bool {
+        guard let maximumBytes = limit.maximumBytes else { return false }
+        return usedBytes > maximumBytes
+    }
+
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "OpenTS/TalkGroupAudio-v1"),
          preferences: UserDefaults = .standard) {
         self.directory = directory
@@ -145,12 +160,12 @@ final class TalkGroupHistory: ObservableObject {
         showsOwnTransmissions = !preferences.bool(forKey: Self.hideOwnTransmissionsKey)
         filteredSenders = (preferences.dictionary(forKey: Self.filteredSendersKey) as? [String: String] ?? [:])
             .filter { !$0.key.isEmpty }
-        let saved = preferences.integer(forKey: Self.limitKey)
-        limit = Self.limits.contains(saved) ? saved : Self.defaultLimit
+        let saved = preferences.object(forKey: Self.limitKey) as? Int
+        limit = saved.flatMap(TalkGroupHistoryLimit.init(rawValue:)) ?? .gb1
         do {
             if manager.fileExists(atPath: index.path) {
                 entries = try PropertyListDecoder().decode([SavedTalkGroupEntry].self, from: Data(contentsOf: index))
-                if usedBytes > limit { try update(entries, limit: limit) }
+                if wouldRemoveEntries(at: limit) { try update(entries, limit: limit) }
                 migrateLegacy()
             } else {
                 migrateLegacy()
@@ -158,6 +173,7 @@ final class TalkGroupHistory: ObservableObject {
         } catch {
             saveFailed = true
         }
+        refreshUsedStorage()
     }
 
     func setSender(_ uid: String, name: String, included: Bool) {
@@ -189,12 +205,12 @@ final class TalkGroupHistory: ObservableObject {
         write(additions)
     }
 
-    func setLimit(_ limit: Int) {
-        guard Self.limits.contains(limit), limit != self.limit else { return }
+    func setLimit(_ limit: TalkGroupHistoryLimit) {
+        guard limit != self.limit else { return }
         do {
-            try update(entries, limit: limit)
+            if wouldRemoveEntries(at: limit) { try update(entries, limit: limit) }
             self.limit = limit
-            preferences.set(limit, forKey: Self.limitKey)
+            preferences.set(limit.rawValue, forKey: Self.limitKey)
         } catch { saveFailed = true }
     }
 
@@ -251,18 +267,25 @@ final class TalkGroupHistory: ObservableObject {
         try manager.createDirectory(at: audioDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
-    private func update(_ updated: [SavedTalkGroupEntry], limit: Int) throws {
+    private func update(_ updated: [SavedTalkGroupEntry], limit: TalkGroupHistoryLimit) throws {
         try prepareDirectory()
         let ordered = updated.sorted { ($0.timestamp, $0.id.uuidString) < ($1.timestamp, $1.id.uuidString) }
-        var bytes = 0
-        let kept = Array(ordered.reversed().prefix { entry in
-            bytes += entry.storageBytes
-            return bytes <= limit
-        }.reversed())
+        let kept: [SavedTalkGroupEntry]
+        if let maximumBytes = limit.maximumBytes {
+            var remaining = maximumBytes
+            kept = Array(ordered.reversed().prefix { entry in
+                guard entry.storageBytes <= remaining else { return false }
+                remaining -= entry.storageBytes
+                return true
+            }.reversed())
+        } else {
+            kept = ordered
+        }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(kept).write(to: index, options: .atomic)
         entries = kept
+        defer { refreshUsedStorage() }
         saveFailed = false
         let keepIDs = Set(kept.map(\.id))
         if let playing, !keepIDs.contains(playing) { stop() }
@@ -273,6 +296,18 @@ final class TalkGroupHistory: ObservableObject {
                 try manager.removeItem(at: file)
             }
         } catch { saveFailed = true }
+    }
+
+    private func refreshUsedStorage() {
+        guard !entries.isEmpty else {
+            usedStorageBytes = 0
+            return
+        }
+        let clips = (try? manager.contentsOfDirectory(at: audioDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        let files = [index] + clips.filter { $0.pathExtension == "pcm" }
+        usedStorageBytes = files.reduce(0) { total, file in
+            total + ((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
     }
 
     func play(_ entry: SavedTalkGroupEntry) {
@@ -652,22 +687,32 @@ private struct TalkHistoryRow: View {
 
 struct TalkGroupHistorySettings: View {
     @ObservedObject private var history = TalkGroupHistory.shared
-    @State private var requestedLimit: Int?
+    @State private var requestedLimit: TalkGroupHistoryLimit?
 
     var body: some View {
         Section("Talk History") {
             Picker("Talk history storage limit", selection: Binding {
                 history.limit
             } set: { limit in
-                if history.usedBytes > limit { requestedLimit = limit }
+                if history.wouldRemoveEntries(at: limit) { requestedLimit = limit }
                 else { history.setLimit(limit) }
             }) {
-                ForEach(TalkGroupHistory.limits, id: \.self) { limit in
-                    Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)).tag(limit)
+                ForEach(TalkGroupHistoryLimit.allCases, id: \.self) { limit in
+                    Group {
+                        if let maximumBytes = limit.maximumBytes {
+                            Text(verbatim: storageSize(maximumBytes))
+                        } else {
+                            Text("No Storage Limit")
+                        }
+                    }
+                    .tag(limit)
                 }
             }
-            Text("Oldest voice messages are removed first when the limit is reached.")
-                .font(.footnote).foregroundStyle(.secondary)
+            LabeledContent("Used Space", value: storageSize(history.usedStorageBytes))
+            if history.limit.maximumBytes != nil {
+                Text("Oldest voice messages are removed first when the limit is reached.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .confirmationDialog("Reduce the history storage limit?", isPresented: Binding {
             requestedLimit != nil
@@ -682,5 +727,9 @@ struct TalkGroupHistorySettings: View {
         } message: {
             Text("Reducing the limit removes the oldest saved voice messages first.")
         }
+    }
+
+    private func storageSize(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }

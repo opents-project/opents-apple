@@ -5731,6 +5731,26 @@
         }
       }
     },
+    "No Storage Limit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无上限"
+          }
+        }
+      }
+    },
+    "Used Space": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用空间"
+          }
+        }
+      }
+    },
     "Talk history storage limit": {
       "extractionState": "manual",
       "localizations": {
