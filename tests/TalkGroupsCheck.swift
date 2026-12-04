@@ -55,6 +55,33 @@ struct TalkGroupsCheck {
         precondition(!store.migrateTargets(key: "legacy", address: one.address, name: "Migrated"))
         precondition(store.load().last?.destinations.first?.members == ["u": "Name"])
 
+        let legacyPreset = try! JSONEncoder().encode(group)
+        let legacyDecoded = try! JSONDecoder().decode(TalkGroup.self, from: legacyPreset)
+        precondition(!legacyDecoded.allowsContinuousTalk)
+        var continuous = legacyDecoded
+        continuous.allowsContinuousTalk = true
+        store.save([continuous])
+        precondition(store.load().first?.allowsContinuousTalk == true)
+        continuous.allowsContinuousTalk = false
+        store.save([continuous])
+        precondition(store.load().first?.allowsContinuousTalk == false)
+
+        let started = ContinuousClock.now
+        let token = UUID()
+        var press = TalkGroupPress(token: token, startedAt: started)
+        precondition(press.token == token)
+        precondition(press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                       allowsContinuousTalk: true, completed: true))
+        precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                        allowsContinuousTalk: false, completed: true))
+        precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                        allowsContinuousTalk: true, completed: false))
+        precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(350)),
+                                        allowsContinuousTalk: true, completed: true))
+        press.trackMovement(13)
+        precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                        allowsContinuousTalk: true, completed: true))
+
         var segment = OutgoingTalkSegment()
         let frame = Array(repeating: Float(0.5), count: 960)
         var lengths: [Int] = []

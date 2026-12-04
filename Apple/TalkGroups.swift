@@ -24,6 +24,13 @@ struct TalkGroup: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
     var destinations: [Destination] = []
+    // Missing in older presets. Only the enabled state needs to be persisted.
+    var continuousTalkAllowed: Bool?
+
+    var allowsContinuousTalk: Bool {
+        get { continuousTalkAllowed == true }
+        set { continuousTalkAllowed = newValue ? true : nil }
+    }
 
     /// Attempt only explicitly configured routes. One failure never cancels the rest.
     func start<Route>(_ open: (Destination) -> Route?) -> TalkGroupDispatch<Route> {
@@ -37,6 +44,20 @@ struct TalkGroup: Codable, Identifiable, Equatable {
             }
         }
         return result
+    }
+}
+
+struct TalkGroupPress {
+    let token: UUID
+    let startedAt: ContinuousClock.Instant
+    private(set) var moved = false
+
+    mutating func trackMovement(_ distance: CGFloat) {
+        if distance > 12 { moved = true }
+    }
+
+    func keepsSending(at release: ContinuousClock.Instant, allowsContinuousTalk: Bool, completed: Bool) -> Bool {
+        completed && allowsContinuousTalk && !moved && startedAt.duration(to: release) < .milliseconds(350)
     }
 }
 

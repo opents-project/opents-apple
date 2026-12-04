@@ -5225,6 +5225,83 @@
         }
       }
     },
+    "Allow Continuous Talk": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许连续说话"
+          }
+        }
+      }
+    },
+    "Another intercom channel is active": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他对讲频道正在使用"
+          }
+        }
+      }
+    },
+    "Continuous Intercom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "持续对讲中"
+          }
+        }
+      }
+    },
+    "Tap or Hold to Talk": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按持续说话，或按住说话"
+          }
+        }
+      }
+    },
+    "Tap to Stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点按停止"
+          }
+        }
+      }
+    },
+    "Stop Intercom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止对讲"
+          }
+        }
+      }
+    },
+    "Start Intercom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始对讲"
+          }
+        }
+      }
+    },
     "New Intercom Channel": {
       "extractionState": "manual",
       "localizations": {

@@ -59,7 +59,9 @@ private struct TalkGroupPanelContent: View {
         let models: [ServerModel]
         var routes: [Route] = []
         var opening: [Task<Void, Never>] = []
+        var pendingRoutes: Int
         var transmitting = false
+        var continuous = false
     }
 
     private struct Route {
@@ -150,9 +152,8 @@ private struct TalkGroupPanelContent: View {
 
     private var newGroupButton: some View {
         Button("New Intercom Channel", systemImage: "plus") {
-            editing = TalkGroup(name: "")
+            presentEditor(TalkGroup(name: ""))
         }
-        .disabled(held != nil)
     }
 
     @ViewBuilder private var channelActions: some View {
@@ -160,13 +161,13 @@ private struct TalkGroupPanelContent: View {
             #if os(iOS)
             Menu {
                 Button {
-                    editing = TalkGroup(name: "")
+                    presentEditor(TalkGroup(name: ""))
                 } label: {
                     Label("New Intercom Channel", systemImage: "plus")
                 }
                 Divider()
                 ForEach(groups) { group in
-                    Button { editing = group } label: { Text(verbatim: group.name) }
+                    Button { presentEditor(group) } label: { Text(verbatim: group.name) }
                 }
             } label: {
                 Text("Manage")
@@ -174,7 +175,6 @@ private struct TalkGroupPanelContent: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .disabled(held != nil)
             #else
             newGroupButton
             #endif
@@ -184,24 +184,31 @@ private struct TalkGroupPanelContent: View {
     private var pads: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
             ForEach(groups) { group in
-                TalkGroupPad(title: group.name, holding: held?.id == group.id && held?.transmitting == true,
+                TalkGroupPad(title: group.name, transmitting: held?.id == group.id && held?.transmitting == true,
+                             continuous: held?.id == group.id && held?.continuous == true,
+                             allowsContinuousTalk: group.allowsContinuousTalk,
                              microphoneEnabled: source.microphone, outputEnabled: source.output,
                              hasTargets: group.destinations.contains(where: \.hasTargets),
-                             begin: { begin(group) }, end: { stop(group.id) })
+                             occupiedByAnotherChannel: held.map { $0.id != group.id } ?? false,
+                             begin: { press(group) }, finish: finishPress, cancel: { stop(group.id) })
                     #if os(macOS)
                     .help(Text(verbatim: group.name))
                     .contextMenu {
-                        Button("Edit") { editing = group }.disabled(held != nil)
+                        Button("Edit") { presentEditor(group) }
                     }
                     #endif
-                    .accessibilityAction(named: Text("Edit")) {
-                        if held == nil { editing = group }
-                    }
+                    .accessibilityAction(named: Text("Edit")) { presentEditor(group) }
             }
         }
     }
 
+    private func presentEditor(_ group: TalkGroup) {
+        stop()
+        editing = group
+    }
+
     private func save(_ group: TalkGroup) {
+        stop(group.id)
         if let index = groups.firstIndex(where: { $0.id == group.id }) { groups[index] = group }
         else { groups.append(group) }
         TalkGroupStore().save(groups)
@@ -209,17 +216,35 @@ private struct TalkGroupPanelContent: View {
     }
 
     private func remove(_ id: UUID) {
+        stop(id)
         groups.removeAll { $0.id == id }
         TalkGroupStore().save(groups)
         editing = nil
     }
 
-    private func begin(_ group: TalkGroup) {
-        guard held == nil, phase == .active else { return }
+    private func press(_ group: TalkGroup) -> UUID? {
+        if held?.id == group.id && held?.continuous == true {
+            stop(group.id)
+            return nil
+        }
+        return begin(group)
+    }
+
+    private func finishPress(_ token: UUID, keepsSending: Bool) {
+        guard let held, held.token == token else { return }
+        if keepsSending && (!held.routes.isEmpty || held.pendingRoutes > 0) {
+            self.held?.continuous = true
+        } else {
+            stop(held.id)
+        }
+    }
+
+    private func begin(_ group: TalkGroup) -> UUID? {
+        guard held == nil, phase == .active else { return nil }
         #if os(macOS)
-        guard windowActivity == .key else { return }
+        guard windowActivity == .key else { return nil }
         #endif
-        guard source.microphone, source.output else { return }
+        guard source.microphone, source.output else { return nil }
         sourceFailure = nil
         let history = TalkGroupHistory.shared
         let revision = history.revision
@@ -235,15 +260,28 @@ private struct TalkGroupPanelContent: View {
         let targets = destinations.map { TalkTargetSelection($0).snapshot(for: $0) }
         guard source.beginTalkGroup(token, targets: targets, archive: archive) else {
             sourceFailure = "Intercom cannot use the microphone right now"
-            return
+            return nil
         }
 
         let connections = connectionsByAddress
         let models = destinations.flatMap { connections[$0.address] ?? [] }
-        held = HeldGroup(id: group.id, token: token, source: source, models: models)
+        held = HeldGroup(id: group.id, token: token, source: source, models: models,
+                         pendingRoutes: destinations.count)
         held?.opening = destinations.map { destination in
             let candidates = connections[destination.address] ?? []
-            return Task { await openRoute(destination, among: candidates, hold: token) }
+            return Task {
+                await openRoute(destination, among: candidates, hold: token)
+                routeOpeningFinished(token)
+            }
+        }
+        return token
+    }
+
+    private func routeOpeningFinished(_ token: UUID) {
+        guard let current = held, current.token == token else { return }
+        held?.pendingRoutes -= 1
+        if current.continuous && current.pendingRoutes == 1 && current.routes.isEmpty {
+            stop(current.id)
         }
     }
 
@@ -296,6 +334,10 @@ private struct TalkGroupPanelContent: View {
             route.model.endIntercomReturn(token)
             return true
         }
+        if current.continuous && current.routes.isEmpty && current.pendingRoutes == 0 {
+            stop(current.id)
+            return
+        }
         current.transmitting = current.routes.contains { $0.relay.hasSent }
         if current.routes.count != held?.routes.count || current.transmitting != held?.transmitting {
             held = current
@@ -319,21 +361,35 @@ private struct TalkGroupPanelContent: View {
 
 private struct TalkGroupPad: View {
     let title: String
-    let holding: Bool
+    let transmitting: Bool
+    let continuous: Bool
+    let allowsContinuousTalk: Bool
     let microphoneEnabled: Bool
     let outputEnabled: Bool
     let hasTargets: Bool
-    let begin: () -> Void
-    let end: () -> Void
-    @GestureState private var pressed = false
+    let occupiedByAnotherChannel: Bool
+    let begin: () -> UUID?
+    let finish: (UUID, Bool) -> Void
+    let cancel: () -> Void
+    @GestureState private var pointerDown = false
     @FocusState private var focused: Bool
+    @State private var input: Input?
 
-    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets }
-    private var isTransmitting: Bool { canTransmit && holding }
+    private enum InputKind { case pointer, keyboard }
+
+    private struct Input {
+        let id = UUID()
+        let kind: InputKind
+        var press: TalkGroupPress?
+    }
+
+    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets && !occupiedByAnotherChannel }
+    private var isTransmitting: Bool { canTransmit && transmitting }
 
     private var icon: String {
         if !microphoneEnabled { return "mic.slash" }
         if !outputEnabled { return "speaker.slash" }
+        if continuous { return "stop.fill" }
         return isTransmitting ? "waveform" : "mic"
     }
 
@@ -341,12 +397,16 @@ private struct TalkGroupPad: View {
         if !microphoneEnabled { return "Microphone Muted" }
         if !outputEnabled { return "Speaker Muted" }
         if !hasTargets { return "No Targets" }
-        return isTransmitting ? "Transmitting…" : "Hold to Talk"
+        if occupiedByAnotherChannel { return "Another intercom channel is active" }
+        if continuous { return "Continuous Intercom" }
+        if isTransmitting { return "Transmitting…" }
+        return allowsContinuousTalk ? "Tap or Hold to Talk" : "Hold to Talk"
     }
 
     var body: some View {
         Label {
-            if isTransmitting { Text("Transmitting…") }
+            if continuous { Text("Tap to Stop") }
+            else if isTransmitting { Text("Transmitting…") }
             else { Text(verbatim: title).lineLimit(1) }
         } icon: {
             Image(systemName: icon)
@@ -355,27 +415,66 @@ private struct TalkGroupPad: View {
         .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, minHeight: 44)
         .foregroundStyle(isTransmitting ? Color.white : canTransmit ? Color.primary : Color.secondary)
-        .background(isTransmitting ? Color.green : Color.secondary.opacity(canTransmit ? 0.12 : 0.08),
-                    in: RoundedRectangle(cornerRadius: 8))
+        .background(isTransmitting ? Color.green : continuous ? Color.accentColor.opacity(0.24)
+                    : Color.secondary.opacity(canTransmit ? 0.12 : 0.08), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
-        // Keep the enclosing view interactive so the context menu can edit a muted pad.
-        .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true },
-                 including: canTransmit ? .all : .none)
-        .onChange(of: pressed) { _, value in
-            if !value { end() }
-            else if canTransmit { begin() }
+        // Disable only the send gesture so a muted or occupied pad still supports editing.
+        .gesture(DragGesture(minimumDistance: 0)
+            .updating($pointerDown) { _, value, _ in value = true }
+            .onChanged { value in
+                startInput(.pointer)
+                input?.press?.trackMovement(hypot(value.translation.width, value.translation.height))
+            }
+            .onEnded { _ in completeInput(.pointer, completed: true) },
+            including: canTransmit ? .all : .none)
+        .onChange(of: pointerDown) { _, down in
+            guard !down, let current = input, current.kind == .pointer else { return }
+            Task { @MainActor in
+                // Let the gesture's normal onEnded resolve a tap first.
+                await Task.yield()
+                if !pointerDown && input?.id == current.id { completeInput(.pointer, completed: false) }
+            }
         }
-        .onChange(of: canTransmit) { _, available in if !available { end() } }
+        .onChange(of: canTransmit) { _, available in if !available { cancelInput() } }
         .focusable(canTransmit).focused($focused)
-        .onChange(of: focused) { _, value in if !value { end() } }
+        .onChange(of: focused) { _, value in if !value { cancelInput() } }
         .onKeyPress(.space, phases: [.down, .up]) { key in
             guard canTransmit else { return .ignored }
-            if key.phase == .down { begin() } else { end() }
+            if key.phase == .down { startInput(.keyboard) }
+            else { completeInput(.keyboard, completed: true) }
             return .handled
         }
-        .onDisappear(perform: end)
+        .onDisappear(perform: cancelInput)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(accessibilityStatus))
+        .accessibilityActions {
+            if canTransmit && allowsContinuousTalk {
+                Button(continuous ? "Stop Intercom" : "Start Intercom") {
+                    if let token = begin() { finish(token, true) }
+                }
+            }
+        }
+    }
+
+    private func startInput(_ kind: InputKind) {
+        guard input == nil, canTransmit else { return }
+        let press = begin().map { TalkGroupPress(token: $0, startedAt: .now) }
+        input = Input(kind: kind, press: press)
+    }
+
+    private func completeInput(_ kind: InputKind, completed: Bool) {
+        guard let current = input, current.kind == kind else { return }
+        input = nil
+        if let press = current.press {
+            let keepsSending = press.keepsSending(at: .now, allowsContinuousTalk: allowsContinuousTalk,
+                                                 completed: completed && canTransmit)
+            finish(press.token, keepsSending)
+        }
+    }
+
+    private func cancelInput() {
+        input = nil
+        cancel()
     }
 }
 
@@ -445,6 +544,7 @@ private struct TalkGroupEditor: View {
                     TextField("Intercom Channel Name", text: $group.name)
                         .submitLabel(.done)
                 }
+                Toggle("Allow Continuous Talk", isOn: $group.allowsContinuousTalk)
                 Section {
                     addTargets
                 } header: {
@@ -483,6 +583,7 @@ private struct TalkGroupEditor: View {
                 TextField("Intercom Channel Name", text: $group.name)
                     .textFieldStyle(.roundedBorder)
             }
+            Toggle("Allow Continuous Talk", isOn: $group.allowsContinuousTalk)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Targets").font(.headline)
                 if group.destinations.isEmpty {
