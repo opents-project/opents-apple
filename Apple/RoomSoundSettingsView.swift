@@ -11,7 +11,6 @@ struct AppSettingsView: View {
     @State private var authorization: UNAuthorizationStatus?
     @State private var requestingAuthorization = false
     @State private var authorizationFailed = false
-    @State private var showingAudioSettings = false
 
     var body: some View {
         #if os(iOS)
@@ -24,15 +23,9 @@ struct AppSettingsView: View {
                         Button("Done") { dismiss() }
                     }
                 }
-                .sheet(isPresented: $showingAudioSettings) {
-                    MicrophoneTestView(settingsAudio: model.audio.voice != nil ? model.audio : nil, showsAudioSettings: true)
-                }
         }
         #else
         settingsForm.frame(width: 520, height: 560)
-            .sheet(isPresented: $showingAudioSettings) {
-                MicrophoneTestView(settingsAudio: model.connectedSession != nil ? model.audio : nil, showsAudioSettings: true)
-            }
         #endif
     }
 
@@ -40,7 +33,6 @@ struct AppSettingsView: View {
 
     private var settingsForm: some View {
         Form {
-            Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Section("Away Status") {
                 Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
                 TextField("Default away reason for OpenTS", text: $defaultAwayReason)
