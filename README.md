@@ -8,6 +8,10 @@ The first milestone connects to a server address or server nickname, displays th
 
 [Join the OpenTS public beta on TestFlight](https://testflight.apple.com/join/FVvndDcv).
 
+**Upgrading from 1.2.0 to the next Apple beta:** Before updating, note the names and targets of any intercom channels you want to keep. After updating, recreate those channels in the Intercom tab.
+
+**从 1.2.0 升级到下一版 Apple 公测前**，请记下要保留的对讲频道名称和发送目标。升级后需要在「对讲」中重新创建这些频道。
+
 ## Build
 
 On an Apple Silicon Mac with Xcode, XcodeGen, CMake and rustup installed:
