@@ -354,6 +354,7 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                 } label: {
                     headerActionLabel("Filter Talk Senders", icon: history.isFiltered
                                       ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .foregroundStyle(history.isFiltered ? Color.accentColor : Color.secondary)
                 }
                 .accessibilityAddTraits(history.isFiltered ? .isSelected : [])
                 Button {

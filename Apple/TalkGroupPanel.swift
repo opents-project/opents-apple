@@ -198,20 +198,6 @@ private struct TalkGroupPanelContent: View {
     }
 
     @ViewBuilder private var intercomChannelActions: some View {
-        #if os(iOS)
-        if let expanded, !groups.isEmpty {
-            Button {
-                stop()
-                expanded.wrappedValue = true
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(Text("Full Screen Intercom"))
-            .accessibilityIdentifier("intercom.fullScreen")
-        }
-        #endif
         if !groups.isEmpty {
             #if os(iOS)
             Menu {
@@ -229,6 +215,18 @@ private struct TalkGroupPanelContent: View {
                     .lineLimit(1)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
+            }
+            if let expanded {
+                Button {
+                    stop()
+                    expanded.wrappedValue = true
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("Full Screen Intercom"))
+                .accessibilityIdentifier("intercom.fullScreen")
             }
             #else
             newGroupButton
