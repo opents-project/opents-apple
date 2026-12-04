@@ -13,6 +13,8 @@ struct ChatView: View {
     @FocusState private var searchFocused: Bool
     @State private var searchContext: SearchContext?
     @State private var searchQuery = ""
+    @State private var choosingPrivateRecipient = false
+    @State private var recipientSearch = ""
 
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var heightClass
@@ -81,6 +83,13 @@ struct ChatView: View {
             if !peers.isEmpty {
                 Section("Private messages") { conversationButtons(peers) }
             }
+            Section {
+                Button("Start Private Chat…", systemImage: "square.and.pencil") {
+                    recipientSearch = ""
+                    choosingPrivateRecipient = true
+                }
+                .disabled(model.connectedSession == nil || model.chatAccount == nil)
+            }
         } label: {
             destinationTitle(Label(recipientLabel, systemImage: "bubble.left.and.bubble.right"),
                              count: model.unreadChatCount)
@@ -88,6 +97,40 @@ struct ChatView: View {
         }
         .accessibilityLabel("Chat destination")
         .accessibilityValue(Text("\(Text(recipientLabel)), \(model.unreadChatCount) unread messages"))
+    }
+
+    private var privateRecipientPicker: some View {
+        let recipients = model.privateChatRecipients
+        let query = recipientSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = query.isEmpty ? recipients : recipients.filter { $0.name.localizedStandardContains(query) }
+        return NavigationStack {
+            List {
+                if matches.isEmpty {
+                    Text(recipients.isEmpty ? "No online members available for private chat." : "No matching members.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(matches, id: \.clientId) { member in
+                    Button {
+                        guard let uid = member.uid, model.canSendChat(.direct(uid: uid)),
+                              let conversation = model.openPrivateChat(member) else { return }
+                        selection = conversation
+                        choosingPrivateRecipient = false
+                    } label: {
+                        Text(verbatim: member.name)
+                    }
+                }
+            }
+            .searchable(text: $recipientSearch, prompt: "Search members")
+            .navigationTitle("Start Private Chat…")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { choosingPrivateRecipient = false }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 320)
+        #endif
     }
 
     private func conversationButtons(_ conversations: [ChatConversation]) -> some View {
@@ -222,6 +265,7 @@ struct ChatView: View {
             }
         }
         .onChange(of: currentSearchContext) { _, _ in closeSearch() }
+        .sheet(isPresented: $choosingPrivateRecipient) { privateRecipientPicker }
         .padding(.horizontal, 12).padding(.vertical, shortLayout ? 2 : 6)
         #if os(iOS)
         .toolbar(shortLayout && (composing || searchFocused) ? .hidden : .automatic, for: .navigationBar)

@@ -583,6 +583,26 @@ final class ServerModel: ObservableObject {
         }
     }
 
+    var privateChatRecipients: [RoomMember] {
+        guard connectedSession != nil, chatAccount != nil else { return [] }
+        var members: [String: RoomMember] = [:]
+        func collect(_ nodes: [RoomNode]) {
+            for node in nodes {
+                for member in node.room.memberDetails where !member.isSelf {
+                    if let uid = member.uid, !uid.isEmpty, uid != identityUID, members[uid] == nil {
+                        members[uid] = member
+                    }
+                }
+                if let children = node.children { collect(children) }
+            }
+        }
+        collect(rooms)
+        return members.values.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.clientId < $1.clientId : order == .orderedAscending
+        }
+    }
+
     private func chatMember(_ uid: String) -> RoomMember? {
         func lookup(_ nodes: [RoomNode]) -> RoomMember? {
             for node in nodes {

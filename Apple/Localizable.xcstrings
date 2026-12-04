@@ -4156,6 +4156,26 @@
         }
       }
     },
+    "Start Private Chat…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发起私聊…"
+          }
+        }
+      }
+    },
+    "No online members available for private chat.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可私聊的在线成员。"
+          }
+        }
+      }
+    },
     "Private messages": {
       "localizations": {
         "zh-Hans": {
@@ -8347,7 +8367,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回当前房间"
+            "value": "定位到当前房间"
           }
         }
       }
