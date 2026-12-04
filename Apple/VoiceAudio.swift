@@ -33,6 +33,8 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var standardInput = false
 
     @Published private(set) var voice: Voice?
+    private var intercomSoundObservation: AnyCancellable?
+    private var intercomReceiveToneEnabled = IntercomCue.soundEnabled
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var playbackPump: VoicePlaybackPump?
@@ -90,6 +92,9 @@ final class VoiceAudio: ObservableObject {
         self.appMute = appMute
         lastAppMute = appMute.state
         appMuteObservation = appMute.changes.sink { [weak self] state in self?.applyAppMute(state) }
+        intercomSoundObservation = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshIntercomReceiveTone() }
     }
 
     func connect(_ voice: Voice, serverKey: String) {
@@ -97,6 +102,8 @@ final class VoiceAudio: ObservableObject {
         self.serverKey = serverKey
         threshold = UserDefaults.standard.object(forKey: "voiceActivationThreshold.v1." + serverKey) as? Double ?? -40
         applyCaptureMode(.saved(for: serverKey))
+        intercomReceiveToneEnabled = IntercomCue.soundEnabled
+        voice.setIntercomReceiveToneEnabled(enabled: intercomReceiveToneEnabled)
         self.voice = voice
         publishDeviceState()
         #if os(iOS)
@@ -104,6 +111,13 @@ final class VoiceAudio: ObservableObject {
         #else
         if tabSelected { activateConnectionAudio() }
         #endif
+    }
+
+    private func refreshIntercomReceiveTone() {
+        let enabled = IntercomCue.soundEnabled
+        guard enabled != intercomReceiveToneEnabled else { return }
+        intercomReceiveToneEnabled = enabled
+        voice?.setIntercomReceiveToneEnabled(enabled: enabled)
     }
 
     func setThreshold(_ value: Double) {

@@ -11,6 +11,10 @@ enum IntercomCue: String {
 
     static let soundPreference = "intercom.feedback.sound"
 
+    static var soundEnabled: Bool {
+        UserDefaults.standard.object(forKey: soundPreference) as? Bool ?? true
+    }
+
     @MainActor func playHaptic() {
         #if os(iOS)
         UIImpactFeedbackGenerator(style: self == .start ? .light : .soft).impactOccurred()
@@ -54,7 +58,7 @@ final class RoomSounds {
 
     func playIntercom(_ cue: IntercomCue, audible: Bool, outputDeviceUID: String? = nil) {
         cue.playHaptic()
-        guard audible, UserDefaults.standard.object(forKey: IntercomCue.soundPreference) as? Bool ?? true else { return }
+        guard audible, IntercomCue.soundEnabled else { return }
         playResource(cue.rawValue, outputDeviceUID: outputDeviceUID)
     }
 
