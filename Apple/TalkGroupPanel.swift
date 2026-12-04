@@ -587,7 +587,7 @@ private struct TalkGroupEditor: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Targets").font(.headline)
                 if group.destinations.isEmpty {
-                    Text("Choose the people, TS rooms, or groups that should receive this intercom channel.")
+                    Text("Choose the people, rooms, or groups that should receive this intercom channel.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
                     ScrollView {

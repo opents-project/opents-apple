@@ -203,7 +203,7 @@ private struct TalkRouteChoices: View {
         let roomGroups = matches(\.roomGroups, roomDirectory.merging(visible.roomGroups) { _, latest in latest })
         Section {
             choices("Members", members)
-            choices("TS Rooms", rooms)
+            choices("Rooms", rooms)
             choices("Server groups", serverGroups)
             choices("Room groups", roomGroups)
         } header: {

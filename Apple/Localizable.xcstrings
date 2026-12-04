@@ -5203,17 +5203,6 @@
         }
       }
     },
-    "TS Rooms": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TS 房间"
-          }
-        }
-      }
-    },
     "Manage": {
       "extractionState": "manual",
       "localizations": {
@@ -5500,13 +5489,13 @@
         }
       }
     },
-    "Choose the people, TS rooms, or groups that should receive this intercom channel.": {
+    "Choose the people, rooms, or groups that should receive this intercom channel.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择能收到此对讲频道语音的成员、TS 房间或群组。"
+            "value": "选择能收到此对讲频道语音的成员、房间或群组。"
           }
         }
       }
