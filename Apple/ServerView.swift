@@ -7,8 +7,6 @@ struct ServerView: View {
     var tabs: ServerTabs? = nil
     var connections: ServerConnectionsSection? = nil
     #if DEBUG
-    @State private var showingFilesPreview = false
-    @State private var showingLogPreview = false
     @State private var showingPermissionPreview = false
     #endif
     @State private var managingIdentities = false
@@ -81,10 +79,6 @@ struct ServerView: View {
                             identityUID: $model.selectedIdentityUID, login: $model.login)
                 .disabled(model.active)
             #if DEBUG
-            Button("Offline files") { showingFilesPreview = true }
-                .sheet(isPresented: $showingFilesPreview) { OfflineFilesView() }
-            Button("Offline server log") { showingLogPreview = true }
-                .sheet(isPresented: $showingLogPreview) { OfflineServerLogView() }
             Button("Offline permission preview") { showingPermissionPreview = true }
                 .sheet(isPresented: $showingPermissionPreview) { OfflinePermissionsView() }
             #endif

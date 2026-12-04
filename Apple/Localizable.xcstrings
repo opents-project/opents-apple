@@ -5035,23 +5035,6 @@
         }
       }
     },
-    "Completed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已完成"
-          }
-        }
-      }
-    },
     "Connect": {
       "extractionState": "manual",
       "localizations": {
@@ -6070,23 +6053,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法读取数据：%@"
-          }
-        }
-      }
-    },
-    "Could not read folder.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not read folder."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取目录。"
           }
         }
       }
@@ -7474,23 +7440,6 @@
         }
       }
     },
-    "Offline files": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline files"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "离线文件预览"
-          }
-        }
-      }
-    },
     "Offline permission preview": {
       "extractionState": "manual",
       "localizations": {
@@ -7504,23 +7453,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "离线权限预览"
-          }
-        }
-      }
-    },
-    "Offline server log": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offline server log"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "离线服务器日志"
           }
         }
       }
@@ -8086,23 +8018,6 @@
         }
       }
     },
-    "Sample server": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sample server"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟服务器"
-          }
-        }
-      }
-    },
     "Save": {
       "extractionState": "manual",
       "localizations": {
@@ -8368,74 +8283,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "定位到当前房间"
-          }
-        }
-      }
-    },
-    "Simulate download": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulate download"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟下载"
-          }
-        }
-      }
-    },
-    "Simulate failure": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulate failure"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟失败"
-          }
-        }
-      }
-    },
-    "Simulate upload": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulate upload"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟上传"
-          }
-        }
-      }
-    },
-    "Simulated transfers": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Simulated transfers"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模拟传输"
           }
         }
       }
@@ -9083,23 +8930,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本客户端"
-          }
-        }
-      }
-    },
-    "Transfer failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Transfer failed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "传输失败"
           }
         }
       }

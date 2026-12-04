@@ -13,7 +13,7 @@ struct MacConnectionsHome: View {
     private enum Utility: String, Identifiable {
         case microphone, diagnostics
         #if DEBUG
-        case offlineFiles, offlineLog, offlinePermissions
+        case offlinePermissions
         #endif
 
         var id: Self { self }
@@ -123,8 +123,6 @@ struct MacConnectionsHome: View {
             Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }
             #if DEBUG
             Divider()
-            Button("Offline files") { utility = .offlineFiles }
-            Button("Offline server log") { utility = .offlineLog }
             Button("Offline permission preview") { utility = .offlinePermissions }
             #endif
         } label: {
@@ -138,8 +136,6 @@ struct MacConnectionsHome: View {
         case .microphone: MicrophoneTestView(showsAudioSettings: true)
         case .diagnostics: ClientDiagnosticsView()
         #if DEBUG
-        case .offlineFiles: OfflineFilesView()
-        case .offlineLog: OfflineServerLogView()
         case .offlinePermissions: OfflinePermissionsView()
         #endif
         }

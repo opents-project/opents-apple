@@ -12,9 +12,6 @@ struct MobileConnectionsHome: View {
 
     private enum Utility: String, Identifiable {
         case audioSettings, identities, contacts, diagnostics, bookmarks, settings
-        #if DEBUG
-        case offlineFiles, offlineLog
-        #endif
 
         var id: Self { self }
     }
@@ -123,7 +120,7 @@ struct MobileConnectionsHome: View {
             bookmarksButton
             identitiesButton
             contactsButton
-            diagnosticsActions
+            Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }
         } label: {
             Label("More", systemImage: "ellipsis")
         }
@@ -141,15 +138,6 @@ struct MobileConnectionsHome: View {
         Button("Local contacts", systemImage: "person.2") { utility = .contacts }
     }
 
-    @ViewBuilder private var diagnosticsActions: some View {
-        Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }
-        #if DEBUG
-        Divider()
-        Button("Offline files", systemImage: "folder") { utility = .offlineFiles }
-        Button("Offline server log", systemImage: "doc.text") { utility = .offlineLog }
-        #endif
-    }
-
     @ViewBuilder
     private func utilitySheet(_ utility: Utility) -> some View {
         switch utility {
@@ -159,10 +147,6 @@ struct MobileConnectionsHome: View {
         case .diagnostics: ClientDiagnosticsView()
         case .bookmarks: BookmarkManager(model: model)
         case .settings: AppSettingsView(model: model)
-        #if DEBUG
-        case .offlineFiles: OfflineFilesView()
-        case .offlineLog: OfflineServerLogView()
-        #endif
         }
     }
 }
