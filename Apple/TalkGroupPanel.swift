@@ -250,7 +250,7 @@ private struct TalkGroupPanelContent: View {
                      microphoneEnabled: source.microphone, outputEnabled: source.output,
                      hasTargets: group.destinations.contains(where: \.hasTargets),
                      occupiedByAnotherIntercomChannel: held.map { $0.id != group.id } ?? false,
-                     begin: { needsHold in press(group, waitsForHold: needsHold) }, finish: finishPress, cancel: { stop(group.id) })
+                     begin: { press(group) }, finish: finishPress, cancel: { stop(group.id) })
             #if os(macOS)
             .help(Text(verbatim: group.name))
             .contextMenu {
@@ -326,12 +326,12 @@ private struct TalkGroupPanelContent: View {
         editing = nil
     }
 
-    private func press(_ group: TalkGroup, waitsForHold: Bool) -> UUID? {
+    private func press(_ group: TalkGroup) -> UUID? {
         if held?.id == group.id && held?.continuous == true {
             stop(group.id)
             return nil
         }
-        return begin(group, waitsForHold: waitsForHold)
+        return begin(group)
     }
 
     private func finishPress(_ token: UUID, keepsSending: Bool) {
@@ -343,7 +343,7 @@ private struct TalkGroupPanelContent: View {
         }
     }
 
-    private func begin(_ group: TalkGroup, waitsForHold: Bool) -> UUID? {
+    private func begin(_ group: TalkGroup) -> UUID? {
         guard held == nil, phase == .active else { return nil }
         #if os(macOS)
         guard windowActivity == .key else { return nil }
@@ -381,13 +381,13 @@ private struct TalkGroupPanelContent: View {
                 }
             }
         }
-        if waitsForHold {
+        if group.allowsContinuousTalk {
+            startRouting()
+        } else {
             held?.opening = [Task {
                 do { try await Task.sleep(for: TalkGroupPress.holdDuration) } catch { return }
                 startRouting()
             }]
-        } else {
-            startRouting()
         }
         return token
     }
@@ -485,7 +485,7 @@ private struct TalkGroupPad: View {
     let outputEnabled: Bool
     let hasTargets: Bool
     let occupiedByAnotherIntercomChannel: Bool
-    let begin: (_ waitsForHold: Bool) -> UUID?
+    let begin: () -> UUID?
     let finish: (UUID, Bool) -> Void
     let cancel: () -> Void
     @GestureState private var pointerDown = false
@@ -582,7 +582,7 @@ private struct TalkGroupPad: View {
         .accessibilityActions {
             if canTransmit && allowsContinuousTalk {
                 Button(continuous ? "Stop Intercom" : "Start Intercom") {
-                    if let token = begin(false) { finish(token, true) }
+                    if let token = begin() { finish(token, true) }
                 }
             }
         }
@@ -600,12 +600,7 @@ private struct TalkGroupPad: View {
 
     private func startInput(_ kind: InputKind) {
         guard input == nil, canTransmit else { return }
-        #if os(iOS)
-        let waitsForHold = kind == .pointer && !allowsContinuousTalk
-        #else
-        let waitsForHold = false
-        #endif
-        let press = begin(waitsForHold).map { TalkGroupPress(token: $0, startedAt: .now) }
+        let press = begin().map { TalkGroupPress(token: $0, startedAt: .now) }
         input = Input(kind: kind, press: press)
     }
 
