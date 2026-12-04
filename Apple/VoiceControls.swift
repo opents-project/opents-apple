@@ -11,7 +11,7 @@ struct VoiceMenu: View {
     var body: some View {
         Picker("Transmission mode", selection: Binding(get: { audio.captureMode }, set: audio.setCaptureMode)) {
             ForEach(VoiceCaptureMode.allCases, id: \.self) { mode in
-                Text(mode.label).tag(mode)
+                Label(mode.label, systemImage: mode.systemImage).tag(mode)
             }
         }
         .pickerStyle(.inline)
@@ -30,7 +30,7 @@ struct VoiceMenu: View {
             #if os(macOS)
             Divider()
             #endif
-            Button("Activation threshold · \(Int(audio.threshold)) dBFS", systemImage: "chevron.forward",
+            Button("Activation threshold · \(Int(audio.threshold)) dBFS", systemImage: "slider.horizontal.below.rectangle",
                    action: showActivationThreshold)
         }
         #if os(iOS)
@@ -376,7 +376,7 @@ struct VoiceControls: View {
             Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Divider()
             Button("Call recording", systemImage: "record.circle") { showingRecording = true }
-            Button("Voice diagnostics") { showingDiagnostics = true }
+            Button("Voice diagnostics", systemImage: "waveform.path.ecg") { showingDiagnostics = true }
         } label: {
             VoiceControlIcon(title: Text(audio.recordingActive ? "Recording" : "Audio"),
                              symbol: audio.recordingActive ? "record.circle.fill" : "slider.horizontal.3",

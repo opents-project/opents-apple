@@ -25,4 +25,12 @@ enum VoiceCaptureMode: String, CaseIterable {
         case .continuous: "Continuous transmission"
         }
     }
+
+    var systemImage: String {
+        switch self {
+        case .pushToTalk: "hand.tap"
+        case .voiceActivation: "waveform"
+        case .continuous: "mic.fill"
+        }
+    }
 }
