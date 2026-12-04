@@ -48,6 +48,7 @@ struct TalkGroup: Codable, Identifiable, Equatable {
 }
 
 struct TalkGroupPress {
+    static let holdDuration: Duration = .milliseconds(350)
     let token: UUID
     let startedAt: ContinuousClock.Instant
     private(set) var moved = false
@@ -57,7 +58,7 @@ struct TalkGroupPress {
     }
 
     func keepsSending(at release: ContinuousClock.Instant, allowsContinuousTalk: Bool, completed: Bool) -> Bool {
-        completed && allowsContinuousTalk && !moved && startedAt.duration(to: release) < .milliseconds(350)
+        completed && allowsContinuousTalk && !moved && startedAt.duration(to: release) < Self.holdDuration
     }
 }
 

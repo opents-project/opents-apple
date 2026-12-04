@@ -88,7 +88,11 @@ private struct TalkGroupPanelContent: View {
         Group {
             #if os(iOS)
             GeometryReader { geometry in
-                panel(size: geometry.size)
+                if let expanded, expanded.wrappedValue {
+                    fullScreenPads(size: geometry.size, expanded: expanded)
+                } else {
+                    panel(size: geometry.size)
+                }
             }
             #else
             panel(size: .zero)
@@ -164,8 +168,8 @@ private struct TalkGroupPanelContent: View {
                 let width = max(1, size.width - 32)
                 let columns = max(1, Int((width + 8) / 148))
                 let rows = (groups.count + columns - 1) / columns
-                let height = mobilePadHeight + (expanded?.wrappedValue == true ? 12 : 0)
-                let available = max(height, size.height * (expanded?.wrappedValue == true ? 0.45 : 0.36))
+                let height = mobilePadHeight
+                let available = max(height, size.height * 0.36)
                 ScrollView {
                     pads(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
                          height: height)
@@ -193,15 +197,16 @@ private struct TalkGroupPanelContent: View {
 
     @ViewBuilder private var intercomChannelActions: some View {
         #if os(iOS)
-        if let expanded {
+        if let expanded, !groups.isEmpty {
             Button {
-                expanded.wrappedValue.toggle()
+                stop()
+                expanded.wrappedValue = true
             } label: {
-                Image(systemName: expanded.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(expanded.wrappedValue ? Text("Exit Full Screen") : Text("Full Screen Intercom"))
+            .accessibilityLabel(Text("Full Screen Intercom"))
             .accessibilityIdentifier("intercom.fullScreen")
         }
         #endif
@@ -233,23 +238,73 @@ private struct TalkGroupPanelContent: View {
                       height: CGFloat = 44) -> some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
             ForEach(groups) { group in
-                TalkGroupPad(title: group.name, height: height, transmitting: held?.id == group.id && held?.transmitting == true,
-                             continuous: held?.id == group.id && held?.continuous == true,
-                             allowsContinuousTalk: group.allowsContinuousTalk,
-                             microphoneEnabled: source.microphone, outputEnabled: source.output,
-                             hasTargets: group.destinations.contains(where: \.hasTargets),
-                             occupiedByAnotherIntercomChannel: held.map { $0.id != group.id } ?? false,
-                             begin: { press(group) }, finish: finishPress, cancel: { stop(group.id) })
-                    #if os(macOS)
-                    .help(Text(verbatim: group.name))
-                    .contextMenu {
-                        Button("Edit") { presentEditor(group) }
-                    }
-                    #endif
-                    .accessibilityAction(named: Text("Edit")) { presentEditor(group) }
+                pad(group, height: height)
             }
         }
     }
+
+    private func pad(_ group: TalkGroup, height: CGFloat, fullScreen: Bool = false) -> some View {
+        TalkGroupPad(title: group.name, height: height, fullScreen: fullScreen, transmitting: held?.id == group.id && held?.transmitting == true,
+                     continuous: held?.id == group.id && held?.continuous == true,
+                     allowsContinuousTalk: group.allowsContinuousTalk,
+                     microphoneEnabled: source.microphone, outputEnabled: source.output,
+                     hasTargets: group.destinations.contains(where: \.hasTargets),
+                     occupiedByAnotherIntercomChannel: held.map { $0.id != group.id } ?? false,
+                     begin: { needsHold in press(group, waitsForHold: needsHold) }, finish: finishPress, cancel: { stop(group.id) })
+            #if os(macOS)
+            .help(Text(verbatim: group.name))
+            .contextMenu {
+                Button("Edit") { presentEditor(group) }
+            }
+            #endif
+            .accessibilityAction(named: Text("Edit")) { presentEditor(group) }
+    }
+
+    #if os(iOS)
+    private func fullScreenPads(size: CGSize, expanded: Binding<Bool>) -> some View {
+        let inset: CGFloat = 16
+        let gap: CGFloat = 8
+        let width = max(1, size.width - 2 * inset)
+        let height = max(1, size.height - 2 * inset)
+        let count = groups.count
+        let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / height).rounded())
+        let columns = max(1, min(count, ideal, Int((width + gap) / (104 + gap))))
+        let rows = max(1, (count + columns - 1) / columns)
+        let padHeight = max(mobilePadHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
+        let perRow = count / rows
+        let remainder = count % rows
+        func leave() {
+            stop()
+            expanded.wrappedValue = false
+        }
+        return ScrollView {
+            LazyVStack(spacing: gap) {
+                ForEach(0..<rows, id: \.self) { row in
+                    let first = row * perRow + min(row, remainder)
+                    let length = perRow + (row < remainder ? 1 : 0)
+                    HStack(spacing: gap) {
+                        ForEach(groups[first..<(first + length)]) { group in
+                            pad(group, height: padHeight, fullScreen: true)
+                        }
+                    }
+                }
+            }
+            .padding(inset)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
+        .overlay(alignment: .leading) {
+            Color.clear.frame(width: inset).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                    if value.translation.width > 42 && value.translation.width > abs(value.translation.height) { leave() }
+                })
+                .accessibilityHidden(true)
+        }
+        .accessibilityAction(.escape, leave)
+        .onAppear { if groups.isEmpty { leave() } }
+        .onChange(of: groups.isEmpty) { _, empty in if empty { leave() } }
+    }
+    #endif
 
     private func presentEditor(_ group: TalkGroup) {
         stop()
@@ -271,12 +326,12 @@ private struct TalkGroupPanelContent: View {
         editing = nil
     }
 
-    private func press(_ group: TalkGroup) -> UUID? {
+    private func press(_ group: TalkGroup, waitsForHold: Bool) -> UUID? {
         if held?.id == group.id && held?.continuous == true {
             stop(group.id)
             return nil
         }
-        return begin(group)
+        return begin(group, waitsForHold: waitsForHold)
     }
 
     private func finishPress(_ token: UUID, keepsSending: Bool) {
@@ -288,7 +343,7 @@ private struct TalkGroupPanelContent: View {
         }
     }
 
-    private func begin(_ group: TalkGroup) -> UUID? {
+    private func begin(_ group: TalkGroup, waitsForHold: Bool) -> UUID? {
         guard held == nil, phase == .active else { return nil }
         #if os(macOS)
         guard windowActivity == .key else { return nil }
@@ -307,7 +362,7 @@ private struct TalkGroupPanelContent: View {
         let token = UUID()
         let destinations = group.start { $0 }.routes
         let targets = destinations.map { TalkTargetSelection($0).snapshot(for: $0) }
-        guard source.beginTalkGroup(token, targets: targets, archive: archive) else {
+        guard source.reserveTalkGroup(token) else {
             sourceFailure = "Intercom cannot use the microphone right now"
             return nil
         }
@@ -316,12 +371,23 @@ private struct TalkGroupPanelContent: View {
         let models = destinations.flatMap { connections[$0.address] ?? [] }
         held = HeldGroup(id: group.id, token: token, source: source, models: models,
                          pendingRoutes: destinations.count)
-        held?.opening = destinations.map { destination in
-            let candidates = connections[destination.address] ?? []
-            return Task {
-                await openRoute(destination, among: candidates, hold: token)
-                routeOpeningFinished(token)
+        func startRouting() {
+            guard held?.token == token, source.startTalkGroupRouting(token, targets: targets, archive: archive) else { return }
+            held?.opening = destinations.map { destination in
+                let candidates = connections[destination.address] ?? []
+                return Task {
+                    await openRoute(destination, among: candidates, hold: token)
+                    routeOpeningFinished(token)
+                }
             }
+        }
+        if waitsForHold {
+            held?.opening = [Task {
+                do { try await Task.sleep(for: TalkGroupPress.holdDuration) } catch { return }
+                startRouting()
+            }]
+        } else {
+            startRouting()
         }
         return token
     }
@@ -411,6 +477,7 @@ private struct TalkGroupPanelContent: View {
 private struct TalkGroupPad: View {
     let title: String
     let height: CGFloat
+    let fullScreen: Bool
     let transmitting: Bool
     let continuous: Bool
     let allowsContinuousTalk: Bool
@@ -418,7 +485,7 @@ private struct TalkGroupPad: View {
     let outputEnabled: Bool
     let hasTargets: Bool
     let occupiedByAnotherIntercomChannel: Bool
-    let begin: () -> UUID?
+    let begin: (_ waitsForHold: Bool) -> UUID?
     let finish: (UUID, Bool) -> Void
     let cancel: () -> Void
     @GestureState private var pointerDown = false
@@ -454,12 +521,20 @@ private struct TalkGroupPad: View {
     }
 
     var body: some View {
-        Label {
-            if continuous { Text("Tap to Stop") }
-            else if isTransmitting { Text("Transmitting…") }
-            else { Text(verbatim: title).lineLimit(1) }
-        } icon: {
-            Image(systemName: icon)
+        Group {
+            #if os(iOS)
+            if fullScreen {
+                VStack(spacing: 6) {
+                    Image(systemName: icon)
+                    Text(verbatim: title).font(.headline).lineLimit(2)
+                    if continuous { Text("Tap to Stop").font(.caption) }
+                    else if isTransmitting { Text("Transmitting…").font(.caption) }
+                }
+                .multilineTextAlignment(.center)
+            } else { compactLabel }
+            #else
+            compactLabel
+            #endif
         }
         .font(.callout.weight(.semibold))
         #if os(iOS)
@@ -507,15 +582,30 @@ private struct TalkGroupPad: View {
         .accessibilityActions {
             if canTransmit && allowsContinuousTalk {
                 Button(continuous ? "Stop Intercom" : "Start Intercom") {
-                    if let token = begin() { finish(token, true) }
+                    if let token = begin(false) { finish(token, true) }
                 }
             }
         }
     }
 
+    private var compactLabel: some View {
+        Label {
+            if continuous { Text("Tap to Stop") }
+            else if isTransmitting { Text("Transmitting…") }
+            else { Text(verbatim: title).lineLimit(1) }
+        } icon: {
+            Image(systemName: icon)
+        }
+    }
+
     private func startInput(_ kind: InputKind) {
         guard input == nil, canTransmit else { return }
-        let press = begin().map { TalkGroupPress(token: $0, startedAt: .now) }
+        #if os(iOS)
+        let waitsForHold = kind == .pointer && !allowsContinuousTalk
+        #else
+        let waitsForHold = false
+        #endif
+        let press = begin(waitsForHold).map { TalkGroupPress(token: $0, startedAt: .now) }
         input = Input(kind: kind, press: press)
     }
 

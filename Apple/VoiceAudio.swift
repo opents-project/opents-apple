@@ -317,14 +317,21 @@ final class VoiceAudio: ObservableObject {
             && !buttonHeld && !shortcutHeld && !calibrating
     }
 
-    func beginTalkGroup(_ id: UUID, targets: [TalkTargetSnapshot],
-                        archive: (@Sendable (Data, TalkDelivery, Date) -> Void)? = nil) -> Bool {
+    func reserveTalkGroup(_ id: UUID) -> Bool {
         guard activeTalkGroup == nil, canStartTalkGroup, let captureRoute, let voice else { return false }
         gate.configure(held: false, threshold: nil)
         voice.setRoomCaptureSuppressed(suppressed: true)
         talkGroupSource = voice
         talking = false
         activeTalkGroup = id
+        // Block room audio immediately, including while recognizing a press-and-hold.
+        captureRoute.setGroup(TalkGroupCapture(targets: [], archive: nil))
+        return true
+    }
+
+    func startTalkGroupRouting(_ id: UUID, targets: [TalkTargetSnapshot],
+                               archive: @escaping @Sendable (Data, TalkDelivery, Date) -> Void) -> Bool {
+        guard activeTalkGroup == id, let captureRoute else { return false }
         captureRoute.setGroup(TalkGroupCapture(targets: targets, archive: archive))
         return true
     }
