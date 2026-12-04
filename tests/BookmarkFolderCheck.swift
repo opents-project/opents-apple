@@ -7,7 +7,7 @@ enum BookmarkFolderCheck {
             [
               {"id":"7FD677A4-D271-4DE1-B0A9-081BC0341B41","name":"Legacy","address":"legacy","nickname":"Tester"},
               {"id":"C2C3711D-5680-48EA-B1CF-D4D7EBFAC106","name":"Secure","address":"secure","nickname":"Tester",
-               "identity":{"uid":"imported-uid"},"defaultChannel":"Room","hasPasswords":true},
+               "identity":{"uid":"imported-uid"},"defaultRoom":"Room","hasPasswords":true},
               {"id":"0BF544F0-0C3D-422C-9FCB-DE8D0D0702FA","name":"Newer","address":"newer","nickname":"Tester",
                "identity":{}}
             ]
@@ -44,10 +44,10 @@ enum BookmarkFolderCheck {
         var updated = bookmarks[1]
         updated.name = "Secure Edited"
         let edited = try ServerBookmark.updatedData(
-            for: updated, login: .init(serverPassword: "server", defaultChannel: "Room", channelPassword: "channel"),
+            for: updated, login: .init(serverPassword: "server", defaultRoom: "Room", roomPassword: "room"),
             in: original
         ) { passwords, id in
-            precondition(id == bookmarks[1].id && passwords.server == "server" && passwords.channel == "channel")
+            precondition(id == bookmarks[1].id && passwords.server == "server" && passwords.room == "room")
         }
         let editedBookmarks = ServerBookmark.saved(from: edited)
         precondition(folders.groupedBookmarks(editedBookmarks)[work] == [updated])

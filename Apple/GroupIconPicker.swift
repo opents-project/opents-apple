@@ -47,7 +47,7 @@ struct GroupIconPicker: View {
                 }.value
                 guard current() else { return }
                 let iconID = ServerImageFile.iconID(bytes)
-                let job = session.channelFileJobForGeneration(channel: 0, password: "", generation: generation)
+                let job = session.roomFileJobForGeneration(room: 0, password: "", generation: generation)
                 let result = await job.uploadServerIcon(iconId: iconID, source: file.path)
                 guard current() else { return }
                 if let failure = result.error {

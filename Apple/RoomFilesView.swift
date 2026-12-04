@@ -1,12 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private extension RemoteChannelFile {
+private extension RemoteRoomFile {
     var wireName: Data { Data(name.utf8) }
-    var downloadVersion: ChannelDownloadStore.Version { .init(size: size, modifiedAt: modifiedAt) }
+    var downloadVersion: RoomDownloadStore.Version { .init(size: size, modifiedAt: modifiedAt) }
 }
 
-struct ChannelFilesView: View {
+struct RoomFilesView: View {
     let session: Session
     let room: Room
     let online: Bool
@@ -14,19 +14,19 @@ struct ChannelFilesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var parts: [String] = []
-    @State private var entries: [RemoteChannelFile] = []
-    @State private var job: ChannelFileJob?
+    @State private var entries: [RemoteRoomFile] = []
+    @State private var job: RoomFileJob?
     @State private var error: String?
     @State private var listed = false
     @State private var picking = false
     @State private var exporting = false
-    @State private var staged: ChannelDownloadStore.Lease?
+    @State private var staged: RoomDownloadStore.Lease?
     @State private var editingName = false
     @State private var confirmingDeletion = false
-    @State private var selectedEntry: RemoteChannelFile?
+    @State private var selectedEntry: RemoteRoomFile?
     @State private var newName = ""
     @State private var mutating = false
-    @State private var savedDownloads: [Data: ChannelDownloadStore.State] = [:]
+    @State private var savedDownloads: [Data: RoomDownloadStore.State] = [:]
     @State private var showsQuota = false
     @State private var quota: ServerFileQuota?
     @State private var quotaError: String?
@@ -36,7 +36,7 @@ struct ChannelFilesView: View {
         NavigationStack {
             List {
                 if room.passwordRequired {
-                    SecureField("Channel Password", text: $password)
+                    SecureField("Room Password", text: $password)
                         .onSubmit { refresh() }
                         .disabled(job != nil || !online)
                 }
@@ -80,7 +80,7 @@ struct ChannelFilesView: View {
                     }
                 }
             }
-            .navigationTitle("Channel files")
+            .navigationTitle("Room files")
             .alert(selectedEntry == nil ? String(localized: "New Folder") : String(localized: "Rename"),
                    isPresented: $editingName) {
                 TextField("Name", text: $newName)
@@ -159,7 +159,7 @@ struct ChannelFilesView: View {
         } onCancellation: { staged = nil }
     }
 
-    private func fileRow(_ item: RemoteChannelFile) -> some View {
+    private func fileRow(_ item: RemoteRoomFile) -> some View {
         let saved = savedDownloads[item.wireName] ?? .none
         return Button {
             if item.directory {
@@ -265,10 +265,10 @@ struct ChannelFilesView: View {
         "/" + (parts + (leaf.map { [$0] } ?? [])).joined(separator: "/")
     }
 
-    private func begin() -> ChannelFileJob? {
+    private func begin() -> RoomFileJob? {
         let snapshot = session.snapshot()
         guard online, isCurrent(), job == nil, !snapshot.reconnecting, !snapshot.server.isEmpty else { return nil }
-        let next = session.channelFileJobForGeneration(channel: room.id, password: password, generation: snapshot.audioGeneration)
+        let next = session.roomFileJobForGeneration(room: room.id, password: password, generation: snapshot.audioGeneration)
         job = next
         error = nil
         return next
@@ -285,7 +285,7 @@ struct ChannelFilesView: View {
         }
     }
 
-    private func mutate(_ apply: @escaping (ChannelFileJob) async -> ChannelFileResult) {
+    private func mutate(_ apply: @escaping (RoomFileJob) async -> RoomFileResult) {
         guard listed, let next = begin() else { return }
         mutating = true
         Task {
@@ -333,10 +333,10 @@ struct ChannelFilesView: View {
         }
     }
 
-    private func downloadStore() -> ChannelDownloadStore? {
+    private func downloadStore() -> RoomDownloadStore? {
         let snapshot = session.snapshot()
         guard let serverKey = snapshot.serverKey, !snapshot.identityUid.isEmpty else { return nil }
-        return ChannelDownloadStore(server: serverKey, identity: snapshot.identityUid, channel: room.id)
+        return RoomDownloadStore(server: serverKey, identity: snapshot.identityUid, room: room.id)
     }
 
     private func updateSavedDownloads() {
@@ -347,7 +347,7 @@ struct ChannelFilesView: View {
         savedDownloads = Dictionary(states, uniquingKeysWith: { first, _ in first })
     }
 
-    private func discardDownload(_ item: RemoteChannelFile) {
+    private func discardDownload(_ item: RemoteRoomFile) {
         guard isCurrent(), let store = downloadStore() else { return }
         do {
             try store.acquire(for: path(item.name), name: item.name).discard()
@@ -358,7 +358,7 @@ struct ChannelFilesView: View {
         }
     }
 
-    private func download(_ item: RemoteChannelFile) {
+    private func download(_ item: RemoteRoomFile) {
         guard let store = downloadStore(), let next = begin() else { return }
         let remote = path(item.name)
         let version = item.downloadVersion

@@ -1,6 +1,6 @@
-"""Run the channel file acceptance test with a fresh loopback-only Podman TS3 fixture.
+"""Run the room file acceptance test with a fresh loopback-only Podman TS3 fixture.
 
-Run from the repository root with python3 scripts/test-channel-files.py.
+Run from the repository root with python3 scripts/test-room-files.py.
 Override OPENTS_TS3_TEST_IMAGE to use another local TS3 image with the same layout.
 """
 import json
@@ -21,7 +21,7 @@ import uuid
 image = os.environ.get('OPENTS_TS3_TEST_IMAGE', 'localhost/opents-qa-teamspeak:3.13.9')
 root = Path(__file__).resolve().parents[1]
 last_command = 0.0
-name = 'opents-channel-files-' + uuid.uuid4().hex[:8]
+name = 'opents-room-files-' + uuid.uuid4().hex[:8]
 password = secrets.token_hex(16)
 
 def podman(*args):
@@ -195,12 +195,12 @@ def probe_resume(query, file_port, cid):
 
 build = subprocess.run(
     ['cargo', 'test', '--manifest-path', 'core/Cargo.toml', '--locked', '--test',
-     'live_channel_files', '--no-run', '--message-format=json'],
+     'live_room_files', '--no-run', '--message-format=json'],
     cwd=root, check=True, stdout=subprocess.PIPE, text=True,
 )
 binary = next(
     item['executable'] for item in map(json.loads, build.stdout.splitlines())
-    if item.get('target', {}).get('name') == 'live_channel_files' and item.get('executable')
+    if item.get('target', {}).get('name') == 'live_room_files' and item.get('executable')
 )
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -323,7 +323,7 @@ try:
         proc.stdin.write('\n')
         proc.stdin.flush()
     if proc.wait(timeout=10) != 0:
-        raise RuntimeError('Live channel files test failed')
+        raise RuntimeError('Live room files test failed')
 finally:
     if query is not None:
         query.close()

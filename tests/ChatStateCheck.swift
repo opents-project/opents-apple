@@ -3,8 +3,8 @@ import Foundation
 /// Run once with "write" and once with "read" against the same empty scratch directory.
 @main struct ChatStateCheck {
     private static let account = ChatAccount(server: "ts3:server-a:1", identity: "local-a")
-    private static let room = ChatConversation.channel(id: 17)
-    private static let other = ChatConversation.channel(id: 18)
+    private static let room = ChatConversation.room(id: 17)
+    private static let other = ChatConversation.room(id: 18)
     private static let peer = ChatConversation.direct(uid: "stable-peer")
     private static let firstReceivedAt = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -30,9 +30,9 @@ import Foundation
         let observation = store.observe(account) { observedUnread = $0.unreadCount }
         store.update(account) { state in
             state.receive([
-                line(1, .channel(id: 17), "room only", sender: "Élise"),
+                line(1, .room(id: 17), "room only", sender: "Élise"),
                 line(2, .server, "server only"),
-                line(3, .channel(id: 18), "other room"),
+                line(3, .room(id: 18), "other room"),
                 line(4, .direct(clientId: 10, uid: "stable-peer"), "peer only", sender: "Élise"),
                 line(5, .direct(clientId: 10, uid: "different-peer"), "reused client ID"),
             ], reading: room, names: [room: "Room A"], receivedAt: firstReceivedAt)

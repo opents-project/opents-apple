@@ -1,5 +1,5 @@
 //! Demand comes from visible member rows. At most one remote query is sent per
-//! transport statistics tick, even when a large channel becomes visible at once.
+//! transport statistics tick, even when a large room becomes visible at once.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tsclientlib::events::{Event, PropertyId};

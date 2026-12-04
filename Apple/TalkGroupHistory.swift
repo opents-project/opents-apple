@@ -311,10 +311,10 @@ final class TalkGroupHistory: ObservableObject {
     }
 }
 
-struct TalkGroupHistoryView<ChannelActions: View>: View {
+struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
     @ObservedObject var tabs: ServerTabs
     let onPresentFilters: () -> Void
-    let channelActions: ChannelActions
+    let intercomChannelActions: IntercomChannelActions
     @ObservedObject private var history = TalkGroupHistory.shared
     @State private var confirmingClear = false
     @State private var showingSenders = false
@@ -324,10 +324,10 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
     #endif
 
     init(tabs: ServerTabs, onPresentFilters: @escaping () -> Void = {},
-         @ViewBuilder channelActions: () -> ChannelActions = { EmptyView() }) {
+         @ViewBuilder intercomChannelActions: () -> IntercomChannelActions = { EmptyView() }) {
         self.tabs = tabs
         self.onPresentFilters = onPresentFilters
-        self.channelActions = channelActions()
+        self.intercomChannelActions = intercomChannelActions()
     }
 
     private var compact: Bool {
@@ -346,7 +346,7 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
                     .lineLimit(compact ? 1 : nil)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: compact ? 2 : nil)
-                channelActions
+                intercomChannelActions
                 Button {
                     onPresentFilters()
                     senderSearch = ""
@@ -504,7 +504,7 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
             matches[uid, default: (entry.title, [])].name = entry.title
             matches[uid]?.servers.formUnion(entry.targets)
         }
-        func add(_ nodes: [ChannelNode], server: String) {
+        func add(_ nodes: [RoomNode], server: String) {
             for node in nodes {
                 for member in node.room.memberDetails where !member.isSelf {
                     guard let uid = member.uid, !uid.isEmpty else { continue }
@@ -515,7 +515,7 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
             }
         }
         for tab in tabs.entries where tab.model.connectedSession != nil {
-            add(tab.model.channels, server: tab.model.server)
+            add(tab.model.rooms, server: tab.model.server)
         }
         return matches.map { Sender(id: $0.key, name: $0.value.name, servers: $0.value.servers.sorted()) }
             .sorted {
@@ -526,8 +526,8 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
 
     private var onlyConnectedServer: (key: String, name: String)? {
         let models = tabs.entries.map(\.model).filter { $0.connectedSession != nil }
-        guard let first = models.first, let key = first.channelTreeServerKey,
-              models.allSatisfy({ $0.channelTreeServerKey == key }) else { return nil }
+        guard let first = models.first, let key = first.roomTreeServerKey,
+              models.allSatisfy({ $0.roomTreeServerKey == key }) else { return nil }
         return (key, first.server)
     }
 }

@@ -2,7 +2,7 @@
 #[derive(Clone, uniffi::Enum)]
 pub enum GroupKind {
     Server,
-    Channel,
+    Room,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -17,9 +17,9 @@ pub struct ListedGroup {
 pub enum PermissionSource {
     ServerGroup { group_id: u64 },
     Client { client_db_id: u64 },
-    Channel { channel_id: u64 },
-    ChannelGroup { channel_id: u64, group_id: u64 },
-    ChannelClient { channel_id: u64, client_db_id: u64 },
+    Room { room_id: u64 },
+    RoomGroup { room_id: u64, group_id: u64 },
+    RoomClient { room_id: u64, client_db_id: u64 },
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -43,7 +43,7 @@ pub struct EffectivePermission {
 #[derive(Clone, uniffi::Record)]
 pub struct PermissionOverview {
     pub client_db_id: u64,
-    pub channel_id: u64,
+    pub room_id: u64,
     pub permissions: Vec<EffectivePermission>,
 }
 
@@ -58,8 +58,8 @@ pub struct PermissionOverviewResponse {
 #[derive(Clone, uniffi::Enum)]
 pub enum DirectPermissionTarget {
     Client { database_id: u64 },
-    Channel { channel_id: u64 },
-    ChannelClient { channel_id: u64, database_id: u64 },
+    Room { room_id: u64 },
+    RoomClient { room_id: u64, database_id: u64 },
 }
 
 use crate::PermissionDefinition;
@@ -86,15 +86,15 @@ impl OverviewRows {
             PermissionType::GlobalClient => PermissionSource::Client {
                 client_db_id: row.id1,
             },
-            PermissionType::Channel => PermissionSource::Channel {
-                channel_id: row.id1,
+            PermissionType::Channel => PermissionSource::Room {
+                room_id: row.id1,
             },
-            PermissionType::ChannelGroup => PermissionSource::ChannelGroup {
-                channel_id: row.id1,
+            PermissionType::ChannelGroup => PermissionSource::RoomGroup {
+                room_id: row.id1,
                 group_id: row.id2,
             },
-            PermissionType::ChannelClient => PermissionSource::ChannelClient {
-                channel_id: row.id1,
+            PermissionType::ChannelClient => PermissionSource::RoomClient {
+                room_id: row.id1,
                 client_db_id: row.id2,
             },
         };
@@ -110,10 +110,10 @@ impl OverviewRows {
             });
     }
 
-    pub fn finish(self, client_db_id: u64, channel_id: u64) -> PermissionOverview {
+    pub fn finish(self, client_db_id: u64, room_id: u64) -> PermissionOverview {
         PermissionOverview {
             client_db_id,
-            channel_id,
+            room_id,
             permissions: self
                 .0
                 .into_iter()
@@ -148,13 +148,13 @@ impl PermissionOverview {
                 let blocked = resolve_assignment(
                     &permission.assignments,
                     self.client_db_id,
-                    self.channel_id,
+                    self.room_id,
                     Some(true),
                 )?;
                 let unblocked = resolve_assignment(
                     &permission.assignments,
                     self.client_db_id,
-                    self.channel_id,
+                    self.room_id,
                     Some(false),
                 )?;
                 (blocked.0 == unblocked.0).then_some(blocked.0 != 0)
@@ -164,7 +164,7 @@ impl PermissionOverview {
             if let Some((value, source)) = resolve_assignment(
                 &permission.assignments,
                 self.client_db_id,
-                self.channel_id,
+                self.room_id,
                 global_skip,
             ) {
                 permission.effective_value = Some(value);
@@ -178,11 +178,11 @@ impl PermissionOverview {
 
 // TeamSpeak's server permissiondoc.txt defines five ordered tiers. Server groups merge
 // using the maximum, or the minimum among Negated rows. Skip shields tiers 1–2 from
-// tiers 3–4. A channel-client value can still override them.
+// tiers 3–4. A room-client value can still override them.
 fn resolve_assignment(
     rows: &[PermissionAssignment],
     database_id: u64,
-    channel_id: u64,
+    room_id: u64,
     global_skip: Option<bool>,
 ) -> Option<(i32, Option<usize>)> {
     let mut tiers: [Vec<usize>; 5] = Default::default();
@@ -190,13 +190,13 @@ fn resolve_assignment(
         let tier = match row.source {
             PermissionSource::ServerGroup { .. } => 0,
             PermissionSource::Client { client_db_id } if client_db_id == database_id => 1,
-            PermissionSource::Channel { channel_id: id } if id == channel_id => 2,
-            // A single channel group row can describe a group inherited from a parent.
-            PermissionSource::ChannelGroup { .. } => 3,
-            PermissionSource::ChannelClient {
-                channel_id: id,
+            PermissionSource::Room { room_id: id } if id == room_id => 2,
+            // A single room group row can describe a group inherited from a parent.
+            PermissionSource::RoomGroup { .. } => 3,
+            PermissionSource::RoomClient {
+                room_id: id,
                 client_db_id,
-            } if id == channel_id && client_db_id == database_id => 4,
+            } if id == room_id && client_db_id == database_id => 4,
             _ => return None,
         };
         if (tier != 0 && row.negated) || (tier >= 2 && row.skip) {
@@ -236,7 +236,7 @@ fn resolve_assignment(
     } else {
         tier_value(&tiers[1])?
     };
-    let Some(channel_tier) = [&tiers[3], &tiers[2]]
+    let Some(room_tier) = [&tiers[3], &tiers[2]]
         .into_iter()
         .find(|tier| !tier.is_empty())
     else {
@@ -252,11 +252,11 @@ fn resolve_assignment(
     {
         return Some(base);
     }
-    let channel = tier_value(channel_tier)?;
+    let room = tier_value(room_tier)?;
     if global_skip == Some(false) && tiers[..2].iter().flatten().all(|&index| !rows[index].skip) {
-        return Some(channel);
+        return Some(room);
     }
-    (base.0 == channel.0).then_some((base.0, None))
+    (base.0 == room.0).then_some((base.0, None))
 }
 
 #[cfg(test)]
@@ -296,15 +296,15 @@ mod tests {
                 skip,
             )
         };
-        let channel = assignment(
-            PermissionSource::Channel { channel_id: 54 },
+        let room = assignment(
+            PermissionSource::Room { room_id: 54 },
             10,
             false,
             false,
         );
-        let channel_group = assignment(
-            PermissionSource::ChannelGroup {
-                channel_id: 13,
+        let room_group = assignment(
+            PermissionSource::RoomGroup {
+                room_id: 13,
                 group_id: 9,
             },
             15,
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(resolve(&rows, None), Some((-3, Some(2))));
         rows.push(client(40, false));
         assert_eq!(resolve(&rows, None), Some((40, Some(3))));
-        rows.extend([channel, channel_group]);
+        rows.extend([room, room_group]);
         assert_eq!(resolve(&rows, Some(false)), Some((15, Some(5))));
         assert_eq!(resolve(&rows, Some(true)), Some((40, Some(3))));
         assert_eq!(resolve(&rows, None), None);
@@ -337,10 +337,10 @@ mod tests {
     #[test]
     fn member_permissions_use_the_server_catalog_for_global_skip() {
         let group = PermissionSource::ServerGroup { group_id: 6 };
-        let channel = PermissionSource::Channel { channel_id: 54 };
+        let room = PermissionSource::Room { room_id: 54 };
         let mut overview = PermissionOverview {
             client_db_id: 902,
-            channel_id: 54,
+            room_id: 54,
             permissions: vec![
                 EffectivePermission {
                     id: 42,
@@ -354,7 +354,7 @@ mod tests {
                     effective_value: None,
                     assignments: vec![
                         assignment(group, 50, false, false),
-                        assignment(channel, 20, false, false),
+                        assignment(room, 20, false, false),
                     ],
                 },
             ],

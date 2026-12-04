@@ -1,5 +1,5 @@
 // Run ignored against a disposable loopback TS3. Provide the parent, child,
-// sibling and restricted channel IDs. Put the restricted channel under the
+// sibling and restricted room IDs. Put the restricted room under the
 // parent and give it higher subscribe power than the test identity.
 // With OPENTS_TEST_SUB_RESTART set, restart the fixture on CHECKPOINT restart.
 use opents_core::{generate_identity, Room, Session, Snapshot, SubscriptionFailure};
@@ -26,13 +26,13 @@ fn room(snapshot: &Snapshot, id: u64) -> Option<&Room> {
 
 fn configured_room(name: &str) -> u64 {
     std::env::var(name)
-        .expect("specify the fixture channel ID")
+        .expect("specify the fixture room ID")
         .parse()
-        .expect("fixture channel ID must be numeric")
+        .expect("fixture room ID must be numeric")
 }
 
 #[tokio::test]
-#[ignore = "needs a disposable TS3 with parent, child, sibling and restricted channels"]
+#[ignore = "needs a disposable TS3 with parent, child, sibling and restricted rooms"]
 async fn subscription_visibility_and_scope() {
     let address = std::env::var("OPENTS_TEST_SERVER").expect("specify an isolated test server");
     assert!(
@@ -52,7 +52,7 @@ async fn subscription_visibility_and_scope() {
     let remote = Session::new(address, "OTS-sub-remote".into(), generate_identity(), None);
     let remote_name = "OTS-sub-remote";
     wait_for(&remote, |snapshot| room(snapshot, child).is_some()).await;
-    assert!(remote.join_channel(child, String::new()).await.is_none());
+    assert!(remote.join_room(child, String::new()).await.is_none());
 
     let sees_remote = |snapshot: &Snapshot| {
         room(snapshot, child)
@@ -66,9 +66,9 @@ async fn subscription_visibility_and_scope() {
     })
     .await;
     let generation = first.audio_generation;
-    let lobby = first.current_channel.expect("fixture lobby");
+    let lobby = first.current_room.expect("fixture lobby");
     let change = |id, subtree, subscribed| {
-        watcher.change_channel_subscription(id, subtree, subscribed, generation)
+        watcher.change_room_subscription(id, subtree, subscribed, generation)
     };
 
     assert_eq!(change(parent, false, false).await, None);
@@ -101,15 +101,15 @@ async fn subscription_visibility_and_scope() {
 
     assert_eq!(change(child, false, false).await, None);
     wait_for(&watcher, |snapshot| !sees_remote(snapshot)).await;
-    assert!(watcher.join_channel(child, String::new()).await.is_none());
+    assert!(watcher.join_room(child, String::new()).await.is_none());
     assert_eq!(change(parent, true, false).await, None);
     wait_for(&watcher, |snapshot| {
-        snapshot.current_channel == Some(child) && sees_remote(snapshot)
+        snapshot.current_room == Some(child) && sees_remote(snapshot)
     })
     .await;
-    assert!(watcher.join_channel(lobby, String::new()).await.is_none());
+    assert!(watcher.join_room(lobby, String::new()).await.is_none());
     wait_for(&watcher, |snapshot| {
-        snapshot.current_channel == Some(lobby)
+        snapshot.current_room == Some(lobby)
             && room(snapshot, child)
                 .is_some_and(|room| !room.subscribed && room.member_details.is_empty())
     })
@@ -117,11 +117,11 @@ async fn subscription_visibility_and_scope() {
 
     // Re-subscribe to the subtree while visiting the previously excluded child.
     // Its subscription should remain after leaving, once visibility is no longer implicit.
-    assert!(watcher.join_channel(child, String::new()).await.is_none());
+    assert!(watcher.join_room(child, String::new()).await.is_none());
     assert!(change(parent, true, true).await.is_some());
-    assert!(watcher.join_channel(lobby, String::new()).await.is_none());
+    assert!(watcher.join_room(lobby, String::new()).await.is_none());
     wait_for(&watcher, |snapshot| {
-        snapshot.current_channel == Some(lobby)
+        snapshot.current_room == Some(lobby)
             && room(snapshot, child).is_some_and(|room| room.subscribed)
             && sees_remote(snapshot)
     })
@@ -132,7 +132,7 @@ async fn subscription_visibility_and_scope() {
     wait_for(&watcher, sees_remote).await;
     assert_eq!(
         watcher
-            .change_channel_subscription(child, false, false, generation + 1)
+            .change_room_subscription(child, false, false, generation + 1)
             .await,
         Some(SubscriptionFailure::Interrupted)
     );
@@ -145,7 +145,7 @@ async fn subscription_visibility_and_scope() {
             .unwrap()
             .subscribed
     );
-    println!("subscribe all, independent channel, subtree with a rejected descendant, current-channel visibility, resubscribe, and stale-generation guard passed");
+    println!("subscribe all, independent room, subtree with a rejected descendant, current-room visibility, resubscribe, and stale-generation guard passed");
 
     if std::env::var_os("OPENTS_TEST_SUB_RESTART").is_some() {
         assert_eq!(change(parent, true, false).await, None);

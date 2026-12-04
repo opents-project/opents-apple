@@ -208,7 +208,7 @@ final class VoiceAudio: ObservableObject {
                           outputMuted: appMute.state.output || player != nil && !output)
     }
 
-    private var channelAllowsTransmission = true
+    private var roomAllowsTransmission = true
     @Published private(set) var manuallyAway = false
 
     func setManualAway(_ enabled: Bool) {
@@ -218,20 +218,20 @@ final class VoiceAudio: ObservableObject {
         else { releaseViewCapture() }
     }
 
-    func setChannelAllowsTransmission(_ allowed: Bool) {
-        guard channelAllowsTransmission != allowed else { return }
-        channelAllowsTransmission = allowed
+    func setRoomAllowsTransmission(_ allowed: Bool) {
+        guard roomAllowsTransmission != allowed else { return }
+        roomAllowsTransmission = allowed
         resetTalkControls()
     }
 
     private var buttonHeld = false
     private var shortcutHeld = false
-    var channelTalking: Bool { talking }
-    private var transmissionChannel: UInt64?
+    var roomTalking: Bool { talking }
+    private var transmissionRoom: UInt64?
 
-    func updateTransmissionChannel(_ channel: UInt64?) {
-        guard transmissionChannel != channel else { return }
-        transmissionChannel = channel
+    func updateTransmissionRoom(_ room: UInt64?) {
+        guard transmissionRoom != room else { return }
+        transmissionRoom = room
         resetTalkControls()
         stopRecording()
     }
@@ -321,7 +321,7 @@ final class VoiceAudio: ObservableObject {
                         archive: (@Sendable (Data, TalkDelivery, Date) -> Void)? = nil) -> Bool {
         guard activeTalkGroup == nil, canStartTalkGroup, let captureRoute, let voice else { return false }
         gate.configure(held: false, threshold: nil)
-        voice.setChannelCaptureSuppressed(suppressed: true)
+        voice.setRoomCaptureSuppressed(suppressed: true)
         talkGroupSource = voice
         talking = false
         activeTalkGroup = id
@@ -337,7 +337,7 @@ final class VoiceAudio: ObservableObject {
     func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) {
         guard let activeTalkGroup, id == nil || id == activeTalkGroup else { return }
         captureRoute?.setGroup(nil)
-        talkGroupSource?.setChannelCaptureSuppressed(suppressed: false)
+        talkGroupSource?.setRoomCaptureSuppressed(suppressed: false)
         talkGroupSource = nil
         self.activeTalkGroup = nil
         if resume { updateTransmission() }
@@ -536,26 +536,26 @@ final class VoiceAudio: ObservableObject {
     }
 
     private var recordingRouteAvailable: Bool {
-        tabSelected && output && player != nil && transmissionChannel != nil
+        tabSelected && output && player != nil && transmissionRoom != nil
     }
 
-    func startRecording(session: Session, generation: UInt64, channel: UInt64) {
-        guard canRecord, transmissionChannel == channel else { return }
+    func startRecording(session: Session, generation: UInt64, room: UInt64) {
+        guard canRecord, transmissionRoom == room else { return }
         let revision = recordingRevision
         recordingStarting = true
         recordingError = nil
         Task { [weak self] in
-            let failure = await session.changeTalkPower(change: .recording(enabled: true), channel: channel, generation: generation)
+            let failure = await session.changeTalkPower(change: .recording(enabled: true), room: room, generation: generation)
             defer { self?.recordingStarting = false }
             if let failure {
                 if let self, revision == recordingRevision {
                     recordingError = Self.recordingStatusMessage(failure)
                 }
                 if case .notConfirmed = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
-                if case .channelChanged = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
+                if case .roomChanged = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
                 return
             }
-            guard let self, revision == recordingRevision, recordingRouteAvailable, transmissionChannel == channel else {
+            guard let self, revision == recordingRevision, recordingRouteAvailable, transmissionRoom == room else {
                 _ = await Self.clearRecordingStatus(session, generation: generation)
                 return
             }
@@ -605,10 +605,10 @@ final class VoiceAudio: ObservableObject {
         for attempt in 0..<8 {
             let snapshot = session.snapshot()
             guard snapshot.audioGeneration == generation, !snapshot.reconnecting,
-                  let channel = snapshot.currentChannel else { return nil }
-            let failure = await session.changeTalkPower(change: .recording(enabled: false), channel: channel, generation: generation)
+                  let room = snapshot.currentRoom else { return nil }
+            let failure = await session.changeTalkPower(change: .recording(enabled: false), room: room, generation: generation)
             switch failure {
-            case .busy?, .channelChanged?:
+            case .busy?, .roomChanged?:
                 if attempt == 7 { return failure }
                 try? await Task.sleep(for: .milliseconds(250))
             default:
@@ -641,7 +641,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     private var canTransmit: Bool {
-        guard tabSelected, !manuallyAway, channelAllowsTransmission, microphone, output, voice != nil else { return false }
+        guard tabSelected, !manuallyAway, roomAllowsTransmission, microphone, output, voice != nil else { return false }
         #if os(iOS)
         return !audioInterrupted && microphonePreview == nil
         #else
@@ -1176,7 +1176,7 @@ private final class TalkGroupCapture: @unchecked Sendable {
                 return (target, Set<UInt64>(), Set<String>())
             }
             let receipt = receipts[route.id]
-            return (route.snapshot, Set(receipt?.channels ?? []), Set(receipt?.clientUids ?? []))
+            return (route.snapshot, Set(receipt?.rooms ?? []), Set(receipt?.clientUids ?? []))
         }
         let delivery = TalkDelivery(resolved)
         guard !delivery.sent.isEmpty || !delivery.failed.isEmpty else { return }

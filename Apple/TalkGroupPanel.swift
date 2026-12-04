@@ -81,7 +81,7 @@ private struct TalkGroupPanelContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { channelActions }
+            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { intercomChannelActions }
                 .frame(minHeight: 160, maxHeight: .infinity)
             Divider()
             if !groups.isEmpty && !source.microphone {
@@ -156,7 +156,7 @@ private struct TalkGroupPanelContent: View {
         }
     }
 
-    @ViewBuilder private var channelActions: some View {
+    @ViewBuilder private var intercomChannelActions: some View {
         if !groups.isEmpty {
             #if os(iOS)
             Menu {
@@ -189,7 +189,7 @@ private struct TalkGroupPanelContent: View {
                              allowsContinuousTalk: group.allowsContinuousTalk,
                              microphoneEnabled: source.microphone, outputEnabled: source.output,
                              hasTargets: group.destinations.contains(where: \.hasTargets),
-                             occupiedByAnotherChannel: held.map { $0.id != group.id } ?? false,
+                             occupiedByAnotherIntercomChannel: held.map { $0.id != group.id } ?? false,
                              begin: { press(group) }, finish: finishPress, cancel: { stop(group.id) })
                     #if os(macOS)
                     .help(Text(verbatim: group.name))
@@ -293,7 +293,7 @@ private struct TalkGroupPanelContent: View {
                   model.currentRoom?.audioSupported == true,
                   model.currentRoom?.localMemberHasTalkPower == true,
                   model.audio.microphoneEnabledForTab, model.audio.outputEnabledForTab,
-                  AvailableTalkTargets(model.channels).resolve(destination) != nil else { continue }
+                  AvailableTalkTargets(model.rooms).resolve(destination) != nil else { continue }
 
             let generation = model.generation
             guard await model.waitForIntercomReturn(hold, session: session, generation: generation) else { continue }
@@ -305,7 +305,7 @@ private struct TalkGroupPanelContent: View {
                   model.currentRoom?.audioSupported == true, model.currentRoom?.localMemberHasTalkPower == true,
                   model.audio.microphoneEnabledForTab, model.audio.outputEnabledForTab,
                   let voice = model.audio.voice,
-                  let resolved = AvailableTalkTargets(model.channels).resolve(destination) else {
+                  let resolved = AvailableTalkTargets(model.rooms).resolve(destination) else {
                 model.endIntercomReturn(hold)
                 continue
             }
@@ -355,7 +355,7 @@ private struct TalkGroupPanelContent: View {
 }
 
 @MainActor private func talkGroupAddress(_ model: ServerModel) -> TalkGroup.Address? {
-    guard let server = model.channelTreeServerKey, !model.identityUID.isEmpty else { return nil }
+    guard let server = model.roomTreeServerKey, !model.identityUID.isEmpty else { return nil }
     return TalkGroup.Address(server: server, identity: model.identityUID)
 }
 
@@ -367,7 +367,7 @@ private struct TalkGroupPad: View {
     let microphoneEnabled: Bool
     let outputEnabled: Bool
     let hasTargets: Bool
-    let occupiedByAnotherChannel: Bool
+    let occupiedByAnotherIntercomChannel: Bool
     let begin: () -> UUID?
     let finish: (UUID, Bool) -> Void
     let cancel: () -> Void
@@ -383,7 +383,7 @@ private struct TalkGroupPad: View {
         var press: TalkGroupPress?
     }
 
-    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets && !occupiedByAnotherChannel }
+    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets && !occupiedByAnotherIntercomChannel }
     private var isTransmitting: Bool { canTransmit && transmitting }
 
     private var icon: String {
@@ -397,7 +397,7 @@ private struct TalkGroupPad: View {
         if !microphoneEnabled { return "Microphone Muted" }
         if !outputEnabled { return "Speaker Muted" }
         if !hasTargets { return "No Targets" }
-        if occupiedByAnotherChannel { return "Another intercom channel is active" }
+        if occupiedByAnotherIntercomChannel { return "Another intercom channel is active" }
         if continuous { return "Continuous Intercom" }
         if isTransmitting { return "Transmitting…" }
         return allowsContinuousTalk ? "Tap or Hold to Talk" : "Hold to Talk"
@@ -587,7 +587,7 @@ private struct TalkGroupEditor: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Targets").font(.headline)
                 if group.destinations.isEmpty {
-                    Text("Choose the people, TS channels, or groups that should receive this intercom channel.")
+                    Text("Choose the people, TS rooms, or groups that should receive this intercom channel.")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
                     ScrollView {
@@ -631,9 +631,9 @@ private struct TalkGroupEditor: View {
                 let _ = editDestination(destination.id) { $0.members.removeValue(forKey: entry.key) }
             }
         }
-        ForEach(destination.channels.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
+        ForEach(destination.rooms.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }), id: \.key) { entry in
             targetRow(entry.value, icon: "bubble") {
-                let _ = editDestination(destination.id) { $0.channels.removeValue(forKey: entry.key) }
+                let _ = editDestination(destination.id) { $0.rooms.removeValue(forKey: entry.key) }
             }
         }
         ForEach((destination.serverGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
@@ -641,9 +641,9 @@ private struct TalkGroupEditor: View {
                 editDestination(destination.id) { $0.serverGroups?.removeValue(forKey: entry.key) }
             }
         }
-        ForEach((destination.channelGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
+        ForEach((destination.roomGroups ?? [:]).sorted(by: { $0.value < $1.value }), id: \.key) { entry in
             targetRow(entry.value, icon: "person.2") {
-                editDestination(destination.id) { $0.channelGroups?.removeValue(forKey: entry.key) }
+                editDestination(destination.id) { $0.roomGroups?.removeValue(forKey: entry.key) }
             }
         }
     }

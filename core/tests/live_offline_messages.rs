@@ -15,7 +15,7 @@ async fn ready(session: &Session) -> Snapshot {
         loop {
             let snapshot = session.snapshot();
             assert!(snapshot.error.is_none(), "{:?}", snapshot.error);
-            if snapshot.current_channel.is_some() {
+            if snapshot.current_room.is_some() {
                 return snapshot;
             }
             tokio::time::sleep(Duration::from_millis(40)).await;

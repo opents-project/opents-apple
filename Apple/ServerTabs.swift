@@ -394,7 +394,7 @@ struct ServerTabsView: View {
                 let selected = tab.id == tabs.selected.id
                 ServerView(model: tab.model, tabSelected: selected, tabs: tabs,
                            connections: tabs.showsConnectionSwitcher
-                               ? ServerConnectionsSection(tabs: tabs, showsChannelTree: !tab.model.server.isEmpty)
+                               ? ServerConnectionsSection(tabs: tabs, showsRoomTree: !tab.model.server.isEmpty)
                                : nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(selected ? 1 : 0)
@@ -412,7 +412,7 @@ struct ServerTabsView: View {
 
 struct ServerConnectionsSection: View {
     @ObservedObject var tabs: ServerTabs
-    let showsChannelTree: Bool
+    let showsRoomTree: Bool
 
     var body: some View {
         Section {
@@ -421,7 +421,7 @@ struct ServerConnectionsSection: View {
                 let selected = tab.id == tabs.selected.id
                 ServerConnectionRow(title: label.title, subtitle: label.subtitle ?? tab.model.currentRoom?.name,
                                     model: tab.model, selected: selected,
-                                    showsChannelTree: showsChannelTree) {
+                                    showsRoomTree: showsRoomTree) {
                     tabs.select(tab)
                 }
                 .selectionDisabled()
@@ -441,9 +441,9 @@ private struct ServerConnectionRow: View {
     let subtitle: String?
     @ObservedObject var model: ServerModel
     let selected: Bool
-    let showsChannelTree: Bool
+    let showsRoomTree: Bool
     let open: () -> Void
-    private var leadingExpansion: CGFloat { showsChannelTree ? 16 : 6 }
+    private var leadingExpansion: CGFloat { showsRoomTree ? 16 : 6 }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -479,7 +479,7 @@ private struct ServerConnectionRow: View {
             .accessibilityValue(status)
         }
         .frame(height: 36)
-        // Match the channel highlight across the disclosure inset and trailing spacing.
+        // Match the room highlight across the disclosure inset and trailing spacing.
         .padding(.leading, leadingExpansion)
         .padding(.trailing, 6)
         .background {
@@ -498,7 +498,7 @@ private struct ServerConnectionRow: View {
                 .frame(height: 14)
         } else {
             Image(systemName: model.error == nil ? "server.rack" : "exclamationmark.circle")
-                // Connection rows keep standard sizing even when the channel list is compact.
+                // Connection rows keep standard sizing even when the room list is compact.
                 .font(.system(size: 13))
                 .imageScale(.medium)
                 .foregroundStyle(model.active ? Color.accentColor : Color.secondary)
@@ -883,8 +883,8 @@ struct ConnectionFailureSummary {
             title = "Incorrect server password"
             message = "Edit the connection and check the password under Connection options."
         } else if code.contains("channelinvalidpassword") {
-            title = "Incorrect channel password"
-            message = "Edit the connection and check the default channel password."
+            title = "Incorrect room password"
+            message = "Edit the connection and check the default room password."
         } else if code.contains("clientnicknameinuse") {
             title = "Nickname already in use"
             message = "Edit the connection and choose a different nickname."

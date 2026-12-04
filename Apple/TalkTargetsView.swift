@@ -4,25 +4,25 @@ struct TalkTargetSelection {
     static let maximumCount = 32
 
     var members: [String: String] = [:]
-    var channels: [UInt64: String] = [:]
+    var rooms: [UInt64: String] = [:]
 
-    var count: Int { members.count + channels.count + serverGroups.count + channelGroups.count }
+    var count: Int { members.count + rooms.count + serverGroups.count + roomGroups.count }
 
     var serverGroups: [UInt64: String] = [:]
-    var channelGroups: [UInt64: String] = [:]
+    var roomGroups: [UInt64: String] = [:]
 
     init(_ destination: TalkGroup.Destination?) {
         members = destination?.members ?? [:]
-        channels = destination?.channels ?? [:]
+        rooms = destination?.rooms ?? [:]
         serverGroups = destination?.serverGroups ?? [:]
-        channelGroups = destination?.channelGroups ?? [:]
+        roomGroups = destination?.roomGroups ?? [:]
     }
 
     func snapshot(for destination: TalkGroup.Destination,
-                  memberNames: [String: String] = [:], channelNames: [UInt64: String] = [:],
-                  serverMembers: [UInt64: Set<String>] = [:], channelMembers: [UInt64: Set<String>] = [:]) -> TalkTargetSnapshot {
-        let rooms = channels.map { id, name in
-            TalkTargetSnapshot.Target(name: channelNames[id] ?? name, channel: id)
+                  memberNames: [String: String] = [:], roomNames: [UInt64: String] = [:],
+                  serverMembers: [UInt64: Set<String>] = [:], roomMembers: [UInt64: Set<String>] = [:]) -> TalkTargetSnapshot {
+        let roomTargets = rooms.map { id, name in
+            TalkTargetSnapshot.Target(name: roomNames[id] ?? name, room: id)
         }
         let people = members.map { uid, name in
             TalkTargetSnapshot.Target(name: memberNames[uid] ?? name, clients: [uid])
@@ -32,27 +32,27 @@ struct TalkTargetSelection {
             return TalkTargetSnapshot.Target(name: name, clients: clients, groupMemberNames: names)
         }
         let groups = serverGroups.map { group($0.value, clients: serverMembers[$0.key] ?? []) }
-            + channelGroups.map { group($0.value, clients: channelMembers[$0.key] ?? []) }
+            + roomGroups.map { group($0.value, clients: roomMembers[$0.key] ?? []) }
         return TalkTargetSnapshot(address: destination.address, serverName: destination.serverName,
-                                  targets: (rooms + people + groups).sorted { $0.name < $1.name })
+                                  targets: (roomTargets + people + groups).sorted { $0.name < $1.name })
     }
 
 }
 
 struct AvailableTalkTargets {
     private(set) var members: [String: String] = [:]
-    private(set) var channels: [UInt64: String] = [:]
+    private(set) var rooms: [UInt64: String] = [:]
 
     private(set) var serverGroups: [UInt64: String] = [:]
-    private(set) var channelGroups: [UInt64: String] = [:]
+    private(set) var roomGroups: [UInt64: String] = [:]
     private var serverMembers: [UInt64: Set<String>] = [:]
-    private var channelMembers: [UInt64: Set<String>] = [:]
+    private var roomMembers: [UInt64: Set<String>] = [:]
 
-    init(_ nodes: [ChannelNode]) {
-        func visit(_ nodes: [ChannelNode], path: [String] = []) {
+    init(_ nodes: [RoomNode]) {
+        func visit(_ nodes: [RoomNode], path: [String] = []) {
             for node in nodes {
                 let ancestry = path + [node.room.name]
-                channels[node.id] = ancestry.joined(separator: " / ")
+                rooms[node.id] = ancestry.joined(separator: " / ")
                 for member in node.room.memberDetails where !member.isSelf {
                     if let uid = LocalContact.validUID(member.uid) {
                         members[uid] = member.name
@@ -60,9 +60,9 @@ struct AvailableTalkTargets {
                             serverGroups[group.id] = group.name
                             serverMembers[group.id, default: []].insert(uid)
                         }
-                        if let group = member.channelGroup {
-                            channelGroups[group.id] = group.name
-                            channelMembers[group.id, default: []].insert(uid)
+                        if let group = member.roomGroup {
+                            roomGroups[group.id] = group.name
+                            roomMembers[group.id, default: []].insert(uid)
                         }
                     }
                 }
@@ -74,15 +74,15 @@ struct AvailableTalkTargets {
 
     func resolve(_ destination: TalkGroup.Destination) -> (wire: WhisperTargets, snapshot: TalkTargetSnapshot)? {
         let selection = TalkTargetSelection(destination)
-        let rooms = selection.channels.keys.filter { channels[$0] != nil }
+        let roomIDs = selection.rooms.keys.filter { rooms[$0] != nil }
         var recipients = Set(selection.members.keys.filter { members[$0] != nil })
         for id in selection.serverGroups.keys { recipients.formUnion(serverMembers[id] ?? []) }
-        for id in selection.channelGroups.keys { recipients.formUnion(channelMembers[id] ?? []) }
-        let count = rooms.count + recipients.count
+        for id in selection.roomGroups.keys { recipients.formUnion(roomMembers[id] ?? []) }
+        let count = roomIDs.count + recipients.count
         guard count > 0, count <= TalkTargetSelection.maximumCount else { return nil }
-        let snapshot = selection.snapshot(for: destination, memberNames: members, channelNames: channels,
-                                          serverMembers: serverMembers, channelMembers: channelMembers)
-        return (.init(channels: rooms.sorted(), clientUids: recipients.sorted()), snapshot)
+        let snapshot = selection.snapshot(for: destination, memberNames: members, roomNames: rooms,
+                                          serverMembers: serverMembers, roomMembers: roomMembers)
+        return (.init(rooms: roomIDs.sorted(), clientUids: recipients.sorted()), snapshot)
     }
 }
 
@@ -161,8 +161,8 @@ struct TalkTargetsView: View {
             TalkTargetSelection(draft.first { $0.address == route.id })
         } set: { selected in
             let entry = TalkGroup.Destination(address: route.id, serverName: route.serverName,
-                                              members: selected.members, channels: selected.channels,
-                                              serverGroups: selected.serverGroups, channelGroups: selected.channelGroups)
+                                              members: selected.members, rooms: selected.rooms,
+                                              serverGroups: selected.serverGroups, roomGroups: selected.roomGroups)
             if let index = draft.firstIndex(where: { $0.address == route.id }) {
                 if entry.hasTargets { draft[index] = entry }
                 else { draft.remove(at: index) }
@@ -193,35 +193,35 @@ private struct TalkRouteChoices: View {
     let heading: String?
     let search: String
     @State private var serverDirectory: [UInt64: String] = [:]
-    @State private var channelDirectory: [UInt64: String] = [:]
+    @State private var roomDirectory: [UInt64: String] = [:]
 
     var body: some View {
-        let visible = AvailableTalkTargets(model.channels)
+        let visible = AvailableTalkTargets(model.rooms)
         let members = matches(\.members, visible.members)
-        let channels = matches(\.channels, visible.channels)
+        let rooms = matches(\.rooms, visible.rooms)
         let serverGroups = matches(\.serverGroups, serverDirectory.merging(visible.serverGroups) { _, latest in latest })
-        let channelGroups = matches(\.channelGroups, channelDirectory.merging(visible.channelGroups) { _, latest in latest })
+        let roomGroups = matches(\.roomGroups, roomDirectory.merging(visible.roomGroups) { _, latest in latest })
         Section {
             choices("Members", members)
-            choices("TS Channels", channels)
+            choices("TS Rooms", rooms)
             choices("Server groups", serverGroups)
-            choices("Channel groups", channelGroups)
+            choices("Room groups", roomGroups)
         } header: {
-            if let heading, !members.isEmpty || !channels.isEmpty || !serverGroups.isEmpty || !channelGroups.isEmpty {
+            if let heading, !members.isEmpty || !rooms.isEmpty || !serverGroups.isEmpty || !roomGroups.isEmpty {
                 Text(verbatim: heading).textCase(nil)
             }
         }
         .task(id: model.generation) {
             serverDirectory = [:]
-            channelDirectory = [:]
+            roomDirectory = [:]
             guard let session = model.connectedSession else { return }
             let generation = model.generation
-            for kind in [GroupKind.server, .channel] {
+            for kind in [GroupKind.server, .room] {
                 let result = await session.listPermissionDirectoryGroups(kind: kind, generation: generation)
                 guard !Task.isCancelled, model.generation == generation, model.connectedSession === session else { return }
                 guard result.error == nil else { continue }
                 let names = Dictionary(result.groups.map { ($0.id, $0.name) }, uniquingKeysWith: { _, current in current })
-                if kind == .server { serverDirectory = names } else { channelDirectory = names }
+                if kind == .server { serverDirectory = names } else { roomDirectory = names }
             }
         }
     }

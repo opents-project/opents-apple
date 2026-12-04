@@ -1,11 +1,11 @@
 mod app_metadata;
-mod channel_management;
-mod channel_subscriptions;
-pub use channel_subscriptions::SubscriptionFailure;
+mod room_management;
+mod room_subscriptions;
+pub use room_subscriptions::SubscriptionFailure;
 mod chat;
-pub use channel_management::{ChannelCapacity, ChannelChange, ChannelLifetime, ManagedCodec};
+pub use room_management::{RoomCapacity, RoomChange, RoomLifetime, ManagedCodec};
 mod files;
-pub use files::{ChannelFileJob, ChannelFileResult, RemoteChannelFile};
+pub use files::{RoomFileJob, RoomFileResult, RemoteRoomFile};
 mod identity;
 pub use identity::{export_identity_backup, parse_identity_export, stored_identity_uid, ImportedIdentity};
 mod group_management;
@@ -70,12 +70,12 @@ pub struct RoomMember {
     pub priority_speaker: bool,
     pub is_recording: bool,
     pub server_groups: Vec<ListedGroup>,
-    pub channel_group: Option<ListedGroup>,
+    pub room_group: Option<ListedGroup>,
     pub client_version: Option<String>,
     pub opents_version: Option<String>,
     pub client_platform: Option<String>,
     pub connected_seconds: Option<u64>,
-    pub inherited_channel_group_from: Option<u64>,
+    pub inherited_room_group_from: Option<u64>,
     pub microphone_enabled: bool,
     pub microphone_muted: bool,
     pub output_enabled: bool,
@@ -98,7 +98,7 @@ pub struct Room {
     pub password_required: bool,
     pub topic: Option<String>,
     pub description: Option<String>,
-    pub capacity: Option<ChannelCapacity>,
+    pub capacity: Option<RoomCapacity>,
     pub needed_talk_power: Option<i32>,
 }
 
@@ -109,8 +109,8 @@ pub struct Snapshot {
     pub reconnecting: bool,
     pub audio_generation: u64,
     pub rooms: Vec<Room>,
-    pub channel_groups: Vec<ListedGroup>,
-    pub current_channel: Option<u64>,
+    pub room_groups: Vec<ListedGroup>,
+    pub current_room: Option<u64>,
     pub peer_ids: Vec<u16>,
     pub identity_uid: String,
     pub error: Option<String>,
@@ -132,7 +132,7 @@ impl From<&str> for JoinFailure {
 }
 
 struct JoinRequest {
-    channel: u64,
+    room: u64,
     password: String,
     reply: oneshot::Sender<Option<JoinFailure>>,
 }
@@ -194,8 +194,8 @@ pub struct Session {
     member_details: watch::Sender<Option<MemberDetailsRequest>>,
     file_requests: mpsc::Sender<files::Request>,
     joins: mpsc::Sender<JoinRequest>,
-    channel_changes: mpsc::Sender<channel_management::Request>,
-    subscription_changes: mpsc::Sender<channel_subscriptions::Request>,
+    room_changes: mpsc::Sender<room_management::Request>,
+    subscription_changes: mpsc::Sender<room_subscriptions::Request>,
     away_requests: mpsc::Sender<AwayRequest>,
     nickname_requests: mpsc::Sender<NicknameRequest>,
     talk_power_requests: mpsc::Sender<talk_power::Request>,
@@ -206,8 +206,8 @@ pub struct Session {
 #[derive(Default, uniffi::Record)]
 pub struct LoginOptions {
     pub server_password: String,
-    pub default_channel: String,
-    pub channel_password: String,
+    pub default_room: String,
+    pub room_password: String,
 }
 
 #[uniffi::export]
@@ -258,7 +258,7 @@ impl Session {
         let inbox = Arc::new(Mutex::new(inbox));
         let worker_inbox = inbox.clone();
         let (messages, chat_requests) = mpsc::channel(1);
-        let (channel_changes, changes) = mpsc::channel(1);
+        let (room_changes, changes) = mpsc::channel(1);
         let (subscription_changes, subscription_receiver) = mpsc::channel(1);
         let (away_requests, away_receiver) = mpsc::channel(1);
         let (nickname_requests, nickname_receiver) = mpsc::channel(1);
@@ -329,7 +329,7 @@ impl Session {
             member_details,
             file_requests,
             joins,
-            channel_changes,
+            room_changes,
             subscription_changes,
             away_requests,
             nickname_requests,
@@ -339,18 +339,18 @@ impl Session {
         })
     }
 
-    pub fn channel_file_job(&self, channel: u64, password: String) -> Arc<ChannelFileJob> {
+    pub fn room_file_job(&self, room: u64, password: String) -> Arc<RoomFileJob> {
         let generation = self.state.lock().unwrap().audio_generation;
-        self.channel_file_job_for_generation(channel, password, generation)
+        self.room_file_job_for_generation(room, password, generation)
     }
 
-    pub fn channel_file_job_for_generation(
+    pub fn room_file_job_for_generation(
         &self,
-        channel: u64,
+        room: u64,
         password: String,
         generation: u64,
-    ) -> Arc<ChannelFileJob> {
-        files::job(channel, password, generation, self.file_requests.clone())
+    ) -> Arc<RoomFileJob> {
+        files::job(room, password, generation, self.file_requests.clone())
     }
 
     pub fn audio(&self) -> Arc<Voice> {
@@ -410,34 +410,34 @@ impl Session {
         self.send_message(chat::SendTarget::Poke { client_id, uid }, message, generation).await
     }
 
-    pub async fn change_channel(&self, change: ChannelChange, generation: u64) -> Option<String> {
+    pub async fn change_room(&self, change: RoomChange, generation: u64) -> Option<String> {
         let (reply, result) = oneshot::channel();
         if self
-            .channel_changes
-            .try_send(channel_management::Request {
+            .room_changes
+            .try_send(room_management::Request {
                 change,
                 generation,
                 reply,
             })
             .is_err()
         {
-            return Some("Unable to queue the channel change.".into());
+            return Some("Unable to queue the room change.".into());
         }
         result
             .await
             .unwrap_or_else(|_| Some("Connection closed".into()))
     }
 
-    pub async fn change_channel_subscription(
+    pub async fn change_room_subscription(
         &self,
-        channel: u64,
+        room: u64,
         subtree: bool,
         subscribed: bool,
         generation: u64,
     ) -> Option<SubscriptionFailure> {
         let (reply, result) = oneshot::channel();
-        let request = channel_subscriptions::Request {
-            channel,
+        let request = room_subscriptions::Request {
+            room,
             subtree,
             subscribed,
             generation,
@@ -483,11 +483,11 @@ impl Session {
     pub async fn change_talk_power(
         &self,
         change: TalkPowerChange,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> Option<TalkPowerFailure> {
         let (reply, result) = oneshot::channel();
-        let request = talk_power::Request { change, channel, generation, reply };
+        let request = talk_power::Request { change, room, generation, reply };
         match self.talk_power_requests.try_send(request) {
             Ok(()) => result.await.unwrap_or(Some(TalkPowerFailure::Interrupted)),
             Err(mpsc::error::TrySendError::Full(_)) => Some(TalkPowerFailure::Busy),
@@ -495,12 +495,12 @@ impl Session {
         }
     }
 
-    pub async fn join_channel(&self, channel: u64, password: String) -> Option<JoinFailure> {
+    pub async fn join_room(&self, room: u64, password: String) -> Option<JoinFailure> {
         let (reply, result) = oneshot::channel();
         if self
             .joins
             .send(JoinRequest {
-                channel,
+                room,
                 password,
                 reply,
             })
@@ -598,8 +598,8 @@ fn supported_codec(codec: tsclientlib::Codec) -> Option<CodecType> {
     }
 }
 
-// Command results and the own-client channel update can arrive in either order.
-fn capture_channel(
+// Command results and the own-client room update can arrive in either order.
+fn capture_room(
     pending: &mut Option<PendingJoin>,
     current: Option<(u64, tsclientlib::Codec)>,
 ) -> Option<(u64, CodecType)> {
@@ -653,8 +653,8 @@ async fn run(
     login: LoginOptions,
     mut closed: oneshot::Receiver<()>,
     mut requests: mpsc::Receiver<JoinRequest>,
-    mut changes: mpsc::Receiver<channel_management::Request>,
-    mut subscription_receiver: mpsc::Receiver<channel_subscriptions::Request>,
+    mut changes: mpsc::Receiver<room_management::Request>,
+    mut subscription_receiver: mpsc::Receiver<room_subscriptions::Request>,
     mut away_receiver: mpsc::Receiver<AwayRequest>,
     mut nickname_receiver: mpsc::Receiver<NicknameRequest>,
     mut talk_power_receiver: mpsc::Receiver<talk_power::Request>,
@@ -683,14 +683,14 @@ async fn run(
     } else {
         options.password(login.server_password)
     };
-    let options = if login.default_channel.is_empty() {
+    let options = if login.default_room.is_empty() {
         options
     } else {
-        let options = options.channel(login.default_channel);
-        if login.channel_password.is_empty() {
+        let options = options.channel(login.default_room);
+        if login.room_password.is_empty() {
             options
         } else {
-            options.channel_password(login.channel_password)
+            options.channel_password(login.room_password)
         }
     };
     // Keep the signed TS3 compatibility version and report the actual Apple platform.
@@ -713,7 +713,7 @@ async fn run(
     let mut server_key = None;
     let mut audio_generation = 0;
     let mut pending_group: Option<group_management::Pending> = None;
-    let mut deleted_channel_groups = HashSet::new();
+    let mut deleted_room_groups = HashSet::new();
     let group_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(group_deadline);
     let mut pending_log: Option<server_log::Pending> = None;
@@ -728,8 +728,8 @@ async fn run(
     let mut editing: Option<(tsclientlib::MessageHandle, oneshot::Sender<Option<String>>)> = None;
     let edit_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(edit_deadline);
-    let mut subscription_policy = channel_subscriptions::Policy::default();
-    let mut pending_subscription: Option<channel_subscriptions::Pending> = None;
+    let mut subscription_policy = room_subscriptions::Policy::default();
+    let mut pending_subscription: Option<room_subscriptions::Pending> = None;
     let subscription_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(subscription_deadline);
     let mut pending_away: Option<(String, AwayRequest)> = None;
@@ -763,7 +763,7 @@ async fn run(
                 .and_then(|me| book.channels.get(&me.channel))
                 .map(|room| (room.id.0, room.codec))
         });
-        if io.set_channel(capture_channel(&mut pending, current))? {
+        if io.set_room(capture_room(&mut pending, current))? {
             last_audio = None;
             pending_capture = None;
             capture_clock.reset();
@@ -785,7 +785,7 @@ async fn run(
                 if io.send_frame(frame, &mut con, &mut last_audio)? {
                     let now = tokio::time::Instant::now();
                     capture_clock.sent(send_capture.deadline(), now);
-                    io.voice.audio_sent(last_audio.as_ref().is_some_and(voice::SentAudio::is_channel));
+                    io.voice.audio_sent(last_audio.as_ref().is_some_and(voice::SentAudio::is_room));
                     end_talk.as_mut().reset(now + Duration::from_millis(65));
                 }
                 continue;
@@ -806,7 +806,7 @@ async fn run(
                 continue;
             }
             _ = &mut join_deadline, if pending.is_some() => {
-                PendingJoin::finish_with_error(&mut pending, "Channel change timed out".into());
+                PendingJoin::finish_with_error(&mut pending, "Room change timed out".into());
                 continue;
             }
             _ = &mut chat_deadline, if pending_chat.is_some() => {
@@ -887,7 +887,7 @@ async fn run(
             }
             _ = &mut edit_deadline, if editing.is_some() => {
                 if let Some((_, reply)) = editing.take() {
-                    let _ = reply.send(Some("No confirmation. Check the channel list before retrying.".into()));
+                    let _ = reply.send(Some("No confirmation. Check the room list before retrying.".into()));
                 }
                 continue;
             }
@@ -1007,12 +1007,12 @@ async fn run(
                 let Some(request) = request else { break };
                 let sent = con.get_state().map_err(|e| e.to_string()).and_then(|book| {
                     let me = book.clients.get(&book.own_client).ok_or("Client is not ready")?;
-                    let cmd = me.client_move(tsclientlib::ChannelId(request.channel));
+                    let cmd = me.client_move(tsclientlib::ChannelId(request.room));
                     Ok(if request.password.is_empty() { cmd } else { cmd.set_password(&request.password) })
                 }).and_then(|cmd| cmd.send_with_result(&mut con).map_err(|e| e.to_string()));
                 match sent {
                     Ok(handle) => {
-                        pending = Some(PendingJoin { handle, target: request.channel, accepted: false, reply: request.reply });
+                        pending = Some(PendingJoin { handle, target: request.room, accepted: false, reply: request.reply });
                         join_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                     }
                     Err(error) => { let _ = request.reply.send(Some(JoinFailure::Other { message: error })); }
@@ -1124,9 +1124,9 @@ async fn run(
                 if pending_group.as_ref().is_some_and(|p| p.handle == handle) =>
             {
                 if let Some(p) = pending_group.take() {
-                    if let Some(group) = p.confirmed_channel_deletion(&result) {
-                        deleted_channel_groups.insert(group);
-                        state.lock().unwrap().channel_groups.retain(|entry| entry.id != group);
+                    if let Some(group) = p.confirmed_room_deletion(&result) {
+                        deleted_room_groups.insert(group);
+                        state.lock().unwrap().room_groups.retain(|entry| entry.id != group);
                     }
                     p.finish(&con, result);
                 }
@@ -1253,7 +1253,7 @@ async fn run(
                             pending.accepted = true;
                             pending_subscription = Some(pending);
                             // The server can acknowledge a batch while leaving some
-                            // channels unchanged, without supplying per-channel errors.
+                            // rooms unchanged, without supplying per-room errors.
                             subscription_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
                         }
                         Err(error) => {
@@ -1352,7 +1352,7 @@ async fn run(
                     request.fail("Connection interrupted");
                 }
                 confirmed_away = None;
-                deleted_channel_groups.clear();
+                deleted_room_groups.clear();
                 ready = false;
                 last_audio = None;
                 PendingJoin::finish_with_error(&mut pending, "Connection interrupted".into());
@@ -1384,8 +1384,8 @@ async fn run(
             }
         }
         let book = con.get_state().map_err(|e| e.to_string())?;
-        let current_channel = channel_subscriptions::current_channel(book);
-        io.voice.sync_priority_speakers(book, current_channel);
+        let current_room = room_subscriptions::current_room(book);
+        io.voice.sync_priority_speakers(book, current_room);
         let mut members = std::collections::HashMap::<_, Vec<RoomMember>>::new();
         for client in book.clients.values() {
             let mut server_groups: Vec<_> = client
@@ -1402,7 +1402,7 @@ async fn run(
                 })
                 .collect();
             server_groups.sort_unstable_by_key(|group| group.id);
-            let channel_group = client.channel_group;
+            let room_group = client.channel_group;
             let inherited_from = client.inherited_channel_group_from_channel.0;
             members.entry(client.channel).or_default().push(RoomMember {
                 client_id: client.id.0,
@@ -1423,12 +1423,12 @@ async fn run(
                 priority_speaker: client.is_priority_speaker,
                 is_recording: client.is_recording,
                 server_groups,
-                channel_group: (channel_group.0 != 0).then(|| ListedGroup {
-                    kind: GroupKind::Channel,
-                    id: channel_group.0,
-                    icon_id: book.channel_groups.get(&channel_group).map_or(0, |group| group.icon.0),
-                    name: book.channel_groups.get(&channel_group).map_or_else(
-                        || format!("#{}", channel_group.0),
+                room_group: (room_group.0 != 0).then(|| ListedGroup {
+                    kind: GroupKind::Room,
+                    id: room_group.0,
+                    icon_id: book.channel_groups.get(&room_group).map_or(0, |group| group.icon.0),
+                    name: book.channel_groups.get(&room_group).map_or_else(
+                        || format!("#{}", room_group.0),
                         |group| group.name.clone(),
                     ),
                 }),
@@ -1451,7 +1451,7 @@ async fn run(
                     .and_then(|data| data.connected_time)
                     .filter(|duration| !duration.is_negative())
                     .map(|duration| duration.whole_seconds() as u64),
-                inherited_channel_group_from: (inherited_from != 0
+                inherited_room_group_from: (inherited_from != 0
                     && inherited_from != client.channel.0)
                     .then_some(inherited_from),
                 microphone_enabled: client.input_hardware_enabled,
@@ -1467,7 +1467,7 @@ async fn run(
             .channels
             .values()
             .map(|room| {
-                let member_details = if room.subscribed || Some(room.id) == current_channel {
+                let member_details = if room.subscribed || Some(room.id) == current_room {
                     members.remove(&room.id).unwrap_or_default()
                 } else {
                     Vec::new()
@@ -1490,7 +1490,7 @@ async fn run(
                     password_required: room.has_password.unwrap_or(false),
                     topic: room.topic.clone(),
                     description: room.optional_data.as_ref().map(|data| data.description.clone()),
-                    capacity: room.client_limit().map(ChannelCapacity::from_book),
+                    capacity: room.client_limit().map(RoomCapacity::from_book),
                     needed_talk_power: room.needed_talk_power,
                 }
             })
@@ -1500,14 +1500,14 @@ async fn run(
             .clients
             .values()
             .filter(|client| {
-                client.id != book.own_client && Some(client.channel) == current_channel
+                client.id != book.own_client && Some(client.channel) == current_room
             })
             .map(|client| client.id.0)
             .collect();
         peer_ids.sort_unstable();
-        let mut channel_groups = group_management::listed_groups(book, GroupKind::Channel, true);
+        let mut room_groups = group_management::listed_groups(book, GroupKind::Room, true);
         // The pinned bookkeeping library keeps old list entries until reconnect.
-        channel_groups.retain(|group| !deleted_channel_groups.contains(&group.id));
+        room_groups.retain(|group| !deleted_room_groups.contains(&group.id));
         *state.lock().unwrap() = Snapshot {
             server: book.server.name.clone(),
             server_key: server_key.clone(),
@@ -1515,8 +1515,8 @@ async fn run(
             reconnecting: false,
             audio_generation,
             rooms,
-            channel_groups,
-            current_channel: current_channel.map(|channel| channel.0),
+            room_groups,
+            current_room: current_room.map(|room| room.0),
             peer_ids,
             error: None,
         };
@@ -1589,13 +1589,13 @@ mod reconnect_tests {
         let mut io = Voice::pair();
         let old = io.voice.clone();
         let current = Mutex::new(old.clone());
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         old.set_devices(true, true, false, false);
         old.submit_capture(vec![0.25; voice::FRAME]);
         io = replace_audio(&io, &current);
         old.set_devices(true, true, false, false);
         old.submit_capture(vec![0.5; voice::FRAME]);
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         let new = current.lock().unwrap().clone();
         new.submit_capture(vec![0.75; voice::FRAME]);
         assert!(io.capture.try_recv().is_err());
@@ -1607,4 +1607,4 @@ mod reconnect_tests {
 }
 
 #[cfg(test)]
-mod channel_audio_tests;
+mod room_audio_tests;

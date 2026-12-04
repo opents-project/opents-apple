@@ -89,7 +89,7 @@ struct OfflineFilesView: View {
         open(.root)
     }
 
-    private func open(_ path: ChannelFilePath) {
+    private func open(_ path: RoomFilePath) {
         guard let request = browser.open(path) else { return }
         Task { @MainActor in
             await Task.yield()

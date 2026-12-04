@@ -30,20 +30,20 @@ const MAX_WHISPER_TARGETS: usize = 32;
 
 #[derive(Clone, uniffi::Record)]
 pub struct WhisperTargets {
-    pub channels: Vec<u64>,
+    pub rooms: Vec<u64>,
     pub client_uids: Vec<String>,
 }
 
 #[derive(uniffi::Record)]
 pub struct GroupWhisperReceipt {
-    pub channels: Vec<u64>,
+    pub rooms: Vec<u64>,
     pub client_uids: Vec<String>,
     pub complete: bool,
 }
 
 #[derive(Default)]
 struct SentGroupTargets {
-    channels: HashSet<u64>,
+    rooms: HashSet<u64>,
     client_uids: HashSet<IdentityUid>,
 }
 
@@ -149,9 +149,9 @@ impl TalkHistory {
 #[derive(Default)]
 enum CaptureDestination {
     #[default]
-    Channel,
+    Room,
     Whisper {
-        channels: Vec<u64>,
+        rooms: Vec<u64>,
         clients: HashSet<IdentityUid>,
     },
     Unavailable,
@@ -159,36 +159,36 @@ enum CaptureDestination {
 
 impl CaptureDestination {
     fn whisper(mut targets: WhisperTargets) -> Self {
-        targets.channels.retain(|id| *id != 0);
-        targets.channels.sort_unstable();
-        targets.channels.dedup();
+        targets.rooms.retain(|id| *id != 0);
+        targets.rooms.sort_unstable();
+        targets.rooms.dedup();
         let clients: HashSet<IdentityUid> = targets
             .client_uids
             .iter()
             .filter_map(|uid| STANDARD.decode(uid).ok()?.try_into().ok())
             .collect();
-        if targets.channels.is_empty() && clients.is_empty()
-            || targets.channels.len() + clients.len() > MAX_WHISPER_TARGETS
+        if targets.rooms.is_empty() && clients.is_empty()
+            || targets.rooms.len() + clients.len() > MAX_WHISPER_TARGETS
         {
             return Self::Unavailable;
         }
         Self::Whisper {
-            channels: targets.channels,
+            rooms: targets.rooms,
             clients,
         }
     }
 
     fn resolve(&self, book: &data::Connection) -> Option<PacketDestination> {
         match self {
-            Self::Channel => Some(PacketDestination::Channel),
+            Self::Room => Some(PacketDestination::Room),
             Self::Unavailable => None,
-            Self::Whisper { channels, clients } => {
-                let channels: Vec<_> = channels
+            Self::Whisper { rooms, clients } => {
+                let rooms: Vec<_> = rooms
                     .iter()
                     .copied()
-                    .filter(|channel| {
+                    .filter(|room| {
                         book.channels
-                            .contains_key(&tsclientlib::ChannelId(*channel))
+                            .contains_key(&tsclientlib::ChannelId(*room))
                     })
                     .collect();
                 let mut clients: Vec<_> = book
@@ -207,12 +207,12 @@ impl CaptureDestination {
                     .collect();
                 clients.sort_unstable();
                 // A single UID can have several clients. Never silently send to a partial set.
-                if channels.is_empty() && clients.is_empty()
-                    || channels.len() + clients.len() > MAX_WHISPER_TARGETS
+                if rooms.is_empty() && clients.is_empty()
+                    || rooms.len() + clients.len() > MAX_WHISPER_TARGETS
                 {
                     return None;
                 }
-                Some(PacketDestination::Whisper { channels, clients })
+                Some(PacketDestination::Whisper { rooms, clients })
             }
         }
     }
@@ -226,9 +226,9 @@ impl CaptureDestination {
 
 #[derive(PartialEq, Eq)]
 enum PacketDestination {
-    Channel,
+    Room,
     Whisper {
-        channels: Vec<u64>,
+        rooms: Vec<u64>,
         clients: Vec<u16>,
     },
 }
@@ -236,11 +236,11 @@ enum PacketDestination {
 impl PacketDestination {
     fn packet(&self, codec: CodecType, data: &[u8]) -> OutPacket {
         match self {
-            Self::Channel => OutAudio::new(&AudioData::C2S { id: 0, codec, data }),
-            Self::Whisper { channels, clients } => OutAudio::new(&AudioData::C2SWhisper {
+            Self::Room => OutAudio::new(&AudioData::C2S { id: 0, codec, data }),
+            Self::Whisper { rooms, clients } => OutAudio::new(&AudioData::C2SWhisper {
                 id: 0,
                 codec,
-                channels: channels.clone(),
+                channels: rooms.clone(),
                 clients: clients.clone(),
                 data,
             }),
@@ -249,8 +249,8 @@ impl PacketDestination {
 
     fn max_opus_bytes(&self) -> usize {
         match self {
-            Self::Channel => 1275,
-            Self::Whisper { channels, clients } => 1150 - channels.len() * 8 - clients.len() * 2,
+            Self::Room => 1275,
+            Self::Whisper { rooms, clients } => 1150 - rooms.len() * 8 - clients.len() * 2,
         }
     }
 }
@@ -262,8 +262,8 @@ pub(crate) struct SentAudio {
 }
 
 impl SentAudio {
-    pub(crate) fn is_channel(&self) -> bool {
-        self.destination == PacketDestination::Channel
+    pub(crate) fn is_room(&self) -> bool {
+        self.destination == PacketDestination::Room
     }
 
     pub(crate) fn finish(self, connection: &mut Connection) -> Result<(), String> {
@@ -294,13 +294,13 @@ impl DeviceState {
 #[derive(Default)]
 struct CaptureState {
     generation: u64,
-    has_channel: bool,
+    has_room: bool,
     devices: DeviceState,
     group_whisper: Option<u64>,
     last_group_whisper_sent: u64,
     group_segment_progress: u64,
     group_sent_targets: VecDeque<(u64, SentGroupTargets)>,
-    channel_capture_suppressed: bool,
+    room_capture_suppressed: bool,
     destination: CaptureDestination,
 }
 
@@ -313,9 +313,9 @@ impl CaptureState {
         let enabled = if self.group_whisper.is_some() {
             matches!(self.destination, CaptureDestination::Whisper { .. })
         } else {
-            self.devices.can_capture() && !self.channel_capture_suppressed
+            self.devices.can_capture() && !self.room_capture_suppressed
         };
-        if self.has_channel && enabled {
+        if self.has_room && enabled {
             self.generation
         } else {
             0
@@ -422,7 +422,7 @@ type Source = (ClientId, u64, bool);
 
 #[derive(Default)]
 struct Priority {
-    channel: Option<tsclientlib::ChannelId>,
+    room: Option<tsclientlib::ChannelId>,
     remote: HashSet<(ClientId, u64)>,
     local: bool,
     gain: Option<f32>,
@@ -587,7 +587,7 @@ impl CapturedFrame {
 }
 
 impl AudioIo {
-    pub(crate) fn set_channel(&mut self, route: Option<(u64, CodecType)>) -> Result<bool, String> {
+    pub(crate) fn set_room(&mut self, route: Option<(u64, CodecType)>) -> Result<bool, String> {
         if route == self.route {
             return Ok(false);
         }
@@ -604,7 +604,7 @@ impl AudioIo {
         self.encoder = encoder;
         let mut capture = self.voice.capture_state.lock().unwrap();
         capture.invalidate();
-        capture.has_channel = route.is_some();
+        capture.has_room = route.is_some();
         capture.destination.suspend_whisper();
         if capture.group_whisper.is_some() {
             self.voice.enabled.send_replace(capture.devices);
@@ -620,8 +620,8 @@ impl AudioIo {
         self.with_encoded_frame(
             frame,
             |destination| {
-                matches!(destination, CaptureDestination::Channel)
-                    .then_some(PacketDestination::Channel)
+                matches!(destination, CaptureDestination::Room)
+                    .then_some(PacketDestination::Room)
             },
             |codec, packet, _| (codec, packet),
         )
@@ -654,8 +654,8 @@ impl AudioIo {
             return Ok(false);
         };
         let sent_targets = match &sent.destination {
-            PacketDestination::Whisper { channels, clients } if segment != 0 => Some((
-                channels.clone(),
+            PacketDestination::Whisper { rooms, clients } if segment != 0 => Some((
+                rooms.clone(),
                 clients
                     .iter()
                     .filter_map(|id| book.clients.get(&ClientId(*id)))
@@ -675,7 +675,7 @@ impl AudioIo {
         let previous_finished = previous.as_ref().is_some_and(|prev| {
             prev.destination != sent.destination
                 || prev.codec != sent.codec
-                || (!sent.is_channel() && prev.epoch != epoch)
+                || (!sent.is_room() && prev.epoch != epoch)
         });
         if previous_finished {
             previous.take().unwrap().finish(connection)?;
@@ -683,9 +683,9 @@ impl AudioIo {
         connection
             .send_audio(packet)
             .map_err(|error| error.to_string())?;
-        if capture.group_whisper == Some(epoch) && !sent.is_channel() {
+        if capture.group_whisper == Some(epoch) && !sent.is_room() {
             capture.last_group_whisper_sent = epoch;
-            if let Some((channels, uids)) = sent_targets {
+            if let Some((rooms, uids)) = sent_targets {
                 if capture.group_sent_targets.back().map(|(id, _)| *id) != Some(segment) {
                     if capture.group_sent_targets.len() == 3 {
                         capture.group_sent_targets.pop_front();
@@ -695,7 +695,7 @@ impl AudioIo {
                         .push_back((segment, SentGroupTargets::default()));
                 }
                 let (_, targets) = capture.group_sent_targets.back_mut().unwrap();
-                targets.channels.extend(channels);
+                targets.rooms.extend(rooms);
                 targets.client_uids.extend(uids);
             }
         }
@@ -901,11 +901,11 @@ impl Voice {
         }
     }
 
-    pub(crate) fn audio_sent(&self, channel: bool) {
+    pub(crate) fn audio_sent(&self, room: bool) {
         self.tx_sent.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         *self.last_tx_at.lock().unwrap() = Some(now);
-        if channel {
+        if room {
             let mut playback = self.playback.lock().unwrap();
             if playback.priority.local {
                 playback.priority.active_at = Some(now);
@@ -916,7 +916,7 @@ impl Voice {
     pub(crate) fn sync_priority_speakers(
         &self,
         book: &data::Connection,
-        channel: Option<tsclientlib::ChannelId>,
+        room: Option<tsclientlib::ChannelId>,
     ) {
         let mut playback = self.playback.lock().unwrap();
         let local = book
@@ -928,16 +928,16 @@ impl Voice {
             .values()
             .filter(|client| {
                 client.id != book.own_client
-                    && Some(client.channel) == channel
+                    && Some(client.channel) == room
                     && client.is_priority_speaker
             })
             .map(|client| (client.id, client.database_id.0))
             .collect();
         let priority = &mut playback.priority;
-        if priority.channel != channel || priority.local != local || priority.remote != remote {
+        if priority.room != room || priority.local != local || priority.remote != remote {
             priority.active_at = None;
         }
-        priority.channel = channel;
+        priority.room = room;
         priority.local = local;
         priority.remote = remote;
         let dim = book.server.priority_speaker_dimm_modificator;
@@ -1002,25 +1002,25 @@ impl Voice {
         self.capture_state.lock().unwrap().epoch()
     }
 
-    /// Fence ordinary channel frames before taking over the physical microphone.
-    pub fn set_channel_capture_suppressed(&self, suppressed: bool) {
+    /// Fence ordinary room frames before taking over the physical microphone.
+    pub fn set_room_capture_suppressed(&self, suppressed: bool) {
         let mut capture = self.capture_state.lock().unwrap();
-        if capture.channel_capture_suppressed != suppressed {
-            capture.channel_capture_suppressed = suppressed;
+        if capture.room_capture_suppressed != suppressed {
+            capture.room_capture_suppressed = suppressed;
             capture.invalidate();
         }
     }
 
     /// Route a shared physical microphone to explicit whisper destinations only.
-    /// The token authorizes exactly one capture generation, never ordinary channel audio.
+    /// The token authorizes exactly one capture generation, never ordinary room audio.
     pub fn begin_group_whisper(&self, targets: WhisperTargets) -> u64 {
         let destination = CaptureDestination::whisper(targets);
         let mut capture = self.capture_state.lock().unwrap();
-        if !capture.has_channel
+        if !capture.has_room
             || capture.devices.mic_muted
             || capture.devices.output_muted
             || capture.group_whisper.is_some()
-            || !matches!(capture.destination, CaptureDestination::Channel)
+            || !matches!(capture.destination, CaptureDestination::Room)
             || !matches!(destination, CaptureDestination::Whisper { .. })
         {
             return 0;
@@ -1064,8 +1064,8 @@ impl Voice {
             .flatten()
             .map(|(_, targets)| targets);
         GroupWhisperReceipt {
-            channels: targets.map_or_else(Vec::new, |targets| {
-                targets.channels.iter().copied().collect()
+            rooms: targets.map_or_else(Vec::new, |targets| {
+                targets.rooms.iter().copied().collect()
             }),
             client_uids: targets.map_or_else(Vec::new, |targets| {
                 targets
@@ -1085,7 +1085,7 @@ impl Voice {
         }
         capture.invalidate();
         capture.group_whisper = None;
-        capture.destination = CaptureDestination::Channel;
+        capture.destination = CaptureDestination::Room;
         self.enabled.send_replace(capture.devices);
     }
 
@@ -1219,7 +1219,7 @@ impl Voice {
         }
     }
 
-    /// Applies only to live whispers. Their archive and ordinary channel audio stay independent.
+    /// Applies only to live whispers. Their archive and ordinary room audio stay independent.
     pub fn set_filtered_talk_senders(&self, uids: Vec<String>) {
         let filtered: HashSet<IdentityUid> = uids.iter()
             .filter_map(|uid| STANDARD.decode(uid).ok()?.try_into().ok()).collect();
@@ -1296,7 +1296,7 @@ pub(crate) fn encode(
     samples: &[f32],
     codec: CodecType,
 ) -> Result<OutPacket, String> {
-    encode_packet(encoder, samples, codec, &PacketDestination::Channel)
+    encode_packet(encoder, samples, codec, &PacketDestination::Room)
 }
 
 fn encode_packet(
@@ -1822,7 +1822,7 @@ mod tests {
     #[test]
     fn five_frame_input_batches_are_sent_at_a_steady_cadence() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
         let mut clock = CaptureClock::default();
         let origin = tokio::time::Instant::now();
@@ -1860,7 +1860,7 @@ mod tests {
     #[test]
     fn full_capture_queue_counts_only_eligible_frames() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
         for _ in 0..6 {
             io.voice.submit_capture(vec![0.1; FRAME]);
@@ -1886,7 +1886,7 @@ mod tests {
     #[test]
     fn capture_restart_rejects_queued_frames_and_callbacks_from_the_previous_epoch() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
 
         for (microphone, mic_muted) in [(false, false), (true, true)] {
@@ -1907,23 +1907,23 @@ mod tests {
             let fresh = io.capture.try_recv().unwrap();
             assert!(io.packet(fresh).unwrap().is_some());
         }
-        io.set_channel(None).unwrap();
+        io.set_room(None).unwrap();
         assert_eq!(io.voice.capture_epoch(), 0);
     }
 
     #[test]
-    fn group_whisper_preserves_channel_suppression_until_release() {
+    fn group_whisper_preserves_room_suppression_until_release() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
         let old_epoch = io.voice.capture_epoch();
         io.voice.submit_pcm(old_epoch, vec![0.1; FRAME]);
-        io.voice.set_channel_capture_suppressed(true);
+        io.voice.set_room_capture_suppressed(true);
         assert_eq!(io.voice.capture_epoch(), 0);
         let stale = io.capture.try_recv().unwrap();
         assert!(io.packet(stale).unwrap().is_none());
         let token = io.voice.begin_group_whisper(WhisperTargets {
-            channels: vec![8],
+            rooms: vec![8],
             client_uids: vec![],
         });
         assert!(io.voice.group_whisper_active(token));
@@ -1935,25 +1935,25 @@ mod tests {
         assert_eq!(io.voice.capture_epoch(), 0);
         let stale = io.capture.try_recv().unwrap();
         assert!(io.packet(stale).unwrap().is_none());
-        io.voice.set_channel_capture_suppressed(false);
+        io.voice.set_room_capture_suppressed(false);
         let new_epoch = io.voice.capture_epoch();
         assert_ne!(new_epoch, 0);
         assert_ne!(new_epoch, old_epoch);
     }
 
     #[test]
-    fn group_whisper_does_not_enable_channel_on_background_route() {
+    fn group_whisper_does_not_enable_room_on_background_route() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         assert_eq!(io.voice.capture_epoch(), 0);
         let token = io.voice.begin_group_whisper(WhisperTargets {
-            channels: vec![8],
+            rooms: vec![8],
             client_uids: vec![],
         });
         assert_ne!(token, 0);
         assert!(io.voice.group_whisper_active(token));
         assert!(io.enabled.borrow().microphone);
-        io.set_channel(Some((2, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((2, CodecType::OpusVoice))).unwrap();
         assert!(!io.voice.group_whisper_active(token));
         assert_eq!(io.voice.capture_epoch(), 0);
         io.voice.end_group_whisper(token);
@@ -1964,17 +1964,17 @@ mod tests {
     #[test]
     fn switching_whisper_routes_drops_retired_frames_and_never_falls_back() {
         let mut io = Voice::pair();
-        io.set_channel(Some((1, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
         io.voice.set_devices(true, true, false, false);
         let packet = |io: &mut AudioIo| {
             let frame = io.capture.try_recv().unwrap();
             io.with_encoded_frame(
                 frame,
                 |route| match route {
-                    CaptureDestination::Channel => Some(PacketDestination::Channel),
-                    CaptureDestination::Whisper { channels, .. } => {
+                    CaptureDestination::Room => Some(PacketDestination::Room),
+                    CaptureDestination::Whisper { rooms, .. } => {
                         Some(PacketDestination::Whisper {
-                            channels: channels.clone(),
+                            rooms: rooms.clone(),
                             clients: vec![],
                         })
                     }
@@ -1986,9 +1986,9 @@ mod tests {
         };
 
         io.voice.submit_capture(vec![0.1; FRAME]);
-        io.voice.set_channel_capture_suppressed(true);
+        io.voice.set_room_capture_suppressed(true);
         let token = io.voice.begin_group_whisper(WhisperTargets {
-            channels: vec![8],
+            rooms: vec![8],
             client_uids: vec![],
         });
         assert_ne!(token, 0);
@@ -1999,9 +1999,9 @@ mod tests {
             Some(tsproto_packets::packets::PacketType::VoiceWhisper)
         );
 
-        // A channel change invalidates the held whisper and any queued frames.
+        // A room change invalidates the held whisper and any queued frames.
         io.voice.submit_pcm(token, vec![0.1; FRAME]);
-        io.set_channel(Some((2, CodecType::OpusVoice))).unwrap();
+        io.set_room(Some((2, CodecType::OpusVoice))).unwrap();
         assert!(packet(&mut io).is_none());
         io.voice.submit_capture(vec![0.1; FRAME]);
         assert!(io.capture.try_recv().is_err());
@@ -2009,13 +2009,13 @@ mod tests {
 
         // A wholly unavailable group also keeps ordinary capture closed.
         let unavailable = io.voice.begin_group_whisper(WhisperTargets {
-            channels: vec![],
+            rooms: vec![],
             client_uids: vec![],
         });
         assert_eq!(unavailable, 0);
         io.voice.submit_capture(vec![0.1; FRAME]);
         assert!(io.capture.try_recv().is_err());
-        io.voice.set_channel_capture_suppressed(false);
+        io.voice.set_room_capture_suppressed(false);
         io.voice.submit_capture(vec![0.1; FRAME]);
         assert_eq!(
             packet(&mut io),

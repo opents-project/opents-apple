@@ -23,7 +23,7 @@ fn request(
 }
 
 fn observe(io: &mut voice::AudioIo, pending: &mut Option<PendingJoin>, current: (u64, Codec)) {
-    io.set_channel(capture_channel(pending, Some(current)))
+    io.set_room(capture_room(pending, Some(current)))
         .unwrap();
 }
 
@@ -147,7 +147,7 @@ fn voice_music_voice_requires_both_confirmations_and_encodes_actual_channels() {
 }
 
 #[test]
-fn failed_moves_resume_confirmed_channel_and_late_results_cannot_complete_retry() {
+fn failed_moves_resume_confirmed_room_and_late_results_cannot_complete_retry() {
     let mut io = Voice::pair();
     io.voice.set_devices(true, true, false, false);
     observe(&mut io, &mut None, VOICE);
@@ -170,7 +170,7 @@ fn failed_moves_resume_confirmed_channel_and_late_results_cannot_complete_retry(
     verify_signal(&mut io, CodecType::OpusVoice, false);
     let (mut join, mut expired) = request(8, MUSIC.0);
     observe(&mut io, &mut join, VOICE);
-    PendingJoin::finish_with_error(&mut join, "Channel change timed out".into());
+    PendingJoin::finish_with_error(&mut join, "Room change timed out".into());
     assert!(matches!(
         expired.try_recv(),
         Ok(Some(JoinFailure::Other { .. }))

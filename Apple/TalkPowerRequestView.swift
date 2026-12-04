@@ -3,7 +3,7 @@ import SwiftUI
 struct TalkPowerTarget: Identifiable {
     let session: Session
     let generation: UInt64
-    let channel: UInt64
+    let room: UInt64
     let id = UUID()
 }
 
@@ -80,8 +80,8 @@ extension TalkPowerFailure {
             return String(localized: "Connection interrupted")
         case .busy:
             return String(localized: "A talk power change is already in progress.")
-        case .channelChanged:
-            return String(localized: "Your current channel has changed.")
+        case .roomChanged:
+            return String(localized: "Your current room has changed.")
         case .memberUnavailable:
             return String(localized: "Member is no longer available")
         case .other(let message):

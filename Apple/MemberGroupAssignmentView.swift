@@ -4,11 +4,11 @@ struct MemberGroupAssignmentTarget: Identifiable {
     let id = UUID()
     let member: MemberSelection
     let session: Session
-    let channel: UInt64
+    let room: UInt64
 
     @MainActor func displayedMember(in model: ServerModel) -> (member: RoomMember, room: Room)? {
         guard model.groupPermissionSession === session, model.groupPermissionGeneration == member.generation,
-              let match = member.find(in: model.channels), channel == match.room.id else { return nil }
+              let match = member.find(in: model.rooms), room == match.room.id else { return nil }
         return match
     }
 
@@ -16,7 +16,7 @@ struct MemberGroupAssignmentTarget: Identifiable {
         guard member.databaseID != 0, displayedMember(in: model) != nil else { return nil }
         let snapshot = session.snapshot()
         guard !snapshot.reconnecting, !snapshot.server.isEmpty, snapshot.audioGeneration == member.generation,
-              let room = snapshot.rooms.first(where: { $0.id == channel }),
+              let room = snapshot.rooms.first(where: { $0.id == self.room }),
               let match = room.memberDetails.first(where: member.matches) else { return nil }
         return match
     }
@@ -48,7 +48,7 @@ struct MemberGroupAssignmentView: View {
         func isApplied(to member: RoomMember, kind: GroupKind) -> Bool {
             switch kind {
             case .server: member.serverGroups.contains { $0.id == group } == assigned
-            case .channel: member.channelGroup?.id == group
+            case .room: member.roomGroup?.id == group
             }
         }
     }
@@ -93,8 +93,8 @@ struct MemberGroupAssignmentView: View {
                 Task { await submit(change, confirmed: true) }
             }
         } message: { change in
-            if kind == .channel {
-                Text("Switch your channel group to \(change.name)? This may change your permissions in this channel.")
+            if kind == .room {
+                Text("Switch your room group to \(change.name)? This may change your permissions in this room.")
             } else if change.assigned {
                 Text("Add yourself to \(change.name)? This may change your permissions on this server.")
             } else {
@@ -110,7 +110,7 @@ struct MemberGroupAssignmentView: View {
         }
     }
 
-    private var title: LocalizedStringKey { kind == .server ? "Set Server Group" : "Set Channel Group" }
+    private var title: LocalizedStringKey { kind == .server ? "Set Server Group" : "Set Room Group" }
 
     @ViewBuilder private var content: some View {
         #if os(macOS)
@@ -139,9 +139,9 @@ struct MemberGroupAssignmentView: View {
                     } header: {
                         Text(verbatim: displayedMember.member.name)
                     }
-                    if kind == .channel {
+                    if kind == .room {
                         Section {
-                            LabeledContent("Channel", value: displayedMember.room.name)
+                            LabeledContent("Room", value: displayedMember.room.name)
                         }
                     }
                 }
@@ -241,7 +241,7 @@ struct MemberGroupAssignmentView: View {
         let available = catalog?.error == nil ? catalog?.groups ?? [] : []
         let availableIDs = Set(available.map(\.id))
         let options = available.map { GroupOption(group: $0, listed: true) }
-        let assigned = kind == .server ? member.serverGroups : member.channelGroup.map { [$0] } ?? []
+        let assigned = kind == .server ? member.serverGroups : member.roomGroup.map { [$0] } ?? []
         let readOnly = assigned.filter { !availableIDs.contains($0.id) }.map { GroupOption(group: $0, listed: false) }
         return (options + readOnly).sorted { $0.group.id < $1.group.id }
     }
@@ -249,8 +249,8 @@ struct MemberGroupAssignmentView: View {
     @ViewBuilder private func groupRow(_ option: GroupOption, for member: RoomMember) -> some View {
         let group = option.group
         let canChange = option.listed && !saving && !loading && awaitingConfirmation == nil
-        if kind == .channel {
-            let selected = member.channelGroup?.id == group.id
+        if kind == .room {
+            let selected = member.roomGroup?.id == group.id
             Button {
                 Task { await submit(Change(group: group.id, name: group.name, assigned: true)) }
             } label: {
@@ -284,7 +284,7 @@ struct MemberGroupAssignmentView: View {
         catalog = nil
         let groups = await target.session.memberGroupAssignmentOptions(
             kind: kind, clientId: target.member.clientID, databaseId: target.member.databaseID,
-            channel: target.channel, generation: target.member.generation
+            room: target.room, generation: target.member.generation
         )
         let response = GroupPermissionResponse(groups: groups, permissions: [], definitions: [],
                                                defaultGroup: nil, members: [],
@@ -310,7 +310,7 @@ struct MemberGroupAssignmentView: View {
         let selection = target.member
         let groups = await target.session.memberGroupAssignmentOptions(
             kind: kind, clientId: selection.clientID, databaseId: selection.databaseID,
-            channel: target.channel, generation: selection.generation
+            room: target.room, generation: selection.generation
         )
         guard target.liveMember(in: model) != nil else { saving = false; dismiss(); return }
         guard groups.contains(where: { $0.id == change.group }) else {
@@ -319,9 +319,9 @@ struct MemberGroupAssignmentView: View {
             return
         }
         let response: GroupPermissionResponse
-        if kind == .channel {
-            response = await target.session.setMemberChannelGroup(group: change.group, clientId: selection.clientID,
-                                                                 databaseId: selection.databaseID, channel: target.channel,
+        if kind == .room {
+            response = await target.session.setMemberRoomGroup(group: change.group, clientId: selection.clientID,
+                                                                 databaseId: selection.databaseID, room: target.room,
                                                                  generation: selection.generation)
         } else {
             response = await target.session.setMemberServerGroup(group: change.group, clientId: selection.clientID,

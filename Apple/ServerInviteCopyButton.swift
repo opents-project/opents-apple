@@ -7,11 +7,11 @@ import UIKit
 
 struct ServerInviteCopyButton: View {
     let address: String
-    var channelID: UInt64? = nil
+    var roomID: UInt64? = nil
 
     var body: some View {
-        if let url = ServerInvite.shareURL(address: address, channelID: channelID) {
-            let title: LocalizedStringKey = channelID == nil ? "Copy server invite link" : "Copy channel invite link"
+        if let url = ServerInvite.shareURL(address: address, roomID: roomID) {
+            let title: LocalizedStringKey = roomID == nil ? "Copy server invite link" : "Copy room invite link"
             Button(title, systemImage: "link") { Self.copy(url) }
         }
     }

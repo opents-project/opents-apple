@@ -8,7 +8,7 @@ struct MemberModerationTarget {
 
     var title: LocalizedStringKey {
         switch operation {
-        case .kickChannel: "Kick from Channel"
+        case .kickRoom: "Kick from Room"
         case .kickServer: "Kick from Server"
         case .banOneHour: "Ban for One Hour"
         }
@@ -16,7 +16,7 @@ struct MemberModerationTarget {
 
     var confirmation: Text {
         switch operation {
-        case .kickChannel: Text("Kick \(name) to the server’s default channel?")
+        case .kickRoom: Text("Kick \(name) to the server’s default room?")
         case .kickServer: Text("Disconnect \(name) from this server?")
         case .banOneHour: Text("Disconnect \(name) and apply a one-hour server ban? The server may also ban their IP address.")
         }

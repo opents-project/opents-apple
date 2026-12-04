@@ -244,13 +244,13 @@
         }
       }
     },
-    "Channel Management": {
+    "Room Management": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道管理"
+            "value": "房间管理"
           }
         }
       }
@@ -354,24 +354,24 @@
         }
       }
     },
-    "Incorrect channel password": {
+    "Incorrect room password": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道密码错误"
+            "value": "房间密码错误"
           }
         }
       }
     },
-    "Edit the connection and check the default channel password.": {
+    "Edit the connection and check the default room password.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编辑连接并核对默认频道密码。"
+            "value": "编辑连接并核对默认房间密码。"
           }
         }
       }
@@ -508,13 +508,13 @@
         }
       }
     },
-    "New channel message": {
+    "New room message": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "收到频道消息"
+            "value": "收到房间消息"
           }
         }
       }
@@ -1002,13 +1002,13 @@
         }
       }
     },
-    "Find a member or channel": {
+    "Find a member or room": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索成员或频道"
+            "value": "搜索成员或房间"
           }
         }
       }
@@ -1354,24 +1354,24 @@
         }
       }
     },
-    "Channel Permissions": {
+    "Room Permissions": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道权限"
+            "value": "房间权限"
           }
         }
       }
     },
-    "Channel Member Permissions": {
+    "Room Member Permissions": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道内成员权限"
+            "value": "房间内成员权限"
           }
         }
       }
@@ -2135,13 +2135,13 @@
         }
       }
     },
-    "Channel Password (optional)": {
+    "Room Password (optional)": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道密码（可选）"
+            "value": "房间密码（可选）"
           }
         }
       }
@@ -2501,22 +2501,22 @@
         }
       }
     },
-    "Couldn’t Change Channel Subscription": {
+    "Couldn’t Change Room Subscription": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法更改频道订阅"
+            "value": "无法更改房间订阅"
           }
         }
       }
     },
-    "Channel Subscriptions": {
+    "Room Subscriptions": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道订阅"
+            "value": "房间订阅"
           }
         }
       }
@@ -2641,7 +2641,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "订阅频道"
+            "value": "订阅房间"
           }
         }
       }
@@ -2668,37 +2668,37 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消订阅频道"
+            "value": "取消订阅房间"
           }
         }
       }
     },
-    "Subscribe to Channel and Subchannels": {
+    "Subscribe to Room and Subrooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "订阅此频道及子频道"
+            "value": "订阅此房间及子房间"
           }
         }
       }
     },
-    "Unsubscribe from Channel and Subchannels": {
+    "Unsubscribe from Room and Subrooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消订阅此频道及子频道"
+            "value": "取消订阅此房间及子房间"
           }
         }
       }
     },
-    "Member count unavailable. Channel not subscribed.": {
+    "Member count unavailable. Room not subscribed.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未订阅此频道，无法获取成员人数。"
+            "value": "未订阅此房间，无法获取成员人数。"
           }
         }
       }
@@ -2748,17 +2748,17 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在更改频道订阅。"
+            "value": "正在更改房间订阅。"
           }
         }
       }
     },
-    "This channel is no longer available.": {
+    "This room is no longer available.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此频道已不可用。"
+            "value": "此房间已不可用。"
           }
         }
       }
@@ -2803,12 +2803,12 @@
         }
       }
     },
-    "Copy channel invite link": {
+    "Copy room invite link": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制频道邀请链接"
+            "value": "复制房间邀请链接"
           }
         }
       }
@@ -3064,12 +3064,12 @@
         }
       }
     },
-    "Kick from Channel": {
+    "Kick from Room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "踢出频道"
+            "value": "踢出房间"
           }
         }
       }
@@ -3154,12 +3154,12 @@
         }
       }
     },
-    "Kick %@ to the server’s default channel?": {
+    "Kick %@ to the server’s default room?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将 %@ 踢到服务器的默认频道？"
+            "value": "将 %@ 踢到服务器的默认房间？"
           }
         }
       }
@@ -3204,22 +3204,22 @@
         }
       }
     },
-    "Default channel password": {
+    "Default room password": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认频道密码"
+            "value": "默认房间密码"
           }
         }
       }
     },
-    "Default channel": {
+    "Default room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认频道"
+            "value": "默认房间"
           }
         }
       }
@@ -3428,12 +3428,12 @@
         }
       }
     },
-    "Channels": {
+    "Rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道"
+            "value": "房间"
           }
         }
       }
@@ -3478,62 +3478,62 @@
         }
       }
     },
-    "Channel list actions": {
+    "Room list actions": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道列表操作"
+            "value": "房间列表操作"
           }
         }
       }
     },
-    "Open channel files": {
+    "Open room files": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开频道文件"
+            "value": "打开房间文件"
           }
         }
       }
     },
-    "Expand All Channels": {
+    "Expand All Rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "展开所有频道"
+            "value": "展开所有房间"
           }
         }
       }
     },
-    "Collapse All Channels": {
+    "Collapse All Rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "折叠所有频道"
+            "value": "折叠所有房间"
           }
         }
       }
     },
-    "Compact Channel Spacing": {
+    "Compact Room Spacing": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "紧凑频道间距"
+            "value": "紧凑房间间距"
           }
         }
       }
     },
-    "Standard Channel Spacing": {
+    "Standard Room Spacing": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "标准频道间距"
+            "value": "标准房间间距"
           }
         }
       }
@@ -3548,12 +3548,12 @@
         }
       }
     },
-    "Channel topic": {
+    "Room topic": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道主题"
+            "value": "房间主题"
           }
         }
       }
@@ -3568,63 +3568,63 @@
         }
       }
     },
-    "Channel description": {
+    "Room description": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel description"
+            "value": "Room description"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道描述"
+            "value": "房间描述"
           }
         }
       }
     },
-    "No channel description": {
+    "No room description": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No channel description"
+            "value": "No room description"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂无频道描述"
+            "value": "暂无房间描述"
           }
         }
       }
     },
-    "Loading channel description": {
+    "Loading room description": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading channel description"
+            "value": "Loading room description"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在加载频道描述"
+            "value": "正在加载房间描述"
           }
         }
       }
     },
-    "Channel files": {
+    "Room files": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道文件"
+            "value": "房间文件"
           }
         }
       }
@@ -3709,22 +3709,22 @@
         }
       }
     },
-    "Channel": {
+    "Room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道"
+            "value": "房间"
           }
         }
       }
     },
-    "Channel group": {
+    "Room group": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道组"
+            "value": "房间组"
           }
         }
       }
@@ -3739,12 +3739,12 @@
         }
       }
     },
-    "Set Channel Group": {
+    "Set Room Group": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "设置频道组"
+            "value": "设置房间组"
           }
         }
       }
@@ -3789,12 +3789,12 @@
         }
       }
     },
-    "Switch your channel group to %@? This may change your permissions in this channel.": {
+    "Switch your room group to %@? This may change your permissions in this room.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将自己的频道组切换到 %@？这可能会改变您在此频道中的权限。"
+            "value": "将自己的房间组切换到 %@？这可能会改变您在此房间中的权限。"
           }
         }
       }
@@ -3996,22 +3996,22 @@
         }
       }
     },
-    "Parent channel": {
+    "Parent room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "上级频道"
+            "value": "上级房间"
           }
         }
       }
     },
-    "Channel name": {
+    "Room name": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道名称"
+            "value": "房间名称"
           }
         }
       }
@@ -4076,32 +4076,32 @@
         }
       }
     },
-    "Create channel": {
+    "Create room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "创建频道"
+            "value": "创建房间"
           }
         }
       }
     },
-    "Create subchannel": {
+    "Create subroom": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "创建子频道"
+            "value": "创建子房间"
           }
         }
       }
     },
-    "Edit channel": {
+    "Edit room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编辑频道"
+            "value": "编辑房间"
           }
         }
       }
@@ -4247,12 +4247,12 @@
         }
       }
     },
-    "To channel: %@": {
+    "To room: %@": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "发往频道：%@"
+            "value": "发往房间：%@"
           }
         }
       }
@@ -4267,12 +4267,12 @@
         }
       }
     },
-    "Back to channel": {
+    "Back to room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回频道"
+            "value": "返回房间"
           }
         }
       }
@@ -4575,7 +4575,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此频道的编码暂不支持语音通话"
+            "value": "此房间的编码暂不支持语音通话"
           }
         }
       }
@@ -4767,155 +4767,155 @@
         }
       }
     },
-    "Channel #%@": {
+    "Room #%@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel #%@"
+            "value": "Room #%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道 #%@"
+            "value": "房间 #%@"
           }
         }
       }
     },
-    "Channel #%@, client #%@": {
+    "Room #%@, client #%@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel #%@, client #%@"
+            "value": "Room #%@, client #%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道 #%@，客户端 #%@"
+            "value": "房间 #%@，客户端 #%@"
           }
         }
       }
     },
-    "Channel #%@, group #%@": {
+    "Room #%@, group #%@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel #%@, group #%@"
+            "value": "Room #%@, group #%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道 #%@，频道组 #%@"
+            "value": "房间 #%@，房间组 #%@"
           }
         }
       }
     },
-    "Channel ID": {
+    "Room ID": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel ID"
+            "value": "Room ID"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道 ID"
+            "value": "房间 ID"
           }
         }
       }
     },
-    "Channel Password": {
+    "Room Password": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel Password"
+            "value": "Room Password"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道密码"
+            "value": "房间密码"
           }
         }
       }
     },
-    "Channel change timed out": {
+    "Room change timed out": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel change timed out"
+            "value": "Room change timed out"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "切换频道超时"
+            "value": "切换房间超时"
           }
         }
       }
     },
-    "Channel groups": {
+    "Room groups": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel groups"
+            "value": "Room groups"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道组"
+            "value": "房间组"
           }
         }
       }
     },
-    "Channel info": {
+    "Room info": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel info"
+            "value": "Room info"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道信息"
+            "value": "房间信息"
           }
         }
       }
     },
-    "Channel type": {
+    "Room type": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Channel type"
+            "value": "Room type"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道类型"
+            "value": "房间类型"
           }
         }
       }
@@ -5039,13 +5039,13 @@
         }
       }
     },
-    "Channel actions": {
+    "Room actions": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道操作"
+            "value": "房间操作"
           }
         }
       }
@@ -5203,13 +5203,13 @@
         }
       }
     },
-    "TS Channels": {
+    "TS Rooms": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "TS 频道"
+            "value": "TS 房间"
           }
         }
       }
@@ -5500,13 +5500,13 @@
         }
       }
     },
-    "Choose the people, TS channels, or groups that should receive this intercom channel.": {
+    "Choose the people, TS rooms, or groups that should receive this intercom channel.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择能收到此对讲频道语音的成员、TS 频道或群组。"
+            "value": "选择能收到此对讲频道语音的成员、TS 房间或群组。"
           }
         }
       }
@@ -6067,19 +6067,19 @@
         }
       }
     },
-    "Couldn’t Join Channel": {
+    "Couldn’t Join Room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t Join Channel"
+            "value": "Couldn’t Join Room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法加入频道"
+            "value": "无法加入房间"
           }
         }
       }
@@ -6101,36 +6101,36 @@
         }
       }
     },
-    "Current Channel": {
+    "Current Room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Current Channel"
+            "value": "Current Room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前频道"
+            "value": "当前房间"
           }
         }
       }
     },
-    "Current channel": {
+    "Current room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Current channel"
+            "value": "Current room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前频道"
+            "value": "当前房间"
           }
         }
       }
@@ -6712,19 +6712,19 @@
         }
       }
     },
-    "Join Channel": {
+    "Join Room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Join Channel"
+            "value": "Join Room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加入频道"
+            "value": "加入房间"
           }
         }
       }
@@ -7271,19 +7271,19 @@
         }
       }
     },
-    "No current channel": {
+    "No current room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No current channel"
+            "value": "No current room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未加入频道"
+            "value": "尚未加入房间"
           }
         }
       }
@@ -7386,32 +7386,32 @@
         }
       }
     },
-    "Channel switch sound": {
+    "Room switch sound": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "切换频道"
+            "value": "切换房间"
           }
         }
       }
     },
-    "Member joins current channel": {
+    "Member joins current room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "成员加入当前频道"
+            "value": "成员加入当前房间"
           }
         }
       }
     },
-    "Member leaves current channel": {
+    "Member leaves current room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "成员离开当前频道"
+            "value": "成员离开当前房间"
           }
         }
       }
@@ -8096,19 +8096,19 @@
         }
       }
     },
-    "Select a channel": {
+    "Select a room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Select a channel"
+            "value": "Select a room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择频道"
+            "value": "选择房间"
           }
         }
       }
@@ -8314,19 +8314,19 @@
         }
       }
     },
-    "Show current channel": {
+    "Show current room": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show current channel"
+            "value": "Show current room"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "返回当前频道"
+            "value": "返回当前房间"
           }
         }
       }
@@ -8619,19 +8619,19 @@
         }
       }
     },
-    "Switching channel…": {
+    "Switching room…": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switching channel…"
+            "value": "Switching room…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在切换频道…"
+            "value": "正在切换房间…"
           }
         }
       }
@@ -8961,19 +8961,19 @@
         }
       }
     },
-    "The server declined the channel change: %@ (error code: %@).": {
+    "The server declined the room change: %@ (error code: %@).": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The server declined the channel change: %@ (error code: %@)."
+            "value": "The server declined the room change: %@ (error code: %@)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务器拒绝了频道切换请求：%@（错误码：%@）。"
+            "value": "服务器拒绝了房间切换请求：%@（错误码：%@）。"
           }
         }
       }
@@ -9267,53 +9267,53 @@
         }
       }
     },
-    "Your current channel has changed.": {
+    "Your current room has changed.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your current channel has changed."
+            "value": "Your current room has changed."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你所在的频道已变更。"
+            "value": "你所在的房间已变更。"
           }
         }
       }
     },
-    "Your identity lacks permission to join this channel (permission ID: %@).": {
+    "Your identity lacks permission to join this room (permission ID: %@).": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your identity lacks permission to join this channel (permission ID: %@)."
+            "value": "Your identity lacks permission to join this room (permission ID: %@)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前身份没有加入此频道的权限（权限编号：%@）。"
+            "value": "当前身份没有加入此房间的权限（权限编号：%@）。"
           }
         }
       }
     },
-    "Your identity lacks permission to join this channel.": {
+    "Your identity lacks permission to join this room.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your identity lacks permission to join this channel."
+            "value": "Your identity lacks permission to join this room."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前身份没有加入此频道的权限。"
+            "value": "当前身份没有加入此房间的权限。"
           }
         }
       }
@@ -9887,13 +9887,24 @@
         }
       }
     },
-    "Channel management": {
+    "Room history": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道管理"
+            "value": "房间聊天记录"
+          }
+        }
+      }
+    },
+    "Room management": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "房间管理"
           }
         }
       }
@@ -10169,12 +10180,12 @@
         }
       }
     },
-    "Show group name in channel tree": {
+    "Show group name in room tree": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在频道树显示群组名称"
+            "value": "在房间树显示群组名称"
           }
         }
       }
@@ -10249,62 +10260,62 @@
         }
       }
     },
-    "Channel join power": {
+    "Room join power": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加入频道的权限等级"
+            "value": "加入房间的权限等级"
           }
         }
       }
     },
-    "Required power to join channels": {
+    "Required power to join rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加入频道所需等级"
+            "value": "加入房间所需等级"
           }
         }
       }
     },
-    "Channel modify power": {
+    "Room modify power": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "修改频道的权限等级"
+            "value": "修改房间的权限等级"
           }
         }
       }
     },
-    "Required power to modify channels": {
+    "Required power to modify rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "修改频道所需等级"
+            "value": "修改房间所需等级"
           }
         }
       }
     },
-    "Create sub-channels": {
+    "Create subrooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "创建子频道"
+            "value": "创建子房间"
           }
         }
       }
     },
-    "Modify channel topic": {
+    "Modify room topic": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "修改频道主题"
+            "value": "修改房间主题"
           }
         }
       }
@@ -10359,12 +10370,12 @@
         }
       }
     },
-    "Send channel messages": {
+    "Send room messages": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "发送频道消息"
+            "value": "发送房间消息"
           }
         }
       }
@@ -10389,12 +10400,12 @@
         }
       }
     },
-    "Ignore channel group permissions": {
+    "Ignore room group permissions": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许跳过频道组权限"
+            "value": "允许跳过房间组权限"
           }
         }
       }
@@ -10404,7 +10415,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "浏览频道文件的权限等级"
+            "value": "浏览房间文件的权限等级"
           }
         }
       }
@@ -10509,22 +10520,22 @@
         }
       }
     },
-    "Move channel": {
+    "Move room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移动频道"
+            "value": "移动房间"
           }
         }
       }
     },
-    "Channel position": {
+    "Room position": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道位置"
+            "value": "房间位置"
           }
         }
       }
@@ -10559,72 +10570,72 @@
         }
       }
     },
-    "Delete channel": {
+    "Delete room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除频道"
+            "value": "删除房间"
           }
         }
       }
     },
-    "Delete channel?": {
+    "Delete room?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要删除此频道吗？"
+            "value": "要删除此房间吗？"
           }
         }
       }
     },
-    "Couldn’t Delete Channel": {
+    "Couldn’t Delete Room": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法删除频道"
+            "value": "无法删除房间"
           }
         }
       }
     },
-    "Channel is unavailable.": {
+    "Room is unavailable.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "频道已不可用。"
+            "value": "房间已不可用。"
           }
         }
       }
     },
-    "The parent channel is unavailable.": {
+    "The parent room is unavailable.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "上级频道已不可用。"
+            "value": "上级房间已不可用。"
           }
         }
       }
     },
-    "A channel cannot be moved inside itself.": {
+    "A room cannot be moved inside itself.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法将频道移动到它自己或下级频道中。"
+            "value": "无法将房间移动到它自己或下级房间中。"
           }
         }
       }
     },
-    "The selected channel position is unavailable.": {
+    "The selected room position is unavailable.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所选频道位置已不可用。"
+            "value": "所选房间位置已不可用。"
           }
         }
       }
@@ -10799,22 +10810,22 @@
         }
       }
     },
-    "Member changed channels": {
+    "Member changed rooms": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该成员已切换频道"
+            "value": "该成员已切换房间"
           }
         }
       }
     },
-    "The member is already in this channel.": {
+    "The member is already in this room.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该成员已在此频道。"
+            "value": "该成员已在此房间。"
           }
         }
       }

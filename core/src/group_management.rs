@@ -43,12 +43,12 @@ fn project_groups(
                 icon_id: group.icon.0,
             })
             .collect(),
-        GroupKind::Channel => book
+        GroupKind::Room => book
             .channel_groups
             .values()
             .filter(|group| !regular_only || group.group_type == GroupType::Regular)
             .map(|group| ListedGroup {
-                kind: GroupKind::Channel,
+                kind: GroupKind::Room,
                 id: group.id.0,
                 name: group.name.clone(),
                 icon_id: group.icon.0,
@@ -144,7 +144,7 @@ pub struct ServerPrivilegeKey {
     pub key: String,
     pub kind: GroupKind,
     pub group_id: u64,
-    pub channel_id: u64,
+    pub room_id: u64,
     pub description: String,
     pub created_at: i64,
 }
@@ -167,7 +167,7 @@ pub struct TemporaryServerPassword {
     pub description: String,
     pub creator: String,
     pub expires_at: i64,
-    pub channel_id: u64,
+    pub room_id: u64,
 }
 
 #[derive(uniffi::Record)]
@@ -178,7 +178,7 @@ pub struct TemporaryServerPasswordResponse {
 
 #[derive(uniffi::Enum)]
 pub enum MemberModeration {
-    KickChannel,
+    KickRoom,
     KickServer,
     BanOneHour,
 }
@@ -249,7 +249,7 @@ impl GroupPermissionResponse {
 enum Action {
     Moderate {
         target: MemberTarget,
-        channel: ChannelId,
+        room: ChannelId,
         operation: MemberModeration,
     },
     Complain {
@@ -269,7 +269,7 @@ enum Action {
     RedeemPrivilegeKey(String),
     ListPrivilegeKeys,
     CreatePrivilegeKey {
-        channel: ChannelId,
+        room: ChannelId,
         description: String,
     },
     RevokePrivilegeKey(String),
@@ -286,8 +286,8 @@ enum Action {
     Catalog,
     Overview {
         target: MemberTarget,
-        channel: ChannelId,
-        allow_self_outside_channel: bool,
+        room: ChannelId,
+        allow_self_outside_room: bool,
     },
     Read,
     Set(GroupPermission),
@@ -297,9 +297,9 @@ enum Action {
         target: MemberTarget,
         member: bool,
     },
-    ChannelMembership {
+    RoomMembership {
         target: MemberTarget,
-        channel: ChannelId,
+        room: ChannelId,
     },
 }
 
@@ -315,8 +315,8 @@ enum TemporaryPasswordAction {
         password: String,
         description: String,
         duration: Duration,
-        channel: ChannelId,
-        channel_password: String,
+        room: ChannelId,
+        room_password: String,
     },
     Revoke(String),
     AwaitingMutation,
@@ -330,16 +330,16 @@ impl TemporaryPasswordAction {
                 password,
                 description,
                 duration,
-                channel,
-                channel_password,
+                room,
+                room_password,
             } => OutServerTempPasswordAddPart {
                 password: password.as_str().into(),
                 description: description.as_str().into(),
                 duration: (*duration)
                     .try_into()
                     .map_err(|_| "Invalid validity period")?,
-                target_channel_id: *channel,
-                target_channel_password: channel_password.as_str().into(),
+                target_channel_id: *room,
+                target_channel_password: room_password.as_str().into(),
             }
             .to_packet(),
             Self::Revoke(password) => OutServerTempPasswordDelPart {
@@ -367,25 +367,25 @@ impl MemberTarget {
     pub(crate) fn validate_online(
         &self,
         con: &Connection,
-        channel: ChannelId,
+        room: ChannelId,
     ) -> Result<(), String> {
         let book = con.get_state().map_err(|error| error.to_string())?;
         let client = book
             .clients
             .get(&self.client_id)
             .map(|client| (client.database_id, client.channel, client.client_type));
-        self.validate(client, Some(channel)).map_err(str::to_owned)
+        self.validate(client, Some(room)).map_err(str::to_owned)
     }
 
     fn validate_overview(
         &self,
         con: &Connection,
-        channel: ChannelId,
-        allow_self_outside_channel: bool,
+        room: ChannelId,
+        allow_self_outside_room: bool,
     ) -> Result<(), String> {
-        if !allow_self_outside_channel { return self.validate_online(con, channel); }
+        if !allow_self_outside_room { return self.validate_online(con, room); }
         let book = con.get_state().map_err(|error| error.to_string())?;
-        if self.client_id != book.own_client || !book.channels.contains_key(&channel) {
+        if self.client_id != book.own_client || !book.channels.contains_key(&room) {
             return Err("Invalid permission overview context".into());
         }
         let client = book.clients.get(&self.client_id)
@@ -396,16 +396,16 @@ impl MemberTarget {
     fn validate(
         &self,
         client: Option<(ClientDbId, ChannelId, ClientType)>,
-        expected_channel: Option<ChannelId>,
+        expected_room: Option<ChannelId>,
     ) -> Result<(), &'static str> {
-        let Some((database_id, channel, ClientType::Normal)) = client else {
+        let Some((database_id, room, ClientType::Normal)) = client else {
             return Err("Member is no longer available");
         };
         if database_id != self.database_id {
             return Err("Member is no longer available");
         }
-        if expected_channel.is_some_and(|expected| expected != channel) {
-            return Err("Member changed channels");
+        if expected_room.is_some_and(|expected| expected != room) {
+            return Err("Member changed rooms");
         }
         Ok(())
     }
@@ -492,7 +492,7 @@ impl Session {
         &self,
         kind: GroupKind,
         group_id: u64,
-        channel_id: u64,
+        room_id: u64,
         description: String,
         generation: u64,
     ) -> CreatedPrivilegeKey {
@@ -502,7 +502,7 @@ impl Session {
                 group_id,
                 generation,
                 Action::CreatePrivilegeKey {
-                    channel: ChannelId(channel_id),
+                    room: ChannelId(room_id),
                     description,
                 },
             )
@@ -544,7 +544,7 @@ impl Session {
         operation: MemberModeration,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> Option<String> {
         self.group_request(
@@ -553,7 +553,7 @@ impl Session {
             generation,
             Action::Moderate {
                 target: MemberTarget::new(client_id, database_id),
-                channel: ChannelId(channel),
+                room: ChannelId(room),
                 operation,
             },
         )
@@ -653,8 +653,8 @@ impl Session {
         password: String,
         description: String,
         duration_seconds: u32,
-        channel_id: u64,
-        channel_password: String,
+        room_id: u64,
+        room_password: String,
         generation: u64,
     ) -> Option<String> {
         if password.trim().is_empty() {
@@ -671,11 +671,11 @@ impl Session {
                 password,
                 description,
                 duration: Duration::from_secs(duration_seconds.into()),
-                channel: ChannelId(channel_id),
-                channel_password: if channel_id == 0 {
+                room: ChannelId(room_id),
+                room_password: if room_id == 0 {
                     String::new()
                 } else {
-                    channel_password
+                    room_password
                 },
             }),
         )
@@ -785,11 +785,11 @@ impl Session {
         &self,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> PermissionOverviewResponse {
         let mut response = self
-            .read_permission_overview(client_id, database_id, channel, generation)
+            .read_permission_overview(client_id, database_id, room, generation)
             .await;
         if let Some(data) = response
             .overview
@@ -810,7 +810,7 @@ impl Session {
             let target_is_present = snapshot
                 .rooms
                 .iter()
-                .find(|room| room.id == channel)
+                .find(|candidate| candidate.id == room)
                 .is_some_and(|room| {
                     room.member_details.iter().any(|member| {
                         member.client_id == client_id && member.database_id == database_id
@@ -818,7 +818,7 @@ impl Session {
                 });
             if !target_is_present {
                 return PermissionOverviewResponse {
-                    error: Some("Member is no longer available in this channel".into()),
+                    error: Some("Member is no longer available in this room".into()),
                     ..Default::default()
                 };
             }
@@ -830,11 +830,11 @@ impl Session {
         &self,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> bool {
         let _preflight = self.group_preflight.lock().await;
-        self.priority_speaker_permission(client_id, database_id, channel, generation)
+        self.priority_speaker_permission(client_id, database_id, room, generation)
             .await
             .is_some()
     }
@@ -857,11 +857,11 @@ impl Session {
         kind: GroupKind,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> Vec<ListedGroup> {
         let _preflight = self.group_preflight.lock().await;
-        self.confirmed_group_assignment_options(kind, client_id, database_id, channel, generation)
+        self.confirmed_group_assignment_options(kind, client_id, database_id, room, generation)
             .await
             .unwrap_or_default()
     }
@@ -895,21 +895,21 @@ impl Session {
         .await
     }
 
-    pub async fn set_member_channel_group(
+    pub async fn set_member_room_group(
         &self,
         group: u64,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> GroupPermissionResponse {
         self.group_request(
-            GroupKind::Channel,
+            GroupKind::Room,
             group,
             generation,
-            Action::ChannelMembership {
+            Action::RoomMembership {
                 target: MemberTarget::new(client_id, database_id),
-                channel: ChannelId(channel),
+                room: ChannelId(room),
             },
         )
         .await
@@ -1013,19 +1013,19 @@ impl Session {
         &self,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> PermissionOverviewResponse {
-        self.read_scoped_permission_overview(client_id, database_id, channel, generation, false).await
+        self.read_scoped_permission_overview(client_id, database_id, room, generation, false).await
     }
 
     async fn read_scoped_permission_overview(
         &self,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
-        allow_self_outside_channel: bool,
+        allow_self_outside_room: bool,
     ) -> PermissionOverviewResponse {
         let response = self
             .permission_request(
@@ -1034,8 +1034,8 @@ impl Session {
                 generation,
                 Action::Overview {
                     target: MemberTarget::new(client_id, database_id),
-                    channel: ChannelId(channel),
-                    allow_self_outside_channel,
+                    room: ChannelId(room),
+                    allow_self_outside_room,
                 },
             )
             .await;
@@ -1049,19 +1049,19 @@ impl Session {
         &self,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> Option<()> {
         let context = || {
             let snapshot = self.snapshot();
             if snapshot.reconnecting
                 || snapshot.audio_generation != generation
-                || snapshot.current_channel != Some(channel)
+                || snapshot.current_room != Some(room)
                 || database_id == 0
             {
                 return None;
             }
-            let room = snapshot.rooms.iter().find(|room| room.id == channel)?;
+            let room = snapshot.rooms.iter().find(|candidate| candidate.id == room)?;
             let actor = room.member_details.iter().find(|member| member.is_self)?;
             let target = room.member_details.iter().find(|member| {
                 member.client_id == client_id && member.database_id == database_id
@@ -1072,7 +1072,7 @@ impl Session {
 
         let (actor_id, actor_database_id, target_uid) = context()?;
         let actor = self
-            .read_permission_overview(actor_id, actor_database_id, channel, generation)
+            .read_permission_overview(actor_id, actor_database_id, room, generation)
             .await
             .overview?;
         let catalog = self.permission_catalog(generation).await;
@@ -1091,24 +1091,24 @@ impl Session {
             &actor
         } else {
             other_target = self
-                .read_permission_overview(client_id, database_id, channel, generation)
+                .read_permission_overview(client_id, database_id, room, generation)
                 .await
                 .overview?;
             other_target.resolve(&catalog.definitions);
             &other_target
         };
-        let channel_permissions = self
+        let room_permissions = self
             .list_direct_permissions(
-                DirectPermissionTarget::Channel {
-                    channel_id: channel,
+                DirectPermissionTarget::Room {
+                    room_id: room,
                 },
                 generation,
             )
             .await;
-        if channel_permissions.error.is_some() {
+        if room_permissions.error.is_some() {
             return None;
         }
-        (ids.can_modify(&actor, target, &channel_permissions.permissions)?
+        (ids.can_modify(&actor, target, &room_permissions.permissions)?
             && context() == Some((actor_id, actor_database_id, target_uid)))
         .then_some(())
     }
@@ -1118,20 +1118,20 @@ impl Session {
         kind: GroupKind,
         client_id: u16,
         database_id: u64,
-        channel: u64,
+        room: u64,
         generation: u64,
     ) -> Option<Vec<ListedGroup>> {
         let snapshot = self.snapshot();
-        let context = GroupAssignmentContext::read(&snapshot, client_id, database_id, channel, generation)?;
-        let actor_channel = match kind {
-            GroupKind::Server => context.actor_channel,
-            GroupKind::Channel => channel,
+        let context = GroupAssignmentContext::read(&snapshot, client_id, database_id, room, generation)?;
+        let actor_room = match kind {
+            GroupKind::Server => context.actor_room,
+            GroupKind::Room => room,
         };
         let actor = self.read_scoped_permission_overview(
-            context.actor_id, context.actor_database_id, actor_channel, generation, true,
+            context.actor_id, context.actor_database_id, actor_room, generation, true,
         ).await;
         if actor.overview.is_none()
-            && (!actor.denied || !matches!(kind, GroupKind::Channel) || channel != context.actor_channel)
+            && (!actor.denied || !matches!(kind, GroupKind::Room) || room != context.actor_room)
         {
             return None;
         }
@@ -1157,15 +1157,15 @@ impl Session {
             }
             (add, remove)
         } else {
-            // Stock channel administrators may not read anyone's permission overview.
-            // The server pushes their own effective powers for the current channel.
-            self.group_power_hints.lock().unwrap().powers(generation, channel, &ids)?
+            // Stock room administrators may not read anyone's permission overview.
+            // The server pushes their own effective powers for the current room.
+            self.group_power_hints.lock().unwrap().powers(generation, room, &ids)?
         };
         if add <= 0 && remove <= 0 { return Some(Vec::new()); }
         let response = self.permission_request(kind.clone(), 0, generation, Action::AssignableGroups).await;
         if response.group.error.is_some() { return None; }
-        if matches!(kind, GroupKind::Channel) {
-            let old = context.channel_group?;
+        if matches!(kind, GroupKind::Room) {
+            let old = context.room_group?;
             let (_, needed_remove) = response.assignment_requirements.get(&old)?;
             if !has_group_membership_power(remove, (*needed_remove)?) || add <= 0 {
                 return Some(Vec::new());
@@ -1179,11 +1179,11 @@ impl Session {
                 GroupKind::Server if context.server_groups.contains(&group.id) => {
                     needed_remove.is_some_and(|needed| has_group_membership_power(remove, needed))
                 }
-                GroupKind::Channel if context.channel_group == Some(group.id) => false,
+                GroupKind::Room if context.room_group == Some(group.id) => false,
                 _ => has_group_membership_power(add, needed_add),
             }
         }).collect();
-        (GroupAssignmentContext::read(&self.snapshot(), client_id, database_id, channel, generation).as_ref() == Some(&context))
+        (GroupAssignmentContext::read(&self.snapshot(), client_id, database_id, room, generation).as_ref() == Some(&context))
             .then_some(available)
     }
 
@@ -1250,8 +1250,8 @@ impl GroupPowerHints {
         }
     }
 
-    fn powers(&self, generation: u64, channel: u64, ids: &GroupAssignmentPermissionIds) -> Option<(i32, i32)> {
-        if self.scope != Some((generation, channel)) { return None; }
+    fn powers(&self, generation: u64, room: u64, ids: &GroupAssignmentPermissionIds) -> Option<(i32, i32)> {
+        if self.scope != Some((generation, room)) { return None; }
         Some((*self.values.get(&ids.add)?, *self.values.get(&ids.remove)?))
     }
 }
@@ -1260,27 +1260,27 @@ impl GroupPowerHints {
 struct GroupAssignmentContext {
     actor_id: u16,
     actor_database_id: u64,
-    actor_channel: u64,
+    actor_room: u64,
     actor_server_groups: Vec<u64>,
-    actor_channel_group: Option<u64>,
+    actor_room_group: Option<u64>,
     actor_group_inherited_from: Option<u64>,
     recipient_uid: String,
     server_groups: Vec<u64>,
-    channel_group: Option<u64>,
+    room_group: Option<u64>,
     group_inherited_from: Option<u64>,
 }
 
 impl GroupAssignmentContext {
     fn read(
-        snapshot: &crate::Snapshot, client_id: u16, database_id: u64, channel: u64, generation: u64,
+        snapshot: &crate::Snapshot, client_id: u16, database_id: u64, room: u64, generation: u64,
     ) -> Option<Self> {
         if snapshot.reconnecting || snapshot.audio_generation != generation || database_id == 0 {
             return None;
         }
-        let actor_channel = snapshot.current_channel?;
-        let actor = snapshot.rooms.iter().find(|room| room.id == actor_channel)?
+        let actor_room = snapshot.current_room?;
+        let actor = snapshot.rooms.iter().find(|room| room.id == actor_room)?
             .member_details.iter().find(|member| member.is_self && member.database_id != 0)?;
-        let recipient = snapshot.rooms.iter().find(|room| room.id == channel)?
+        let recipient = snapshot.rooms.iter().find(|candidate| candidate.id == room)?
             .member_details.iter().find(|member| member.client_id == client_id && member.database_id == database_id)?;
         let recipient_uid = recipient.uid.clone().filter(|uid| !uid.is_empty())?;
         let group_ids = |member: &crate::RoomMember| {
@@ -1289,13 +1289,13 @@ impl GroupAssignmentContext {
             groups
         };
         Some(Self {
-            actor_id: actor.client_id, actor_database_id: actor.database_id, actor_channel,
+            actor_id: actor.client_id, actor_database_id: actor.database_id, actor_room,
             actor_server_groups: group_ids(actor),
-            actor_channel_group: actor.channel_group.as_ref().map(|group| group.id),
-            actor_group_inherited_from: actor.inherited_channel_group_from,
+            actor_room_group: actor.room_group.as_ref().map(|group| group.id),
+            actor_group_inherited_from: actor.inherited_room_group_from,
             recipient_uid, server_groups: group_ids(recipient),
-            channel_group: recipient.channel_group.as_ref().map(|group| group.id),
-            group_inherited_from: recipient.inherited_channel_group_from,
+            room_group: recipient.room_group.as_ref().map(|group| group.id),
+            group_inherited_from: recipient.inherited_room_group_from,
         })
     }
 }
@@ -1337,15 +1337,15 @@ fn has_group_membership_power(power: i32, needed: i32) -> bool {
 }
 
 // TS3 permissiondoc.txt describes priority speaker as a tier 5 assignment. The
-// server checks both the actor's grant and the target member/channel hierarchy.
+// server checks both the actor's grant and the target member/room hierarchy.
 struct PrioritySpeakerPermissionIds {
     ignore_grant: u32,
     permission_power: u32,
     priority_speaker_grant: u32,
     client_power: u32,
     needed_client_power: u32,
-    channel_power: u32,
-    needed_channel_power: u32,
+    room_power: u32,
+    needed_room_power: u32,
 }
 
 impl PrioritySpeakerPermissionIds {
@@ -1357,8 +1357,8 @@ impl PrioritySpeakerPermissionIds {
             priority_speaker_grant: id("i_needed_modify_power_client_is_priority_speaker")?,
             client_power: id("i_client_permission_modify_power")?,
             needed_client_power: id("i_client_needed_permission_modify_power")?,
-            channel_power: id("i_channel_permission_modify_power")?,
-            needed_channel_power: id("i_channel_needed_permission_modify_power")?,
+            room_power: id("i_channel_permission_modify_power")?,
+            needed_room_power: id("i_channel_needed_permission_modify_power")?,
         })
     }
 
@@ -1374,21 +1374,21 @@ impl PrioritySpeakerPermissionIds {
         &self,
         actor: &PermissionOverview,
         target: &PermissionOverview,
-        channel: &[GroupPermission],
+        room: &[GroupPermission],
     ) -> Option<bool> {
-        let mut needed_channel = channel
+        let mut needed_room = room
             .iter()
-            .filter(|permission| permission.id == self.needed_channel_power);
-        let needed_channel_power = needed_channel
+            .filter(|permission| permission.id == self.needed_room_power);
+        let needed_room_power = needed_room
             .next()
             .map_or(0, |permission| permission.value);
-        if needed_channel.next().is_some() {
+        if needed_room.next().is_some() {
             return None;
         }
         Some(
             effective_permission_value(actor, self.client_power)?
                 >= effective_permission_value(target, self.needed_client_power)?
-                && effective_permission_value(actor, self.channel_power)? >= needed_channel_power,
+                && effective_permission_value(actor, self.room_power)? >= needed_room_power,
         )
     }
 }
@@ -1425,11 +1425,11 @@ impl Request {
             Action::DirectPermission(target, change) => {
                 use DirectPermissionTarget::*;
                 match (target, change) {
-                    (Client { database_id: 0 } | ChannelClient { database_id: 0, .. }, _) => {
+                    (Client { database_id: 0 } | RoomClient { database_id: 0, .. }, _) => {
                         Err("Invalid member ID")
                     }
-                    (Channel { channel_id: 0 } | ChannelClient { channel_id: 0, .. }, _) => {
-                        Err("Invalid channel ID")
+                    (Room { room_id: 0 } | RoomClient { room_id: 0, .. }, _) => {
+                        Err("Invalid room ID")
                     }
                     (
                         _,
@@ -1439,10 +1439,10 @@ impl Request {
                     (_, DirectPermissionChange::Set(p)) if p.negated => {
                         Err("Only server group permissions support Negated")
                     }
-                    (Channel { .. } | ChannelClient { .. }, DirectPermissionChange::Set(p))
+                    (Room { .. } | RoomClient { .. }, DirectPermissionChange::Set(p))
                         if p.skip =>
                     {
-                        Err("Channel permissions do not support Skip")
+                        Err("Room permissions do not support Skip")
                     }
                     _ => Ok(()),
                 }
@@ -1464,10 +1464,10 @@ impl Request {
             Action::RemoveServerGroupMember(ClientDbId(0)) => Err("Invalid member ID"),
             Action::Set(p) if p.id == 0 => Err("Invalid permission ID"),
             Action::RemoveBan(0) => Err("Invalid ban ID"),
-            Action::CreatePrivilegeKey { channel, .. }
-                if matches!(self.kind, GroupKind::Channel) != (channel.0 != 0) =>
+            Action::CreatePrivilegeKey { room, .. }
+                if matches!(self.kind, GroupKind::Room) != (room.0 != 0) =>
             {
-                Err("Invalid channel ID")
+                Err("Invalid room ID")
             }
             Action::RevokePrivilegeKey(key)
                 if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) =>
@@ -1483,24 +1483,24 @@ impl Request {
                 ..
             } => Err("Invalid complaint"),
             Action::Remove(0) => Err("Invalid permission ID"),
-            Action::Set(p) if matches!(self.kind, GroupKind::Channel) && (p.negated || p.skip) => {
-                Err("Channel group permissions do not support Negated or Skip")
+            Action::Set(p) if matches!(self.kind, GroupKind::Room) && (p.negated || p.skip) => {
+                Err("Room group permissions do not support Negated or Skip")
             }
             Action::ServerMembership { target, .. }
-            | Action::ChannelMembership { target, .. }
+            | Action::RoomMembership { target, .. }
             | Action::Overview { target, .. }
                 if target.client_id.0 == 0 || target.database_id.0 == 0 =>
             {
                 Err("Invalid member ID")
             }
-            Action::ChannelMembership {
-                channel: ChannelId(0),
+            Action::RoomMembership {
+                room: ChannelId(0),
                 ..
             }
             | Action::Overview {
-                channel: ChannelId(0),
+                room: ChannelId(0),
                 ..
-            } => Err("Invalid channel ID"),
+            } => Err("Invalid room ID"),
             _ => Ok(()),
         }
     }
@@ -1524,7 +1524,7 @@ impl Request {
                     .is_some_and(|group| group.group_type == GroupType::Regular),
                 self.group == book.server.default_server_group.0,
             ),
-            GroupKind::Channel => (
+            GroupKind::Room => (
                 book.channel_groups
                     .get(&ChannelGroupId(self.group))
                     .is_some_and(|group| group.group_type == GroupType::Regular),
@@ -1558,16 +1558,16 @@ impl Request {
         let moderation_target = match &self.action {
             Action::Moderate {
                 target,
-                channel,
+                room,
                 operation,
             } => Some((
                 target,
-                matches!(operation, MemberModeration::KickChannel).then_some(*channel),
+                matches!(operation, MemberModeration::KickRoom).then_some(*room),
             )),
             Action::Complain { target, .. } => Some((target, None)),
             _ => None,
         };
-        if let Some((target, expected_channel)) = moderation_target {
+        if let Some((target, expected_room)) = moderation_target {
             let book = con.get_state().map_err(|error| error.to_string())?;
             if target.client_id == book.own_client || target.database_id.0 == 0 {
                 return Err("Invalid moderation target".into());
@@ -1577,15 +1577,15 @@ impl Request {
                 .get(&target.client_id)
                 .map(|client| (client.database_id, client.channel, client.client_type));
             return target
-                .validate(client, expected_channel)
+                .validate(client, expected_room)
                 .map_err(str::to_owned);
         }
-        if let Action::Overview { target, channel, allow_self_outside_channel } = &self.action {
-            return target.validate_overview(con, *channel, *allow_self_outside_channel);
+        if let Action::Overview { target, room, allow_self_outside_room } = &self.action {
+            return target.validate_overview(con, *room, *allow_self_outside_room);
         }
-        let (target, channel) = match &self.action {
+        let (target, room) = match &self.action {
             Action::ServerMembership { target, .. } => (target, None),
-            Action::ChannelMembership { target, channel } => (target, Some(*channel)),
+            Action::RoomMembership { target, room } => (target, Some(*room)),
             _ => return Ok(()),
         };
         let book = con.get_state().map_err(|e| e.to_string())?;
@@ -1593,7 +1593,7 @@ impl Request {
             .clients
             .get(&target.client_id)
             .map(|client| (client.database_id, client.channel, client.client_type));
-        target.validate(client, channel)?;
+        target.validate(client, room)?;
         let assignable = match self.kind {
             GroupKind::Server => book
                 .server_groups
@@ -1601,7 +1601,7 @@ impl Request {
                 .is_some_and(|g| {
                     g.group_type == GroupType::Regular && g.id != book.server.default_server_group
                 }),
-            GroupKind::Channel => book
+            GroupKind::Room => book
                 .channel_groups
                 .get(&ChannelGroupId(self.group))
                 .is_some_and(|g| g.group_type == GroupType::Regular),
@@ -1615,7 +1615,7 @@ impl Request {
     fn command(&self) -> Result<OutCommand, String> {
         self.validate()?;
         let server_group_id = ServerGroupId(self.group);
-        let channel_group = ChannelGroupId(self.group);
+        let room_group = ChannelGroupId(self.group);
         Ok(match (&self.kind, &self.action) {
             (_, Action::ListBans) => OutBanListRequestMessage::new(),
             (_, Action::RemoveBan(id)) => OutBanDelPart { ban_id: *id }.to_packet(),
@@ -1661,16 +1661,16 @@ impl Request {
             (
                 kind,
                 Action::CreatePrivilegeKey {
-                    channel,
+                    room,
                     description,
                 },
             ) => OutPrivilegeKeyAddRequestPart {
                 token_type: match kind {
                     GroupKind::Server => TokenType::ServerGroup,
-                    GroupKind::Channel => TokenType::ChannelGroup,
+                    GroupKind::Room => TokenType::ChannelGroup,
                 },
                 token_id1: self.group,
-                token_id2: *channel,
+                token_id2: *room,
                 token_description: Some(description.as_str().into()),
                 token_custom_set: None,
             }
@@ -1691,9 +1691,9 @@ impl Request {
                     ban_reason: None,
                 }
                 .to_packet(),
-                MemberModeration::KickChannel | MemberModeration::KickServer => OutClientKickPart {
+                MemberModeration::KickRoom | MemberModeration::KickServer => OutClientKickPart {
                     client_id: target.client_id,
-                    reason: if matches!(operation, MemberModeration::KickChannel) {
+                    reason: if matches!(operation, MemberModeration::KickRoom) {
                         tsproto_types::Reason::KickChannel
                     } else {
                         tsproto_types::Reason::KickServer
@@ -1711,8 +1711,8 @@ impl Request {
             (_, Action::DirectPermission(target, change)) => {
                 direct_permission_command(target, change)
             }
-            (_, Action::Overview { target, channel, .. }) => OutPermOverviewRequestPart {
-                channel_id: *channel,
+            (_, Action::Overview { target, room, .. }) => OutPermOverviewRequestPart {
+                channel_id: *room,
                 client_db_id: target.database_id,
                 permission_id: Some(Permission(0)),
                 permission_name_id: None,
@@ -1723,7 +1723,7 @@ impl Request {
                 Action::Groups | Action::AssignableGroups | Action::DirectoryGroups,
             ) => OutServerGroupListRequestMessage::new(),
             (
-                GroupKind::Channel,
+                GroupKind::Room,
                 Action::Groups | Action::AssignableGroups | Action::DirectoryGroups,
             ) => OutChannelGroupListRequestMessage::new(),
             (_, Action::ListServerGroupMembers) => {
@@ -1742,7 +1742,7 @@ impl Request {
                 group_type: Some(GroupType::Regular),
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Create(name)) => OutChannelGroupAddPart {
+            (GroupKind::Room, Action::Create(name)) => OutChannelGroupAddPart {
                 name: name.trim().into(),
                 group_type: Some(GroupType::Regular),
             }
@@ -1752,8 +1752,8 @@ impl Request {
                 name: name.trim().into(),
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Rename(name)) => OutChannelGroupRenamePart {
-                channel_group,
+            (GroupKind::Room, Action::Rename(name)) => OutChannelGroupRenamePart {
+                channel_group: room_group,
                 name: name.trim().into(),
             }
             .to_packet(),
@@ -1764,8 +1764,8 @@ impl Request {
                 group_type: GroupType::Regular,
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Copy(name)) => OutChannelGroupCopyPart {
-                source_channel_group_id: channel_group,
+            (GroupKind::Room, Action::Copy(name)) => OutChannelGroupCopyPart {
+                source_channel_group_id: room_group,
                 target_channel_group_id: ChannelGroupId(0),
                 name: name.trim().into(),
                 group_type: GroupType::Regular,
@@ -1776,16 +1776,16 @@ impl Request {
                 force: false,
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Delete) => OutChannelGroupDelPart {
-                channel_group,
+            (GroupKind::Room, Action::Delete) => OutChannelGroupDelPart {
+                channel_group: room_group,
                 force: false,
             }
             .to_packet(),
             (GroupKind::Server, Action::Read) => {
                 OutServerGroupPermListRequestPart { server_group_id }.to_packet()
             }
-            (GroupKind::Channel, Action::Read) => {
-                OutChannelGroupPermListRequestPart { channel_group }.to_packet()
+            (GroupKind::Room, Action::Read) => {
+                OutChannelGroupPermListRequestPart { channel_group: room_group }.to_packet()
             }
             (GroupKind::Server, Action::Set(p)) => OutServerGroupAddPermPart {
                 server_group_id,
@@ -1796,8 +1796,8 @@ impl Request {
                 permission_skip: p.skip,
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Set(p)) => OutChannelGroupAddPermPart {
-                channel_group,
+            (GroupKind::Room, Action::Set(p)) => OutChannelGroupAddPermPart {
+                channel_group: room_group,
                 permission_id: Some(Permission(p.id)),
                 permission_name_id: None,
                 permission_value: p.value,
@@ -1809,8 +1809,8 @@ impl Request {
                 permission_name_id: None,
             }
             .to_packet(),
-            (GroupKind::Channel, Action::Remove(id)) => OutChannelGroupDelPermPart {
-                channel_group,
+            (GroupKind::Room, Action::Remove(id)) => OutChannelGroupDelPermPart {
+                channel_group: room_group,
                 permission_id: Some(Permission(*id)),
                 permission_name_id: None,
             }
@@ -1837,9 +1837,9 @@ impl Request {
                 client_db_id: target.database_id,
             }
             .to_packet(),
-            (_, Action::ChannelMembership { target, channel }) => OutSetClientChannelGroupPart {
-                channel_group,
-                channel_id: *channel,
+            (_, Action::RoomMembership { target, room }) => OutSetClientChannelGroupPart {
+                channel_group: room_group,
+                channel_id: *room,
                 client_db_id: target.database_id,
             }
             .to_packet(),
@@ -1858,18 +1858,18 @@ fn direct_permission_command(
             client_db_id: ClientDbId(*database_id),
         }
         .to_packet(),
-        (Channel { channel_id }, Read) => OutChannelPermListRequestPart {
-            channel_id: ChannelId(*channel_id),
+        (Room { room_id }, Read) => OutChannelPermListRequestPart {
+            channel_id: ChannelId(*room_id),
         }
         .to_packet(),
         (
-            ChannelClient {
-                channel_id,
+            RoomClient {
+                room_id,
                 database_id,
             },
             Read,
         ) => OutChannelClientPermListRequestPart {
-            channel_id: ChannelId(*channel_id),
+            channel_id: ChannelId(*room_id),
             client_db_id: ClientDbId(*database_id),
         }
         .to_packet(),
@@ -1881,21 +1881,21 @@ fn direct_permission_command(
             permission_skip: permission.skip,
         }
         .to_packet(),
-        (Channel { channel_id }, Set(permission)) => OutChannelAddPermPart {
-            channel_id: ChannelId(*channel_id),
+        (Room { room_id }, Set(permission)) => OutChannelAddPermPart {
+            channel_id: ChannelId(*room_id),
             permission_id: Some(Permission(permission.id)),
             permission_name_id: None,
             permission_value: permission.value,
         }
         .to_packet(),
         (
-            ChannelClient {
-                channel_id,
+            RoomClient {
+                room_id,
                 database_id,
             },
             Set(permission),
         ) => OutChannelClientAddPermPart {
-            channel_id: ChannelId(*channel_id),
+            channel_id: ChannelId(*room_id),
             client_db_id: ClientDbId(*database_id),
             permission_id: Some(Permission(permission.id)),
             permission_name_id: None,
@@ -1908,20 +1908,20 @@ fn direct_permission_command(
             permission_name_id: None,
         }
         .to_packet(),
-        (Channel { channel_id }, Remove(id)) => OutChannelDelPermPart {
-            channel_id: ChannelId(*channel_id),
+        (Room { room_id }, Remove(id)) => OutChannelDelPermPart {
+            channel_id: ChannelId(*room_id),
             permission_id: Some(Permission(*id)),
             permission_name_id: None,
         }
         .to_packet(),
         (
-            ChannelClient {
-                channel_id,
+            RoomClient {
+                room_id,
                 database_id,
             },
             Remove(id),
         ) => OutChannelClientDelPermPart {
-            channel_id: ChannelId(*channel_id),
+            channel_id: ChannelId(*room_id),
             client_db_id: ClientDbId(*database_id),
             permission_id: Some(Permission(*id)),
             permission_name_id: None,
@@ -2044,14 +2044,14 @@ impl Pending {
         self.fail(message);
     }
 
-    pub fn confirmed_channel_deletion(
+    pub fn confirmed_room_deletion(
         &self,
         result: &Result<(), tsclientlib::CommandError>,
     ) -> Option<u64> {
         (result.is_ok()
             && matches!(
                 (&self.kind, &self.action),
-                (GroupKind::Channel, Action::Delete)
+                (GroupKind::Room, Action::Delete)
             ))
         .then_some(self.group)
     }
@@ -2108,14 +2108,14 @@ impl Pending {
             }
             (
                 Action::DirectPermission(
-                    DirectPermissionTarget::Channel { channel_id },
+                    DirectPermissionTarget::Room { room_id },
                     DirectPermissionChange::Read,
                 ),
                 InMessage::ChannelPermList(list),
             ) if self.matches_return_code(list.return_code.as_deref()) => {
                 self.rows.extend(
                     list.iter()
-                        .filter(|row| row.channel_id.0 == *channel_id)
+                        .filter(|row| row.channel_id.0 == *room_id)
                         .map(|row| GroupPermission {
                             id: row.permission_id.0,
                             name: None,
@@ -2127,8 +2127,8 @@ impl Pending {
             }
             (
                 Action::DirectPermission(
-                    DirectPermissionTarget::ChannelClient {
-                        channel_id,
+                    DirectPermissionTarget::RoomClient {
+                        room_id,
                         database_id,
                     },
                     DirectPermissionChange::Read,
@@ -2138,7 +2138,7 @@ impl Pending {
                 self.rows.extend(
                     list.iter()
                         .filter(|row| {
-                            row.channel_id.0 == *channel_id && row.client_db_id.0 == *database_id
+                            row.channel_id.0 == *room_id && row.client_db_id.0 == *database_id
                         })
                         .filter_map(|row| {
                             Some(GroupPermission {
@@ -2159,10 +2159,10 @@ impl Pending {
                         key: row.token.clone(),
                         kind: match row.token_type {
                             TokenType::ServerGroup => GroupKind::Server,
-                            TokenType::ChannelGroup => GroupKind::Channel,
+                            TokenType::ChannelGroup => GroupKind::Room,
                         },
                         group_id: row.token_id1,
-                        channel_id: row.token_id2.0,
+                        room_id: row.token_id2.0,
                         description: row.token_description.clone(),
                         created_at: row.token_create_time.unix_timestamp(),
                     }));
@@ -2205,7 +2205,7 @@ impl Pending {
                         description: row.description.clone(),
                         creator: row.nickname.clone(),
                         expires_at: row.end.unix_timestamp(),
-                        channel_id: row.target_channel_id.0,
+                        room_id: row.target_channel_id.0,
                     }));
             }
             return;
@@ -2231,10 +2231,10 @@ impl Pending {
             }
             return;
         }
-        if let Action::Overview { target, channel, .. } = &self.action {
+        if let Action::Overview { target, room, .. } = &self.action {
             if let InMessage::PermOverview(list) = message {
                 for row in list.iter().filter(|row| {
-                    row.client_db_id == target.database_id && row.channel_id == *channel
+                    row.client_db_id == target.database_id && row.channel_id == *room
                 }) {
                     self.overview_rows.push(WireAssignment {
                         id: row.permission_id.0,
@@ -2322,7 +2322,7 @@ impl Pending {
                     }
                 }
             }
-            (GroupKind::Channel, InMessage::ChannelGroupPermList(list))
+            (GroupKind::Room, InMessage::ChannelGroupPermList(list))
                 if self.matches_return_code(list.return_code.as_deref()) =>
             {
                 for p in list.iter().filter(|p| p.channel_group.0 == self.group) {
@@ -2348,7 +2348,7 @@ impl Pending {
         if matches!(self.action, Action::AssignableGroups) {
             self.directory_ids.extend(events.iter().filter_map(|event| match (&self.kind, event) {
                 (GroupKind::Server, Event::PropertyAdded { id: PropertyId::ServerGroup(group), .. }) => Some(group.0),
-                (GroupKind::Channel, Event::PropertyAdded { id: PropertyId::ChannelGroup(group), .. }) => Some(group.0),
+                (GroupKind::Room, Event::PropertyAdded { id: PropertyId::ChannelGroup(group), .. }) => Some(group.0),
                 _ => None,
             }));
         }
@@ -2376,7 +2376,7 @@ impl Pending {
         if !matches!(self.action, Action::DirectoryGroups) {
             return;
         }
-        // tsclientlib consumes notify{server,channel}grouplist into BookEvents but retains
+        // tsclientlib consumes notify{server,room}grouplist into BookEvents but retains
         // previously known IDs. Record the IDs from this query so deletions are visible.
         for event in events {
             if let Event::PropertyAdded { id, .. } = event {
@@ -2384,7 +2384,7 @@ impl Pending {
                     (GroupKind::Server, PropertyId::ServerGroup(id)) => {
                         self.directory_ids.insert(id.0);
                     }
-                    (GroupKind::Channel, PropertyId::ChannelGroup(id)) => {
+                    (GroupKind::Room, PropertyId::ChannelGroup(id)) => {
                         self.directory_ids.insert(id.0);
                     }
                     _ => {}
@@ -2397,7 +2397,7 @@ impl Pending {
         let Some(reply) = self.reply else {
             return;
         };
-        if let Action::Overview { target, channel, allow_self_outside_channel } = &self.action {
+        if let Action::Overview { target, room, allow_self_outside_room } = &self.action {
             let mut response = PermissionOverviewResponse::default();
             let accepted = match result {
                 Ok(()) => true,
@@ -2422,10 +2422,10 @@ impl Pending {
                 }
             };
             if accepted {
-                match target.validate_overview(con, *channel, *allow_self_outside_channel) {
+                match target.validate_overview(con, *room, *allow_self_outside_room) {
                     Ok(()) => {
                         response.overview =
-                            Some(self.overview_rows.finish(target.database_id.0, channel.0))
+                            Some(self.overview_rows.finish(target.database_id.0, room.0))
                     }
                     Err(error) => response.error = Some(error),
                 }
@@ -2635,7 +2635,7 @@ impl Pending {
                 Ok(book) => {
                     let default = match self.kind {
                         GroupKind::Server => book.server.default_server_group.0,
-                        GroupKind::Channel => book.server.default_channel_group.0,
+                        GroupKind::Room => book.server.default_channel_group.0,
                     };
                     response.default_group = (default != 0).then_some(default);
                     response.groups = project_groups(book, self.kind, true, false);
@@ -2686,7 +2686,7 @@ impl Pending {
                                 .filter(|group| self.directory_ids.contains(&group.id.0))
                                 .map(|group| (group.id.0, (group.needed_member_add_power, group.needed_member_remove_power)))
                                 .collect(),
-                            GroupKind::Channel => book.channel_groups.values()
+                            GroupKind::Room => book.channel_groups.values()
                                 .filter(|group| self.directory_ids.contains(&group.id.0))
                                 .map(|group| (group.id.0, (group.needed_member_add_power, group.needed_member_remove_power)))
                                 .collect(),
@@ -2730,7 +2730,7 @@ mod tests {
     fn overview(values: &[(u32, Option<i32>)]) -> PermissionOverview {
         PermissionOverview {
             client_db_id: 1,
-            channel_id: 2,
+            room_id: 2,
             permissions: values
                 .iter()
                 .map(|&(id, effective_value)| EffectivePermission {
@@ -2749,8 +2749,8 @@ mod tests {
         priority_speaker_grant: 3,
         client_power: 4,
         needed_client_power: 5,
-        channel_power: 6,
-        needed_channel_power: 7,
+        room_power: 6,
+        needed_room_power: 7,
     };
 
     #[test]
@@ -2769,11 +2769,11 @@ mod tests {
     }
 
     #[test]
-    fn priority_speaker_checks_member_and_channel_modify_power() {
+    fn priority_speaker_checks_member_and_room_modify_power() {
         let ids = PRIORITY_SPEAKER_IDS;
         let actor = overview(&[(4, Some(25)), (6, Some(50))]);
         let target = overview(&[(5, Some(25))]);
-        let channel = |value| {
+        let room = |value| {
             [GroupPermission {
                 id: 7,
                 name: None,
@@ -2782,8 +2782,8 @@ mod tests {
                 skip: false,
             }]
         };
-        assert_eq!(ids.can_modify(&actor, &target, &channel(50)), Some(true));
-        assert_eq!(ids.can_modify(&actor, &target, &channel(51)), Some(false));
+        assert_eq!(ids.can_modify(&actor, &target, &room(50)), Some(true));
+        assert_eq!(ids.can_modify(&actor, &target, &room(51)), Some(false));
         assert_eq!(
             ids.can_modify(&actor, &overview(&[(5, Some(26))]), &[]),
             Some(false)
@@ -2814,7 +2814,7 @@ mod tests {
     }
 
     #[test]
-    fn temporary_password_notification_can_omit_the_channel_password() {
+    fn temporary_password_notification_can_omit_the_room_password() {
         let mut bytes = [0u8; 11];
         bytes[10] = PacketType::Command as u8;
         let header = InHeader::new(Direction::S2C, &bytes);
@@ -2861,7 +2861,7 @@ mod tests {
             "servergrouplist"
         );
         assert_eq!(
-            wire(request(GroupKind::Channel, Action::DirectoryGroups)),
+            wire(request(GroupKind::Room, Action::DirectoryGroups)),
             "channelgrouplist"
         );
         assert_eq!(
@@ -2890,7 +2890,7 @@ mod tests {
                 "servergroupdel sgid=17 force=0",
             ),
             (
-                GroupKind::Channel,
+                GroupKind::Room,
                 "channelgroupadd name=QA\\sGroup type=1",
                 "channelgrouprename cgid=17 name=QA\\sGroup",
                 "channelgroupcopy scgid=17 tcgid=0 name=QA\\sGroup type=1",
@@ -2914,7 +2914,7 @@ mod tests {
         assert!(request(GroupKind::Server, Action::Create(" ".into()))
             .command()
             .is_err());
-        assert!(request(GroupKind::Channel, Action::Rename("字".repeat(31)))
+        assert!(request(GroupKind::Room, Action::Rename("字".repeat(31)))
             .command()
             .is_err());
     }
@@ -2972,10 +2972,10 @@ mod tests {
     }
 
     #[test]
-    fn only_confirmed_local_channel_group_deletions_change_the_menu() {
+    fn only_confirmed_local_room_group_deletions_change_the_menu() {
         let mut pending = Pending {
             handle: MessageHandle(55),
-            kind: GroupKind::Channel,
+            kind: GroupKind::Room,
             group: 17,
             action: Action::Delete,
             rows: Vec::new(),
@@ -2993,27 +2993,27 @@ mod tests {
             server_members: BTreeMap::new(),
             reply: None,
         };
-        assert_eq!(pending.confirmed_channel_deletion(&Ok(())), Some(17));
+        assert_eq!(pending.confirmed_room_deletion(&Ok(())), Some(17));
         assert_eq!(
-            pending.confirmed_channel_deletion(&Err(tsclientlib::CommandError {
+            pending.confirmed_room_deletion(&Err(tsclientlib::CommandError {
                 error: tsclientlib::TsError::PermissionsClientInsufficient,
                 missing_permission: None,
             })),
             None
         );
         pending.kind = GroupKind::Server;
-        assert_eq!(pending.confirmed_channel_deletion(&Ok(())), None);
-        pending.kind = GroupKind::Channel;
+        assert_eq!(pending.confirmed_room_deletion(&Ok(())), None);
+        pending.kind = GroupKind::Room;
         pending.action = Action::Rename("New name".into());
-        assert_eq!(pending.confirmed_channel_deletion(&Ok(())), None);
+        assert_eq!(pending.confirmed_room_deletion(&Ok(())), None);
     }
 
     #[test]
     fn member_permissions_use_native_overview_and_match_both_target_ids() {
         let action = || Action::Overview {
             target: MemberTarget::new(7, 902),
-            channel: ChannelId(54),
-            allow_self_outside_channel: false,
+            room: ChannelId(54),
+            allow_self_outside_room: false,
         };
         assert_eq!(
             wire(request(GroupKind::Server, action())),
@@ -3061,7 +3061,7 @@ mod tests {
         };
         assert_eq!(permission.id, 41);
         assert_eq!(permission.effective_value, Some(0));
-        let [group, client, channel, channel_group, channel_client] =
+        let [group, client, room, room_group, room_client] =
             permission.assignments.as_slice()
         else {
             panic!("expected five source assignments")
@@ -3076,24 +3076,24 @@ mod tests {
             PermissionSource::Client { client_db_id: 902 }
         ));
         assert!(matches!(
-            channel.source,
-            PermissionSource::Channel { channel_id: 54 }
+            room.source,
+            PermissionSource::Room { room_id: 54 }
         ));
         assert!(matches!(
-            channel_group.source,
-            PermissionSource::ChannelGroup {
-                channel_id: 54,
+            room_group.source,
+            PermissionSource::RoomGroup {
+                room_id: 54,
                 group_id: 9
             }
         ));
         assert!(matches!(
-            channel_client.source,
-            PermissionSource::ChannelClient {
-                channel_id: 54,
+            room_client.source,
+            PermissionSource::RoomClient {
+                room_id: 54,
                 client_db_id: 902
             }
         ));
-        assert!(channel_client.sets_effective_value);
+        assert!(room_client.sets_effective_value);
         assert_eq!(
             (client.value, client.negated, client.skip),
             (-1, false, true)
@@ -3101,13 +3101,13 @@ mod tests {
     }
 
     #[test]
-    fn member_assignments_use_native_database_and_channel_ids() {
+    fn member_assignments_use_native_database_and_room_ids() {
         assert_eq!(
             wire(request(GroupKind::Server, Action::AssignableGroups)),
             "servergrouplist"
         );
         assert_eq!(
-            wire(request(GroupKind::Channel, Action::AssignableGroups)),
+            wire(request(GroupKind::Room, Action::AssignableGroups)),
             "channelgrouplist"
         );
         for (member, expected) in [
@@ -3127,10 +3127,10 @@ mod tests {
         }
         assert_eq!(
             wire(request(
-                GroupKind::Channel,
-                Action::ChannelMembership {
+                GroupKind::Room,
+                Action::RoomMembership {
                     target: MemberTarget::new(7, 902),
-                    channel: ChannelId(54),
+                    room: ChannelId(54),
                 }
             )),
             "setclientchannelgroup cgid=17 cid=54 cldbid=902"
@@ -3139,12 +3139,12 @@ mod tests {
 
     #[test]
     fn assignments_reject_invalid_or_stale_targets() {
-        for (client_id, database_id, channel) in [(0, 902, 54), (7, 0, 54), (7, 902, 0)] {
+        for (client_id, database_id, room) in [(0, 902, 54), (7, 0, 54), (7, 902, 0)] {
             assert!(request(
-                GroupKind::Channel,
-                Action::ChannelMembership {
+                GroupKind::Room,
+                Action::RoomMembership {
                     target: MemberTarget::new(client_id, database_id),
-                    channel: ChannelId(channel),
+                    room: ChannelId(room),
                 }
             )
             .command()
@@ -3156,7 +3156,7 @@ mod tests {
         assert_eq!(target.validate(visible, None), Ok(()));
         assert_eq!(
             target.validate(visible, Some(ChannelId(55))),
-            Err("Member changed channels")
+            Err("Member changed rooms")
         );
         for stale in [
             None,
@@ -3232,13 +3232,13 @@ mod tests {
             wire(request(GroupKind::Server, Action::Set(permission.clone()))),
             "servergroupaddperm sgid=17 permid=52 permvalue=-3 permnegated=1 permskip=1"
         );
-        assert!(request(GroupKind::Channel, Action::Set(permission.clone()))
+        assert!(request(GroupKind::Room, Action::Set(permission.clone()))
             .command()
             .is_err());
         permission.negated = false;
         permission.skip = false;
         assert_eq!(
-            wire(request(GroupKind::Channel, Action::Set(permission))),
+            wire(request(GroupKind::Room, Action::Set(permission))),
             "channelgroupaddperm cgid=17 permid=52 permvalue=-3"
         );
         assert_eq!(
@@ -3246,7 +3246,7 @@ mod tests {
             "servergroupdelperm sgid=17 permid=52"
         );
         assert_eq!(
-            wire(request(GroupKind::Channel, Action::Remove(52))),
+            wire(request(GroupKind::Room, Action::Remove(52))),
             "channelgroupdelperm cgid=17 permid=52"
         );
         assert!(request(GroupKind::Server, Action::Remove(0))

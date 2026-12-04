@@ -4,9 +4,9 @@ import Foundation
 struct TalkGroupsCheck {
     static func main() {
         let one = TalkGroup.Destination(address: .init(server: "server-1", identity: "intel"),
-                                        serverName: "Server 1", members: ["player": "Player"], channels: [3: "Ops"])
+                                        serverName: "Server 1", members: ["player": "Player"], rooms: [3: "Ops"])
         let down = TalkGroup.Destination(address: .init(server: "server-2", identity: "intel"),
-                                         serverName: "Server 2", channels: [3: "Ops"])
+                                         serverName: "Server 2", rooms: [3: "Ops"])
         let three = TalkGroup.Destination(address: .init(server: "server-3", identity: "intel"),
                                           serverName: "Server 3", members: ["player": "Player"])
         let empty = TalkGroup.Destination(address: .init(server: "current", identity: "intel"), serverName: "Current")
@@ -25,13 +25,13 @@ struct TalkGroupsCheck {
         let solo = TalkTargetSnapshot(address: one.address, serverName: one.serverName, targets: [
             .init(name: "M1", clients: ["m1"]),
             .init(name: "M2", clients: ["m2"]),
-            .init(name: "Operations", channel: 3),
+            .init(name: "Operations", room: 3),
             .init(name: "Night Watch", clients: ["m2", "m3"], groupMemberNames: ["m2": "M2", "m3": "M3"]),
         ])
         let otherIdentity = TalkTargetSnapshot(address: .init(server: one.address.server, identity: "alternate"),
-                                               serverName: one.serverName, targets: [.init(name: "Dispatch", channel: 4)])
+                                               serverName: one.serverName, targets: [.init(name: "Dispatch", room: 4)])
         let remote = TalkTargetSnapshot(address: down.address, serverName: down.serverName,
-                                        targets: [.init(name: "Ops", channel: 3)])
+                                        targets: [.init(name: "Ops", room: 3)])
         let partial = TalkDelivery([(solo, [3], ["m1", "m3"]), (otherIdentity, [], [])])
         precondition(partial.sent == ["M1, Operations, Night Watch"] && partial.failed == ["M2, Night Watch (M2), Dispatch"])
         let allSent = TalkDelivery([(solo, [3], ["m1", "m2", "m3"]), (otherIdentity, [4], [])])

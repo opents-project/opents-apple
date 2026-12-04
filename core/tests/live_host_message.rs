@@ -11,7 +11,7 @@ async fn host_message_matches_server_mode() {
     let snapshot = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let state = session.snapshot();
-            if state.error.is_some() || state.current_channel.is_some() {
+            if state.error.is_some() || state.current_room.is_some() {
                 break state;
             }
             tokio::time::sleep(Duration::from_millis(30)).await;

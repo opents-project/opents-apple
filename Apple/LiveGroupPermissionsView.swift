@@ -217,7 +217,7 @@ private struct LiveGroupPermissionsView: View {
         VStack(spacing: 0) {
             Picker("Group type", selection: Binding(get: { kind }, set: { request(.kind($0)) })) {
                 Text("Server groups").tag(GroupKind.server)
-                Text("Channel groups").tag(GroupKind.channel)
+                Text("Room groups").tag(GroupKind.room)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -297,7 +297,7 @@ private struct LiveGroupPermissionsView: View {
                                                description: Text(verbatim: ruleError))
                     }
                 } else {
-                    PermissionRuleEditorPane(scope: kind == .server ? .serverGroup : .channelGroup,
+                    PermissionRuleEditorPane(scope: kind == .server ? .serverGroup : .roomGroup,
                                               permissions: editableRules, definitions: definitions,
                                               setPermission: setDraft, removePermission: removeDraft)
                         .id(selectedGroup.id)
@@ -324,11 +324,11 @@ private struct LiveGroupPermissionsView: View {
     }
 
     private var visibleMembers: [RoomMember] {
-        func members(in nodes: [ChannelNode]) -> [RoomMember] {
+        func members(in nodes: [RoomNode]) -> [RoomMember] {
             nodes.flatMap { $0.room.memberDetails + members(in: $0.children ?? []) }
         }
         var seen = Set(roster.map(\.databaseId))
-        return members(in: model.channels)
+        return members(in: model.rooms)
             .filter { $0.databaseId != 0 && seen.insert($0.databaseId).inserted }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

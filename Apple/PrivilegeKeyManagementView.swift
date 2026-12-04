@@ -3,7 +3,7 @@ import SwiftUI
 #if os(macOS)
 struct PrivilegeKeyManagementView: View {
     let target: PrivilegeKeyTarget
-    let channels: [ChannelNode]
+    let rooms: [RoomNode]
     let isCurrent: () -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -18,12 +18,12 @@ struct PrivilegeKeyManagementView: View {
     @State private var createdKey: String?
     @State private var kind: GroupKind = .server
     @State private var groupID: UInt64 = 0
-    @State private var channelID: UInt64 = 0
+    @State private var roomID: UInt64 = 0
     @State private var description = ""
 
     private var canCreate: Bool {
         (groups[kind] ?? []).contains { $0.id == groupID }
-            && (kind == .server || channelChoices.contains { $0.id == channelID })
+            && (kind == .server || roomChoices.contains { $0.id == roomID })
     }
 
     var body: some View {
@@ -92,12 +92,12 @@ struct PrivilegeKeyManagementView: View {
             ForEach(keys ?? [], id: \.key) { key in
                 VStack(alignment: .leading, spacing: 7) {
                     if !key.description.isEmpty { Text(key.description).font(.headline) }
-                    LabeledContent(key.kind == .server ? "Server group" : "Channel group") {
+                    LabeledContent(key.kind == .server ? "Server group" : "Room group") {
                         Text(verbatim: groupName(key))
                     }
-                    if key.kind == .channel {
-                        LabeledContent("Channel") {
-                            Text(verbatim: channelChoices.first { $0.id == key.channelId }?.path ?? "#\(key.channelId)")
+                    if key.kind == .room {
+                        LabeledContent("Room") {
+                            Text(verbatim: roomChoices.first { $0.id == key.roomId }?.path ?? "#\(key.roomId)")
                         }
                     }
                     LabeledContent("Created") {
@@ -110,7 +110,7 @@ struct PrivilegeKeyManagementView: View {
             Button("New Privilege Key", systemImage: "plus") {
                 description = ""
                 groupID = 0
-                channelID = 0
+                roomID = 0
                 status = nil
                 revealedKey = nil
                 creating = true
@@ -141,7 +141,7 @@ struct PrivilegeKeyManagementView: View {
         Section {
             Picker("Group type", selection: $kind) {
                 Text("Server group").tag(GroupKind.server)
-                Text("Channel group").tag(GroupKind.channel)
+                Text("Room group").tag(GroupKind.room)
             }
             Picker("Group", selection: $groupID) {
                 Text("Select a group").tag(UInt64(0))
@@ -149,11 +149,11 @@ struct PrivilegeKeyManagementView: View {
                     Text(verbatim: group.name).tag(group.id)
                 }
             }
-            if kind == .channel {
-                Picker("Channel", selection: $channelID) {
-                    Text("Select a channel").tag(UInt64(0))
-                    ForEach(channelChoices) { channel in
-                        Text(verbatim: channel.path).tag(channel.id)
+            if kind == .room {
+                Picker("Room", selection: $roomID) {
+                    Text("Select a room").tag(UInt64(0))
+                    ForEach(roomChoices) { room in
+                        Text(verbatim: room.path).tag(room.id)
                     }
                 }
             }
@@ -162,25 +162,25 @@ struct PrivilegeKeyManagementView: View {
         .disabled(busy)
         .onChange(of: kind) { _, _ in
             groupID = 0
-            channelID = 0
+            roomID = 0
             Task { await loadGroups() }
         }
     }
 
-    private struct ChannelChoice: Identifiable {
+    private struct RoomChoice: Identifiable {
         let id: UInt64
         let path: String
     }
 
-    private var channelChoices: [ChannelChoice] {
-        func choices(_ nodes: [ChannelNode], parents: [String]) -> [ChannelChoice] {
+    private var roomChoices: [RoomChoice] {
+        func choices(_ nodes: [RoomNode], parents: [String]) -> [RoomChoice] {
             nodes.flatMap { node in
                 let path = parents + [node.room.name]
-                let choice = ChannelChoice(id: node.id, path: path.joined(separator: " / "))
+                let choice = RoomChoice(id: node.id, path: path.joined(separator: " / "))
                 return [choice] + choices(node.children ?? [], parents: path)
             }
         }
-        return choices(channels, parents: [])
+        return choices(rooms, parents: [])
     }
 
     private func groupName(_ key: ServerPrivilegeKey) -> String {
@@ -202,7 +202,7 @@ struct PrivilegeKeyManagementView: View {
         } else {
             createdKey = nil
         }
-        for kind in [GroupKind.server, .channel] where result.keys.contains(where: { $0.kind == kind }) {
+        for kind in [GroupKind.server, .room] where result.keys.contains(where: { $0.kind == kind }) {
             let groupList = await target.session.listAssignableGroups(kind: kind, generation: target.generation)
             guard isCurrent() else { return }
             if groupList.error == nil { groups[kind] = groupList.groups }
@@ -228,7 +228,7 @@ struct PrivilegeKeyManagementView: View {
         busy = true
         error = nil
         let result = await target.session.createPrivilegeKey(
-            kind: kind, groupId: groupID, channelId: kind == .channel ? channelID : 0,
+            kind: kind, groupId: groupID, roomId: kind == .room ? roomID : 0,
             description: description, generation: target.generation)
         busy = false
         guard isCurrent() else { return }

@@ -5,12 +5,12 @@ import SwiftUI
 import UIKit
 #endif
 
-struct ChannelNode: Identifiable {
+struct RoomNode: Identifiable {
     let room: Room
-    let children: [ChannelNode]?
+    let children: [RoomNode]?
     var id: UInt64 { room.id }
 
-    static func path(to id: UInt64, in nodes: [ChannelNode]) -> [UInt64]? {
+    static func path(to id: UInt64, in nodes: [RoomNode]) -> [UInt64]? {
         for node in nodes {
             if node.id == id { return [id] }
             if let path = path(to: id, in: node.children ?? []) { return [node.id] + path }
@@ -18,18 +18,18 @@ struct ChannelNode: Identifiable {
         return nil
     }
 
-    static func tree(_ rooms: [Room]) -> [ChannelNode] {
+    static func tree(_ rooms: [Room]) -> [RoomNode] {
         let groups = Dictionary(grouping: rooms, by: \.parent)
         var visited = Set<UInt64>()
-        func children(of parent: UInt64) -> [ChannelNode] {
+        func children(of parent: UInt64) -> [RoomNode] {
             let siblings = (groups[parent] ?? []).sorted { $0.id < $1.id }
             let following = Dictionary(grouping: siblings, by: \.predecessor)
-            var ordered: [ChannelNode] = []
+            var ordered: [RoomNode] = []
             func appendChain(_ first: Room?) {
                 var current = first
                 while let room = current, visited.insert(room.id).inserted {
                     let nested = children(of: room.id)
-                    ordered.append(ChannelNode(room: room, children: nested.isEmpty ? nil : nested))
+                    ordered.append(RoomNode(room: room, children: nested.isEmpty ? nil : nested))
                     current = following[room.id]?.first
                 }
             }
@@ -81,13 +81,13 @@ final class ServerModel: ObservableObject {
     }
     @Published private(set) var identityUID = ""
     @Published private(set) var server = ""
-    @Published private(set) var channelTreeServerKey: String?
-    @Published private(set) var channels: [ChannelNode] = []
+    @Published private(set) var roomTreeServerKey: String?
+    @Published private(set) var rooms: [RoomNode] = []
     @Published private(set) var error: String?
     @Published var invitePrivilegeKeyResult: InvitePrivilegeKeyResult?
     @Published private(set) var active = false
     @Published private(set) var reconnecting = false
-    @Published private(set) var currentChannel: UInt64?
+    @Published private(set) var currentRoomID: UInt64?
     @Published private(set) var joining = false
     @Published var joinError: String?
     @Published private(set) var changingSubscription = false
@@ -122,13 +122,13 @@ final class ServerModel: ObservableObject {
     private var tabSelected = true
     #if os(macOS)
     @Published private(set) var windowTitle = "OpenTS"
-    @Published private(set) var channelGroups: [ListedGroup] = []
+    @Published private(set) var roomGroups: [ListedGroup] = []
     #endif
     private(set) var generation: UInt64 = 0
     let audio = VoiceAudio()
-    private let cues = ChannelSounds()
-    private let channelTreeDefaults: UserDefaults
-    private static let channelExpansionKeyPrefix = "channelTreeExpansion.v1."
+    private let cues = RoomSounds()
+    private let roomTreeDefaults: UserDefaults
+    private static let roomExpansionKeyPrefix = "roomTreeExpansion.v1."
     var fileSession: Session? { session }
     var terminationSession: Session? { session }
     private var session: Session?
@@ -155,8 +155,8 @@ final class ServerModel: ObservableObject {
         return name.isEmpty ? "OpenTS" : name
     }
 
-    init(channelTreeDefaults: UserDefaults = .standard) {
-        self.channelTreeDefaults = channelTreeDefaults
+    init(roomTreeDefaults: UserDefaults = .standard) {
+        self.roomTreeDefaults = roomTreeDefaults
         talkFilterObservation = talkHistory.$filteredSenders.sink { [weak self] senders in
             self?.session?.audio().setFilteredTalkSenders(uids: Array(senders.keys))
         }
@@ -192,15 +192,15 @@ final class ServerModel: ObservableObject {
         reconcilePresence()
     }
 
-    func savedChannelExpansion(for serverKey: String) -> Set<UInt64>? {
-        guard let data = channelTreeDefaults.data(forKey: Self.channelExpansionKeyPrefix + serverKey),
+    func savedRoomExpansion(for serverKey: String) -> Set<UInt64>? {
+        guard let data = roomTreeDefaults.data(forKey: Self.roomExpansionKeyPrefix + serverKey),
               let ids = try? JSONDecoder().decode([UInt64].self, from: data) else { return nil }
         return Set(ids)
     }
 
-    func saveChannelExpansion(_ ids: Set<UInt64>, for serverKey: String) {
+    func saveRoomExpansion(_ ids: Set<UInt64>, for serverKey: String) {
         guard let data = try? JSONEncoder().encode(ids.sorted()) else { return }
-        channelTreeDefaults.set(data, forKey: Self.channelExpansionKeyPrefix + serverKey)
+        roomTreeDefaults.set(data, forKey: Self.roomExpansionKeyPrefix + serverKey)
     }
 
     private var diagnosticConnection: Int?
@@ -263,7 +263,7 @@ final class ServerModel: ObservableObject {
                     if let self, let voice = self.audio.voice,
                        update.audioGeneration != previous?.audioGeneration
                         || (update.reconnecting && previous?.reconnecting != true) {
-                        self.talkHistory.collect(from: voice, server: self.server, serverKey: self.channelTreeServerKey, finish: true)
+                        self.talkHistory.collect(from: voice, server: self.server, serverKey: self.roomTreeServerKey, finish: true)
                     }
                     self?.applySnapshot(update, previous: previous)
                     if update.reconnecting {
@@ -289,13 +289,13 @@ final class ServerModel: ObservableObject {
                             UserDefaults.standard.set(initialNickname, forKey: "lastNickname")
                         }
                         self?.refreshTransmission()
-                        for cue in ChannelSound.changes(from: previous, to: update) { self?.play(cue) }
+                        for cue in RoomSound.changes(from: previous, to: update) { self?.play(cue) }
                     }
                     previous = update
                 }
                 self?.receiveChat(connection.takeChat())
                 if let self, let voice = self.audio.voice {
-                    self.talkHistory.collect(from: voice, server: self.server, serverKey: self.channelTreeServerKey)
+                    self.talkHistory.collect(from: voice, server: self.server, serverKey: self.roomTreeServerKey)
                 }
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.reconcilePresence()
@@ -330,21 +330,21 @@ final class ServerModel: ObservableObject {
         }
     }
 
-    var currentRoom: Room? { currentChannel.flatMap { room($0) } }
+    var currentRoom: Room? { currentRoomID.flatMap { room($0) } }
 
-    func room(_ id: UInt64) -> Room? { channelNode(id)?.room }
+    func room(_ id: UInt64) -> Room? { roomNode(id)?.room }
 
-    func hasSubchannels(_ id: UInt64) -> Bool { channelNode(id)?.children?.isEmpty == false }
+    func hasSubrooms(_ id: UInt64) -> Bool { roomNode(id)?.children?.isEmpty == false }
 
-    private func channelNode(_ id: UInt64) -> ChannelNode? {
-        func lookup(_ nodes: [ChannelNode]) -> ChannelNode? {
+    private func roomNode(_ id: UInt64) -> RoomNode? {
+        func lookup(_ nodes: [RoomNode]) -> RoomNode? {
             for node in nodes {
                 if node.id == id { return node }
                 if let children = node.children, let match = lookup(children) { return match }
             }
             return nil
         }
-        return lookup(channels)
+        return lookup(rooms)
     }
 
     func applySnapshot(_ update: Snapshot, previous: Snapshot?) {
@@ -358,20 +358,20 @@ final class ServerModel: ObservableObject {
         generation = update.audioGeneration
         reconnecting = update.reconnecting
         #if os(macOS)
-        let nextChannelGroups = update.reconnecting ? [] : update.channelGroups
-        if channelGroups != nextChannelGroups { channelGroups = nextChannelGroups }
+        let nextRoomGroups = update.reconnecting ? [] : update.roomGroups
+        if roomGroups != nextRoomGroups { roomGroups = nextRoomGroups }
         #endif
-        // Keep the last confirmed channel tree on screen during the retry window.
+        // Keep the last confirmed room tree on screen during the retry window.
         if !update.reconnecting && !update.server.isEmpty {
             server = update.server
-            if channelTreeServerKey != update.serverKey { channelTreeServerKey = update.serverKey }
+            if roomTreeServerKey != update.serverKey { roomTreeServerKey = update.serverKey }
             identityUID = update.identityUid
             if let key = update.serverKey, !update.identityUid.isEmpty {
                 loadChat(ChatAccount(server: key, identity: update.identityUid))
             }
-            currentChannel = update.currentChannel
+            currentRoomID = update.currentRoom
             if update.rooms != previous?.rooms {
-                channels = ChannelNode.tree(update.rooms)
+                rooms = RoomNode.tree(update.rooms)
             }
         }
         refreshTransmission()
@@ -379,9 +379,9 @@ final class ServerModel: ObservableObject {
 
     private func refreshTransmission() {
         let room = currentRoom
-        audio.updateTransmissionChannel(reconnecting || joining ? nil : currentChannel)
+        audio.updateTransmissionRoom(reconnecting || joining ? nil : currentRoomID)
         let allowed = room?.audioSupported == true && room?.localMemberHasTalkPower == true
-        audio.setChannelAllowsTransmission(!reconnecting && !joining && allowed)
+        audio.setRoomAllowsTransmission(!reconnecting && !joining && allowed)
     }
 
     var confirmedSelfMember: RoomMember? {
@@ -489,14 +489,14 @@ final class ServerModel: ObservableObject {
         presenceError = nil
     }
 
-    func readChannelDescription(_ id: UInt64) async -> String? {
-        let failure = await changeChannel(.readDescription(channel: id), generation: generation)
-        return failure.map { NSLocalizedString($0, comment: "Channel description request error") }
+    func readRoomDescription(_ id: UInt64) async -> String? {
+        let failure = await changeRoom(.readDescription(room: id), generation: generation)
+        return failure.map { NSLocalizedString($0, comment: "Room description request error") }
     }
 
-    func changeChannel(_ change: ChannelChange, generation expected: UInt64) async -> String? {
+    func changeRoom(_ change: RoomChange, generation expected: UInt64) async -> String? {
         guard let session, !reconnecting, generation == expected else { return String(localized: "Connection interrupted") }
-        return await session.changeChannel(change: change, generation: expected)
+        return await session.changeRoom(change: change, generation: expected)
     }
 
     func changeNickname(_ name: String, session target: Session, generation expected: UInt64) async -> String? {
@@ -506,13 +506,13 @@ final class ServerModel: ObservableObject {
         return failure
     }
 
-    func changeChannelSubscription(_ channel: UInt64, subtree: Bool, subscribed: Bool, generation expected: UInt64) {
+    func changeRoomSubscription(_ roomID: UInt64, subtree: Bool, subscribed: Bool, generation expected: UInt64) {
         guard tabSelected, let session = connectedSession, generation == expected,
-              !changingSubscription, room(channel) != nil else { return }
+              !changingSubscription, room(roomID) != nil else { return }
         changingSubscription = true
         subscriptionError = nil
         Task {
-            let failure = await session.changeChannelSubscription(channel: channel, subtree: subtree,
+            let failure = await session.changeRoomSubscription(room: roomID, subtree: subtree,
                                                                   subscribed: subscribed, generation: expected)
             guard self.session === session else { return }
             changingSubscription = false
@@ -522,13 +522,13 @@ final class ServerModel: ObservableObject {
     }
 
     func join(_ room: Room, password: String = "", onJoined: (() -> Void)? = nil) {
-        guard let session, !reconnecting, !joining, currentChannel != room.id else { return }
+        guard let session, !reconnecting, !joining, currentRoomID != room.id else { return }
         let expectedGeneration = generation
         joining = true
         refreshTransmission()
         joinError = nil
         Task {
-            let failure = await session.joinChannel(channel: room.id, password: password)
+            let failure = await session.joinRoom(room: room.id, password: password)
             guard self.session === session else { return }
             joining = false
             refreshTransmission()
@@ -537,7 +537,7 @@ final class ServerModel: ObservableObject {
         }
     }
 
-    private func play(_ cue: ChannelSound) {
+    private func play(_ cue: RoomSound) {
         guard audio.output else { return }
         #if os(macOS)
         cues.play(cue, outputDeviceUID: audio.devices.actual[.output]?.uid)
@@ -566,8 +566,8 @@ final class ServerModel: ObservableObject {
             if current {
                 for line in lines {
                     switch line.scope {
-                    case .channel(let id):
-                        names[.channel(id: id)] = room(id)?.name
+                    case .room(let id):
+                        names[.room(id: id)] = room(id)?.name
                     case .direct(_, let uid) where line.outgoing:
                         names[.direct(uid: uid)] = chatMember(uid)?.name
                     default: break
@@ -584,22 +584,22 @@ final class ServerModel: ObservableObject {
     }
 
     private func chatMember(_ uid: String) -> RoomMember? {
-        func lookup(_ nodes: [ChannelNode]) -> RoomMember? {
+        func lookup(_ nodes: [RoomNode]) -> RoomMember? {
             for node in nodes {
                 if let member = node.room.memberDetails.first(where: { $0.uid == uid && !$0.isSelf }) { return member }
                 if let children = node.children, let member = lookup(children) { return member }
             }
             return nil
         }
-        return lookup(channels)
+        return lookup(rooms)
     }
 
     private func chatTarget(_ conversation: ChatConversation) -> ChatScope? {
         switch conversation {
         case .server:
             return .server
-        case .channel(let id):
-            return id == currentChannel ? .channel(id: id) : nil
+        case .room(let id):
+            return id == currentRoomID ? .room(id: id) : nil
         case .direct(let uid):
             return chatMember(uid).map { .direct(clientId: $0.clientId, uid: uid) }
         }
@@ -616,7 +616,7 @@ final class ServerModel: ObservableObject {
         guard chatAccount == account, (chat[conversation].draft ?? "") != text else { return }
         chatHistory.update(account) { state in
             state.setDraft(text, for: conversation)
-            if case .channel(let id) = conversation, let room = room(id) { state.name(conversation, room.name) }
+            if case .room(let id) = conversation, let room = room(id) { state.name(conversation, room.name) }
         }
     }
 
@@ -673,7 +673,7 @@ final class ServerModel: ObservableObject {
 
     func acknowledgeHostMessage(_ prompt: HostMessagePrompt, ignore: Bool) {
         guard hostMessagePrompt == prompt, generation == prompt.generation,
-              !reconnecting, channelTreeServerKey == prompt.serverKey else { return }
+              !reconnecting, roomTreeServerKey == prompt.serverKey else { return }
         if ignore { HostMessagePreferences.ignore(prompt) }
         hostMessagePrompt = nil
     }
@@ -687,7 +687,7 @@ final class ServerModel: ObservableObject {
         if let session {
             receiveChat(session.takeChat(), notify: false)
         }
-        if let voice = audio.voice { talkHistory.collect(from: voice, server: server, serverKey: channelTreeServerKey, finish: true) }
+        if let voice = audio.voice { talkHistory.collect(from: voice, server: server, serverKey: roomTreeServerKey, finish: true) }
         chatAccount = nil
         chatObservation = nil
         chatReading = nil
@@ -701,7 +701,7 @@ final class ServerModel: ObservableObject {
         invitePrivilegeKeyResult = nil
         #if os(macOS)
         updateWindowTitle("OpenTS")
-        channelGroups = []
+        roomGroups = []
         #endif
         if !server.isEmpty && !reconnecting { play(.disconnected) }
         audio.disconnect()
@@ -709,7 +709,7 @@ final class ServerModel: ObservableObject {
         joinError = nil
         changingSubscription = false
         subscriptionError = nil
-        currentChannel = nil
+        currentRoomID = nil
         observer?.cancel()
         observer = nil
         session?.disconnect()
@@ -717,8 +717,8 @@ final class ServerModel: ObservableObject {
         active = false
         reconnecting = false
         server = ""
-        channelTreeServerKey = nil
-        channels = []
+        roomTreeServerKey = nil
+        rooms = []
     }
 }
 
@@ -727,13 +727,13 @@ extension JoinFailure {
         switch self {
         case .permissionDenied(let permission):
             if let permission {
-                return String(localized: "Your identity lacks permission to join this channel (permission ID: \(String(permission))).")
+                return String(localized: "Your identity lacks permission to join this room (permission ID: \(String(permission))).")
             }
-            return String(localized: "Your identity lacks permission to join this channel.")
+            return String(localized: "Your identity lacks permission to join this room.")
         case .serverRejected(let code, let reason):
-            return String(localized: "The server declined the channel change: \(reason) (error code: \(String(code))).")
+            return String(localized: "The server declined the room change: \(reason) (error code: \(String(code))).")
         case .other(let message):
-            return NSLocalizedString(message, comment: "Channel error")
+            return NSLocalizedString(message, comment: "Room error")
         }
     }
 }
@@ -755,9 +755,9 @@ extension SubscriptionFailure {
         case .busy:
             return String(localized: "A subscription change is already in progress.")
         case .unavailable:
-            return String(localized: "This channel is no longer available.")
+            return String(localized: "This room is no longer available.")
         case .other(let message):
-            return NSLocalizedString(message, comment: "Channel subscription error")
+            return NSLocalizedString(message, comment: "Room subscription error")
         }
     }
 }

@@ -6,13 +6,13 @@ import OSLog
 
 enum ChatConversation: Codable, Hashable {
     case server
-    case channel(id: UInt64)
+    case room(id: UInt64)
     case direct(uid: String)
 
     init(_ scope: ChatScope) {
         switch scope {
         case .server: self = .server
-        case .channel(let id): self = .channel(id: id)
+        case .room(let id): self = .room(id: id)
         case .direct(_, let uid): self = .direct(uid: uid)
         }
     }

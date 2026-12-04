@@ -59,8 +59,8 @@ struct AvatarControls: View {
         Task {
             defer { updating = false }
             do {
-                let job = session.channelFileJobForGeneration(channel: 0, password: "", generation: generation)
-                let result: ChannelFileResult
+                let job = session.roomFileJobForGeneration(room: 0, password: "", generation: generation)
+                let result: RoomFileResult
                 let revision: String
                 if let source {
                     let access = source.startAccessingSecurityScopedResource()

@@ -1,7 +1,7 @@
 import AVFoundation
 
 @main
-struct ChannelCaptureCheck {
+struct RoomCaptureCheck {
     static func main() {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
         let converter = AVAudioConverter(from: format, to: format)!
@@ -36,6 +36,6 @@ struct ChannelCaptureCheck {
         precondition(feed(480, left: 0, right: 0.5, epoch: 3).isEmpty)
         precondition(feed(960, left: 0, right: 0, epoch: 5).isEmpty)
         precondition(!gate.reading.active && gate.reading.level == -90)
-        print("Stereo capture, partial frames and voice activation across channel changes passed")
+        print("Stereo capture, partial frames and voice activation across room changes passed")
     }
 }

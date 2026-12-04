@@ -6,7 +6,7 @@ use tsclientlib::{events::Event, ClientId, MessageTarget};
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum ChatScope {
     Server,
-    Channel { id: u64 },
+    Room { id: u64 },
     Direct { client_id: u16, uid: String },
 }
 
@@ -18,12 +18,12 @@ impl ChatScope {
     ) -> Result<MessageTarget, String> {
         match self {
             Self::Server => Ok(MessageTarget::Server),
-            Self::Channel { id } if current == Some(*id) => Ok(MessageTarget::Channel),
+            Self::Room { id } if current == Some(*id) => Ok(MessageTarget::Channel),
             Self::Direct { client_id, uid } if same_peer(uid, peer_uid) => {
                 Ok(MessageTarget::Client(ClientId(*client_id)))
             }
             Self::Direct { .. } => Err("The recipient is no longer available.".into()),
-            Self::Channel { .. } => Err("Your current channel has changed.".into()),
+            Self::Room { .. } => Err("Your current room has changed.".into()),
         }
     }
 }
@@ -61,7 +61,7 @@ impl SendTarget {
     pub(crate) fn resolve(
         &self,
         own: ClientId,
-        current_channel: u64,
+        current_room: u64,
         peer_uid: impl Fn(ClientId) -> Option<String>,
     ) -> Result<MessageTarget, String> {
         match self {
@@ -70,7 +70,7 @@ impl SendTarget {
                     ChatScope::Direct { client_id, .. } => peer_uid(ClientId(*client_id)),
                     _ => None,
                 };
-                scope.target(Some(current_channel), uid.as_deref())
+                scope.target(Some(current_room), uid.as_deref())
             }
             Self::Poke { client_id, uid } => {
                 let id = ClientId(*client_id);
@@ -163,7 +163,7 @@ impl Inbox {
         &mut self,
         events: Vec<Event>,
         own: ClientId,
-        channel: Option<u64>,
+        room: Option<u64>,
         peer_uid: impl Fn(ClientId) -> Option<String>,
     ) {
         for event in events {
@@ -183,7 +183,7 @@ impl Inbox {
                         .map(|uid| uid.to_string())
                         .or_else(|| peer_uid(invoker.id))
                 };
-                let scope = match (target, channel) {
+                let scope = match (target, room) {
                     (MessageTarget::Poke(_), _) => {
                         let sender_uid = sender_uid();
                         if sender_uid
@@ -203,7 +203,7 @@ impl Inbox {
                         continue;
                     }
                     (MessageTarget::Server, _) => ChatScope::Server,
-                    (MessageTarget::Channel, Some(id)) => ChatScope::Channel { id },
+                    (MessageTarget::Channel, Some(id)) => ChatScope::Room { id },
                     (MessageTarget::Client(to), _) if to == own => {
                         let Some(uid) = sender_uid() else {
                             continue;
@@ -297,12 +297,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 ChatScope::Server,
-                ChatScope::Channel { id: 42 },
+                ChatScope::Room { id: 42 },
                 ChatScope::Direct {
                     client_id: 2,
                     uid: "peer".into()
                 },
-                ChatScope::Channel { id: 7 }
+                ChatScope::Room { id: 7 }
             ]
         );
         assert_eq!(lines[2].text, "测试 text");
@@ -380,7 +380,7 @@ mod tests {
         );
         assert!(matches!(&lines[0].scope, ChatScope::Direct { uid, .. } if uid == &blocked));
         assert!(matches!(&lines[1].scope, ChatScope::Direct { uid, .. } if uid == &other));
-        assert_eq!(lines[2].scope, ChatScope::Channel { id: 7 });
+        assert_eq!(lines[2].scope, ChatScope::Room { id: 7 });
         let pokes = inbox.drain_pokes(0);
         assert_eq!(
             pokes
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn send_confirmed_or_rejected_by_mock_server() {
-        let scope = ChatScope::Channel { id: 42 };
+        let scope = ChatScope::Room { id: 42 };
         assert!(scope.target(Some(7), None).is_err());
         assert!(matches!(
             scope.target(Some(42), None),

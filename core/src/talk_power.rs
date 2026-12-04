@@ -37,14 +37,14 @@ pub enum TalkPowerFailure {
     NotConfirmed,
     Interrupted,
     Busy,
-    ChannelChanged,
+    RoomChanged,
     MemberUnavailable,
     Other { message: String },
 }
 
 pub(crate) struct Request {
     pub(crate) change: TalkPowerChange,
-    pub(crate) channel: u64,
+    pub(crate) room: u64,
     pub(crate) generation: u64,
     pub(crate) reply: oneshot::Sender<Option<TalkPowerFailure>>,
 }
@@ -55,8 +55,8 @@ impl Request {
             .clients
             .get(&book.own_client)
             .ok_or(TalkPowerFailure::Interrupted)?;
-        if me.channel.0 != self.channel && !matches!(&self.change, TalkPowerChange::Avatar { .. }) {
-            return Err(TalkPowerFailure::ChannelChanged);
+        if me.channel.0 != self.room && !matches!(&self.change, TalkPowerChange::Avatar { .. }) {
+            return Err(TalkPowerFailure::RoomChanged);
         }
         match &self.change {
             TalkPowerChange::Request { .. } | TalkPowerChange::Recording { .. } | TalkPowerChange::Avatar { .. } => Ok(me),

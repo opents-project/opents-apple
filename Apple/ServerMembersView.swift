@@ -23,13 +23,13 @@ struct ServerMembersView: View {
 
     private var visibleOnlineIDs: Set<UInt64> {
         var ids: Set<UInt64> = []
-        func collect(_ nodes: [ChannelNode]) {
+        func collect(_ nodes: [RoomNode]) {
             for node in nodes {
                 ids.formUnion(node.room.memberDetails.map(\.databaseId))
                 collect(node.children ?? [])
             }
         }
-        collect(model.channels)
+        collect(model.rooms)
         return ids
     }
 

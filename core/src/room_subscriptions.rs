@@ -19,7 +19,7 @@ pub enum SubscriptionFailure {
 }
 
 pub(crate) struct Request {
-    pub(crate) channel: u64,
+    pub(crate) room: u64,
     pub(crate) subtree: bool,
     pub(crate) subscribed: bool,
     pub(crate) generation: u64,
@@ -68,7 +68,7 @@ impl Request {
         let book = con
             .get_state()
             .map_err(|_| SubscriptionFailure::Interrupted)?;
-        let root = ChannelId(self.channel);
+        let root = ChannelId(self.room);
         if !book.channels.contains_key(&root) {
             return Err(SubscriptionFailure::Unavailable);
         }
@@ -77,15 +77,15 @@ impl Request {
                 root,
                 book.channels
                     .values()
-                    .map(|channel| (channel.parent, channel.id)),
+                    .map(|room| (room.parent, room.id)),
             )
         } else {
             vec![root]
         };
-        // TS3 always shows members of the current channel. In particular, do not
-        // unsubscribe it when the user acts on an ancestor channel.
+        // TS3 always shows members of the current room. In particular, do not
+        // unsubscribe it when the user acts on an ancestor room.
         if !self.subscribed {
-            let current = current_channel(book);
+            let current = current_room(book);
             targets.retain(|id| Some(*id) != current);
         }
         let changes = targets
@@ -121,7 +121,7 @@ impl Pending {
         policy: &mut Policy,
         failure: Option<SubscriptionFailure>,
     ) {
-        // A batch may affect some channels even if another target was rejected.
+        // A batch may affect some rooms even if another target was rejected.
         // Record only states received from the server and keep the tree authoritative.
         if !matches!(failure, Some(SubscriptionFailure::Interrupted)) {
             if let Ok(book) = con.get_state() {
@@ -135,7 +135,7 @@ impl Pending {
 #[derive(Default)]
 pub(crate) struct Policy {
     server_key: Option<String>,
-    // New channels continue to follow the server-wide default subscription.
+    // New rooms continue to follow the server-wide default subscription.
     excluded: HashSet<ChannelId>,
     current: Option<ChannelId>,
     subscribe_on_leave: Option<ChannelId>,
@@ -152,7 +152,7 @@ impl Policy {
             self.excluded.clear();
         }
         let book = con.get_state()?;
-        self.current = current_channel(book);
+        self.current = current_room(book);
         self.subscribe_on_leave = None;
         self.excluded.retain(|id| book.channels.contains_key(id));
         let default_subscription = book.server.set_subscribed(true);
@@ -172,15 +172,15 @@ impl Policy {
     pub(crate) fn observe(&mut self, con: &mut Connection, events: &[Event]) {
         for event in events {
             if let Event::PropertyRemoved {
-                id: PropertyId::Channel(channel),
+                id: PropertyId::Channel(room),
                 ..
             } = event
             {
-                self.excluded.remove(channel);
+                self.excluded.remove(room);
             }
         }
         let Ok(book) = con.get_state() else { return };
-        let current = current_channel(book);
+        let current = current_room(book);
         if current == self.current {
             return;
         }
@@ -202,8 +202,8 @@ impl Policy {
             .filter(|&id| matches_subscription(book, id, subscribed))
         {
             if subscribed {
-                if self.excluded.remove(&id) && current_channel(book) == Some(id) {
-                    // The current channel is implicitly visible. Apply the explicit
+                if self.excluded.remove(&id) && current_room(book) == Some(id) {
+                    // The current room is implicitly visible. Apply the explicit
                     // resubscribe once TS3's membership no longer supplies visibility.
                     self.subscribe_on_leave = Some(id);
                 }
@@ -214,15 +214,15 @@ impl Policy {
     }
 }
 
-pub(crate) fn current_channel(book: &data::Connection) -> Option<ChannelId> {
+pub(crate) fn current_room(book: &data::Connection) -> Option<ChannelId> {
     book.clients
         .get(&book.own_client)
         .map(|client| client.channel)
 }
 
 fn matches_subscription(book: &data::Connection, id: ChannelId, subscribed: bool) -> bool {
-    book.channels.get(&id).is_some_and(|channel| {
-        (channel.subscribed || current_channel(book) == Some(id)) == subscribed
+    book.channels.get(&id).is_some_and(|room| {
+        (room.subscribed || current_room(book) == Some(id)) == subscribed
     })
 }
 
@@ -232,14 +232,14 @@ fn command(ids: &[ChannelId], subscribed: bool) -> OutCommand {
             &mut ids
                 .iter()
                 .copied()
-                .map(|channel_id| c2s::OutChannelSubscribePart { channel_id }),
+                .map(|room_id| c2s::OutChannelSubscribePart { channel_id: room_id }),
         )
     } else {
         c2s::OutChannelUnsubscribeMessage::new(
             &mut ids
                 .iter()
                 .copied()
-                .map(|channel_id| c2s::OutChannelUnsubscribePart { channel_id }),
+                .map(|room_id| c2s::OutChannelUnsubscribePart { channel_id: room_id }),
         )
     }
 }
@@ -249,8 +249,8 @@ fn subtree(
     edges: impl IntoIterator<Item = (ChannelId, ChannelId)>,
 ) -> Vec<ChannelId> {
     let mut children: HashMap<ChannelId, Vec<ChannelId>> = HashMap::new();
-    for (parent, channel) in edges {
-        children.entry(parent).or_default().push(channel);
+    for (parent, room) in edges {
+        children.entry(parent).or_default().push(room);
     }
     let mut targets = vec![root];
     let mut visited = HashSet::from([root]);

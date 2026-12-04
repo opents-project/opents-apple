@@ -136,7 +136,7 @@ struct VoiceControls: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var audio: VoiceAudio
     let compact: Bool
-    let revealChannel: () -> Void
+    let revealRoom: () -> Void
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
@@ -156,8 +156,8 @@ struct VoiceControls: View {
         if audio.audioInterrupted { return "Audio interrupted." }
         #endif
         if model.reconnecting { return short ? "Reconnecting…" : "Reconnecting · talk unavailable" }
-        if model.joining { return "Switching channel…" }
-        guard let room = model.currentRoom else { return "No current channel" }
+        if model.joining { return "Switching room…" }
+        guard let room = model.currentRoom else { return "No current room" }
         if !room.audioSupported { return short ? "Unsupported codec" : "Audio unavailable for this codec" }
         if !room.localMemberHasTalkPower { return "Talk power required" }
         if audio.voice == nil { return "Audio unavailable" }
@@ -196,18 +196,18 @@ struct VoiceControls: View {
                 audio.stopRecording()
             }
         }
-        .onChange(of: audio.channelTalking) { _, talking in if !talking { releaseAccessibleTalk() } }
+        .onChange(of: audio.roomTalking) { _, talking in if !talking { releaseAccessibleTalk() } }
         .onChange(of: audio.captureMode) { _, _ in accessibleHolding = false }
         .onChange(of: reason != nil) { _, unavailable in if unavailable { releaseAccessibleTalk() } }
-        .onChange(of: model.currentChannel) { _, _ in releaseAccessibleTalk() }
+        .onChange(of: model.currentRoomID) { _, _ in releaseAccessibleTalk() }
         .sheet(isPresented: $showingDiagnostics) { VoiceDiagnosticsView(audio: audio) }
         .sheet(isPresented: $showingAudioSettings) {
             MicrophoneTestView(settingsAudio: audio, showsAudioSettings: true)
         }
         .sheet(isPresented: $showingRecording) {
             VoiceRecordingView(audio: audio) {
-                guard let session = model.connectedSession, let channel = model.currentChannel else { return }
-                audio.startRecording(session: session, generation: model.generation, channel: channel)
+                guard let session = model.connectedSession, let room = model.currentRoomID else { return }
+                audio.startRecording(session: session, generation: model.generation, room: room)
             }
         }
         .popover(isPresented: $showingThreshold) {
@@ -265,32 +265,32 @@ struct VoiceControls: View {
         }
     }
 
-    private var currentChannelName: String { model.currentRoom?.name ?? model.server }
+    private var currentRoomName: String { model.currentRoom?.name ?? model.server }
 
-    private var showsAwayOnChannel: Bool {
+    private var showsAwayOnRoom: Bool {
         audio.manuallyAway || (model.connectedSession != nil && model.confirmedSelfMember?.awayMessage != nil)
     }
 
-    private var currentChannelIcon: String { showsAwayOnChannel ? "moon.fill" : "person.wave.2" }
+    private var currentRoomIcon: String { showsAwayOnRoom ? "moon.fill" : "person.wave.2" }
 
-    private var currentChannelAccessibilityLabel: Text {
-        if showsAwayOnChannel { Text("\(currentChannelName), Away") }
-        else { Text(verbatim: currentChannelName) }
+    private var currentRoomAccessibilityLabel: Text {
+        if showsAwayOnRoom { Text("\(currentRoomName), Away") }
+        else { Text(verbatim: currentRoomName) }
     }
 
-    private var channelStatus: some View {
-        Button(action: revealChannel) {
+    private var roomStatus: some View {
+        Button(action: revealRoom) {
             Label {
-                Text(verbatim: currentChannelName)
+                Text(verbatim: currentRoomName)
             } icon: {
-                Image(systemName: currentChannelIcon)
+                Image(systemName: currentRoomIcon)
             }
             .font(.headline)
             .lineLimit(1)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(currentChannelAccessibilityLabel)
-        .accessibilityHint("Show current channel")
+        .accessibilityLabel(currentRoomAccessibilityLabel)
+        .accessibilityHint("Show current room")
     }
 
     #if os(macOS)
@@ -305,7 +305,7 @@ struct VoiceControls: View {
 
     private var fullControls: some View {
         HStack {
-            channelStatus
+            roomStatus
             audioControls.fixedSize(horizontal: true, vertical: false)
             availabilityStatus.layoutPriority(-1)
             Spacer(minLength: 4)
@@ -321,9 +321,9 @@ struct VoiceControls: View {
             CompactVoiceControlsLayout(expandsTalk: expandsMobileTalk) {
                 HStack(spacing: 0) {
                     if compact {
-                        channelRevealButton
+                        roomRevealButton
                     } else {
-                        channelStatus.frame(maxWidth: 160)
+                        roomStatus.frame(maxWidth: 160)
                     }
                     audioControls
                 }
@@ -339,13 +339,13 @@ struct VoiceControls: View {
         }
     }
 
-    private var channelRevealButton: some View {
-        Button(action: revealChannel) {
-            VoiceControlIcon(title: currentChannelAccessibilityLabel, symbol: currentChannelIcon)
+    private var roomRevealButton: some View {
+        Button(action: revealRoom) {
+            VoiceControlIcon(title: currentRoomAccessibilityLabel, symbol: currentRoomIcon)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(currentChannelAccessibilityLabel)
-        .accessibilityHint("Show current channel")
+        .accessibilityLabel(currentRoomAccessibilityLabel)
+        .accessibilityHint("Show current room")
     }
     #endif
 
@@ -416,16 +416,16 @@ struct VoiceControls: View {
             #else
             let idleTalkLabel = compactTalkStatus ?? "Hold to Talk"
             #endif
-            TimelineView(.animation(minimumInterval: 0.15, paused: !audio.channelTalking)) { _ in
-                let transmitting = audio.channelTalking && audio.voice?.isLocallySpeaking() == true
+            TimelineView(.animation(minimumInterval: 0.15, paused: !audio.roomTalking)) { _ in
+                let transmitting = audio.roomTalking && audio.voice?.isLocallySpeaking() == true
                 talkLabel(accessibleHolding ? "Stop transmitting" : transmitting ? "Talking…" :
-                          audio.channelTalking ? "Ready to speak" : idleTalkLabel, expanding: true)
+                          audio.roomTalking ? "Ready to speak" : idleTalkLabel, expanding: true)
                     .foregroundStyle(available ? Color.white : Color.secondary)
                     .background(transmitting ? AnyShapeStyle(.green) : available ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
             }
                 .contentShape(Capsule())
                 .overlay {
-                    if audio.channelTalking { Capsule().strokeBorder(.primary.opacity(0.4), lineWidth: 2) }
+                    if audio.roomTalking { Capsule().strokeBorder(.primary.opacity(0.4), lineWidth: 2) }
                 }
                 .gesture(DragGesture(minimumDistance: 0)
                     .updating($holding) { _, pressed, _ in pressed = true })

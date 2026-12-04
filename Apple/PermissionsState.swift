@@ -34,7 +34,7 @@ enum PermissionSample: CaseIterable {
     var state: PermissionsState {
         let groups = [
             ListedGroup(kind: .server, id: 6, name: "Example Members", iconId: 0),
-            ListedGroup(kind: .channel, id: 6, name: "Example Guests", iconId: 0)
+            ListedGroup(kind: .room, id: 6, name: "Example Guests", iconId: 0)
         ]
         switch self {
         case .populated:
@@ -43,14 +43,14 @@ enum PermissionSample: CaseIterable {
                 PermissionAssignment(source: .client(clientDbId: 12), value: 40, negated: false, skip: true, setsEffectiveValue: true)
             ]
             return PermissionsState(groups: .loaded(groups), overview: .loaded(PermissionOverview(
-                clientDbId: 12, channelId: 3, permissions: [
+                clientDbId: 12, roomId: 3, permissions: [
                     EffectivePermission(id: 401, name: "example_power", effectiveValue: 40, assignments: assignments),
                     EffectivePermission(id: 402, name: nil, effectiveValue: nil, assignments: [
-                        PermissionAssignment(source: .channelGroup(channelId: 3, groupId: 6), value: -1, negated: true, skip: false, setsEffectiveValue: false)
+                        PermissionAssignment(source: .roomGroup(roomId: 3, groupId: 6), value: -1, negated: true, skip: false, setsEffectiveValue: false)
                     ])
                 ])))
         case .empty:
-            return PermissionsState(groups: .loaded([]), overview: .loaded(PermissionOverview(clientDbId: 12, channelId: 3, permissions: [])))
+            return PermissionsState(groups: .loaded([]), overview: .loaded(PermissionOverview(clientDbId: 12, roomId: 3, permissions: [])))
         case .denied:
             return PermissionsState(groups: .loaded(groups), overview: .denied(permissionID: 401))
         case .failed:

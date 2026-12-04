@@ -8,7 +8,7 @@ struct PermissionsView: View {
             Section("Groups") { Text(error).foregroundStyle(.secondary) }
         } else {
             groupSection("Server groups", kind: .server)
-            groupSection("Channel groups", kind: .channel)
+            groupSection("Room groups", kind: .room)
         }
         PermissionOverviewSection(state: state.overview)
     }
@@ -35,7 +35,7 @@ private struct PermissionOverviewSection: View {
                 Text(error).foregroundStyle(.secondary)
             } else if case let .loaded(overview) = state {
                 LabeledContent("Client database ID", value: String(overview.clientDbId))
-                LabeledContent("Channel ID", value: String(overview.channelId))
+                LabeledContent("Room ID", value: String(overview.roomId))
                 if overview.permissions.isEmpty {
                     Text("No permissions returned.").foregroundStyle(.secondary)
                 } else {
@@ -90,9 +90,9 @@ private struct PermissionOverviewSection: View {
         switch value {
         case .serverGroup(let id): Text("Server group #\(String(id))")
         case .client(let id): Text("Client #\(String(id))")
-        case .channel(let id): Text("Channel #\(String(id))")
-        case .channelGroup(let channel, let group): Text("Channel #\(String(channel)), group #\(String(group))")
-        case .channelClient(let channel, let client): Text("Channel #\(String(channel)), client #\(String(client))")
+        case .room(let id): Text("Room #\(String(id))")
+        case .roomGroup(let room, let group): Text("Room #\(String(room)), group #\(String(group))")
+        case .roomClient(let room, let client): Text("Room #\(String(room)), client #\(String(client))")
         }
     }
 }
@@ -114,7 +114,7 @@ struct MemberPermissionsView: View {
                 if let member {
                     Section {
                         LabeledContent("Member", value: member.member.name)
-                        LabeledContent("Channel", value: member.room.name)
+                        LabeledContent("Room", value: member.room.name)
                     }
                     if let result {
                         PermissionOverviewSection(state: result, search: search)
@@ -159,7 +159,7 @@ struct MemberPermissionsView: View {
         }
         let response = await target.session.memberPermissionOverview(
             clientId: target.member.clientID, databaseId: target.member.databaseID,
-            channel: target.channel, generation: target.member.generation
+            room: target.room, generation: target.member.generation
         )
         guard !Task.isCancelled else { return }
         guard target.liveMember(in: model) != nil else {

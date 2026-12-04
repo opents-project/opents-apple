@@ -4,7 +4,7 @@ import AppKit
 #endif
 
 enum SidebarSelection: Hashable {
-    case channel(UInt64)
+    case room(UInt64)
     case member(MemberSelection)
 }
 
@@ -24,7 +24,7 @@ struct MemberSelection: Hashable, Identifiable {
         member.clientId == clientID && member.databaseId == databaseID
     }
 
-    func find(in nodes: [ChannelNode]) -> (member: RoomMember, room: Room)? {
+    func find(in nodes: [RoomNode]) -> (member: RoomMember, room: Room)? {
         for node in nodes {
             if let member = node.room.memberDetails.first(where: matches) { return (member, node.room) }
             if let children = node.children, let match = find(in: children) { return match }
@@ -58,7 +58,7 @@ final class MemberDragTargets {
 
     fileprivate func destination(at point: NSPoint, in window: NSWindow, excluding source: UInt64) -> MemberDropSurface.Surface? {
         rows.allObjects.first { row in
-            row.channel != source && row.window === window && !row.isHiddenOrHasHiddenAncestor
+            row.room != source && row.window === window && !row.isHiddenOrHasHiddenAncestor
                 && row.visibleRect.contains(row.convert(point, from: nil))
         }
     }
@@ -66,7 +66,7 @@ final class MemberDragTargets {
 
 private struct MemberDragSurface: NSViewRepresentable {
     let member: MemberSelection
-    let channel: UInt64
+    let room: UInt64
     let scope: MemberDragScope
     let select: () -> Void
 
@@ -116,7 +116,7 @@ private struct MemberDragSurface: NSViewRepresentable {
                 // The release point is authoritative even if AppKit coalesced drag events.
                 guard let target = destination(for: event, press: press, in: window) else { return }
                 let interaction = press.interaction
-                interaction.scope.move(interaction.member, interaction.channel, target.channel)
+                interaction.scope.move(interaction.member, interaction.room, target.room)
             } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
                 press.interaction.select()
             }
@@ -141,13 +141,13 @@ private struct MemberDragSurface: NSViewRepresentable {
 
         private func destination(for event: NSEvent, press: Press, in window: NSWindow) -> MemberDropSurface.Surface? {
             let interaction = press.interaction
-            return interaction.scope.targets.destination(at: event.locationInWindow, in: window, excluding: interaction.channel)
+            return interaction.scope.targets.destination(at: event.locationInWindow, in: window, excluding: interaction.room)
         }
     }
 }
 
 private struct MemberDropSurface: NSViewRepresentable {
-    let channel: UInt64
+    let room: UInt64
     let targets: MemberDragTargets
 
     func makeNSView(context: Context) -> Surface {
@@ -158,7 +158,7 @@ private struct MemberDropSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ view: Surface, context: Context) {
-        view.channel = channel
+        view.room = room
         if view.targets !== targets {
             view.targets?.rows.remove(view)
             view.targets = targets
@@ -167,10 +167,10 @@ private struct MemberDropSurface: NSViewRepresentable {
     }
 
     final class Surface: NSView {
-        var channel: UInt64 = 0
+        var room: UInt64 = 0
         weak var targets: MemberDragTargets?
 
-        // Leave ordinary clicks and context menus with the channel row.
+        // Leave ordinary clicks and context menus with the room row.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func highlight(_ active: Bool) {
@@ -180,15 +180,15 @@ private struct MemberDropSurface: NSViewRepresentable {
 }
 #endif
 
-struct MemberChannelDrop: ViewModifier {
+struct MemberRoomDrop: ViewModifier {
     let scope: MemberDragScope?
-    let channel: UInt64
+    let room: UInt64
 
     func body(content: Content) -> some View {
         #if os(macOS)
         if let scope {
             content.overlay {
-                MemberDropSurface(channel: channel, targets: scope.targets)
+                MemberDropSurface(room: room, targets: scope.targets)
                     .accessibilityHidden(true)
             }
         } else {
@@ -206,7 +206,7 @@ struct MemberPlaybackList: View {
     @ObservedObject private var contacts = LocalContacts.shared
     let generation: UInt64
     @Binding var selection: SidebarSelection?
-    let channel: UInt64
+    let room: UInt64
     let memberDragScope: MemberDragScope?
 
     var body: some View {
@@ -214,7 +214,7 @@ struct MemberPlaybackList: View {
             let target = MemberSelection(member, generation: generation)
             let contact = member.isSelf ? nil : member.uid.flatMap { contacts.entries[$0]?.kind }
             MemberRow(member: member, audio: audio, contact: contact, selection: target,
-                      channel: channel, dragScope: memberDragScope) {
+                      room: room, dragScope: memberDragScope) {
                 selection = .member(target)
             }
             .tag(SidebarSelection.member(target))
@@ -227,7 +227,7 @@ private struct MemberRow: View {
     @ObservedObject var audio: VoiceAudio
     let contact: LocalContactKind?
     let selection: MemberSelection
-    let channel: UInt64
+    let room: UInt64
     let dragScope: MemberDragScope?
     let select: () -> Void
     #if os(macOS)
@@ -271,10 +271,10 @@ private struct MemberRow: View {
             .font(.system(size: 14, weight: .medium))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(speaking ? Color.green : Color.secondary)
-            .frame(width: ChannelTreeRowLayout.iconWidth, height: ChannelTreeRowLayout.iconWidth)
+            .frame(width: RoomTreeRowLayout.iconWidth, height: RoomTreeRowLayout.iconWidth)
             .accessibilityLabel(Text(label ?? ""))
             .accessibilityHidden(label == nil)
-        return HStack(spacing: ChannelTreeRowLayout.iconSpacing) {
+        return HStack(spacing: RoomTreeRowLayout.iconSpacing) {
             if let awayReason, !awayReason.isEmpty {
                 statusIcon
                     .help(Text(verbatim: awayReason))
@@ -327,8 +327,8 @@ private struct MemberRow: View {
             if !serverGroups.isEmpty {
                 MemberGroupBadge(groups: serverGroups, scope: "Server groups", letter: "S", color: .blue)
             }
-            if let channelGroup = member.channelGroup, channelGroup.iconId != 0 {
-                MemberGroupBadge(groups: [channelGroup], scope: "Channel group", letter: "C", color: .purple)
+            if let roomGroup = member.roomGroup, roomGroup.iconId != 0 {
+                MemberGroupBadge(groups: [roomGroup], scope: "Room group", letter: "C", color: .purple)
             }
             if let request = member.talkPowerRequest {
                 Label("Talk Power Requested", systemImage: "hand.raised.fill")
@@ -370,7 +370,7 @@ private struct MemberRow: View {
             #if os(macOS)
             .overlay {
                 if let dragScope, selection.databaseID != 0, !member.isSelf {
-                    MemberDragSurface(member: selection, channel: channel, scope: dragScope, select: select)
+                    MemberDragSurface(member: selection, room: room, scope: dragScope, select: select)
                         .accessibilityHidden(true)
                 }
             }
@@ -534,7 +534,7 @@ struct MemberPlaybackSettings: View {
 
 struct ServerMemberDetails<Actions: View>: View {
     let member: RoomMember
-    let channel: String
+    let room: String
     let inheritedGroupSource: String?
     var avatarControls: AvatarControls? = nil
     @ViewBuilder let actions: () -> Actions
@@ -563,7 +563,7 @@ struct ServerMemberDetails<Actions: View>: View {
             #endif
             Section("Groups") {
                 LabeledContent("Server groups") { groupBadges(member.serverGroups) }
-                LabeledContent("Channel group") { groupBadges(member.channelGroup.map { [$0] } ?? []) }
+                LabeledContent("Room group") { groupBadges(member.roomGroup.map { [$0] } ?? []) }
                 if let inheritedGroupSource {
                     LabeledContent("Inherited from", value: inheritedGroupSource)
                 }
@@ -573,7 +573,7 @@ struct ServerMemberDetails<Actions: View>: View {
     }
 
     @ViewBuilder private var memberFields: some View {
-        LabeledContent("Channel", value: channel)
+        LabeledContent("Room", value: room)
         if member.isRecording {
             Label("Recording", systemImage: "record.circle.fill").foregroundStyle(.red)
         }

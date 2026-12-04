@@ -1,6 +1,6 @@
 // Run ignored cases explicitly against an authorized server.
 use opents_core::{
-    generate_identity, ChannelCapacity, ChannelChange, ChannelLifetime, JoinFailure, ManagedCodec,
+    generate_identity, RoomCapacity, RoomChange, RoomLifetime, JoinFailure, ManagedCodec,
     Session, Snapshot,
 };
 use std::{io::Read, time::Duration};
@@ -59,11 +59,11 @@ async fn peers_observe_each_others_app_version() {
     second.disconnect();
 }
 
-async fn verify_description(session: &Session, channel: u64, expected: &str) {
+async fn verify_description(session: &Session, room: u64, expected: &str) {
     assert_eq!(
         session
-            .change_channel(
-                ChannelChange::ReadDescription { channel },
+            .change_room(
+                RoomChange::ReadDescription { room },
                 session.snapshot().audio_generation,
             )
             .await,
@@ -73,24 +73,24 @@ async fn verify_description(session: &Session, channel: u64, expected: &str) {
         snapshot
             .rooms
             .iter()
-            .any(|room| room.id == channel && room.description.as_deref() == Some(expected))
+            .any(|candidate| candidate.id == room && candidate.description.as_deref() == Some(expected))
     })
     .await;
 }
 
 #[tokio::test]
-#[ignore = "creates an isolated temporary channel on OPENTS_TEST_SERVER"]
+#[ignore = "creates an isolated temporary room on OPENTS_TEST_SERVER"]
 async fn create_edit_and_verify_password() {
     let address = std::env::var("OPENTS_TEST_SERVER").expect("specify authorized test server");
     let owner = Session::new(
         address.clone(),
-        "OpenTS Channel QA".into(),
+        "OpenTS Room QA".into(),
         generate_identity(),
         None,
     );
     let peer = Session::new(address, "OpenTS Join QA".into(), generate_identity(), None);
-    let original = wait_for(&owner, |s| s.current_channel.is_some()).await;
-    wait_for(&peer, |s| s.current_channel.is_some()).await;
+    let original = wait_for(&owner, |s| s.current_room.is_some()).await;
+    wait_for(&peer, |s| s.current_room.is_some()).await;
     let mut random = [0u8; 16];
     std::fs::File::open("/dev/urandom")
         .unwrap()
@@ -106,11 +106,11 @@ async fn create_edit_and_verify_password() {
         .collect();
     let set_password_on_edit = std::env::var_os("OPENTS_SET_PASSWORD_ON_EDIT").is_some();
     let failure = owner
-        .change_channel(
-            ChannelChange::Create {
+        .change_room(
+            RoomChange::Create {
                 parent: 0,
                 name: name.clone(),
-                lifetime: ChannelLifetime::Temporary,
+                lifetime: RoomLifetime::Temporary,
                 codec: None,
                 topic: "初始主题".into(),
                 description: "Initial description".into(),
@@ -129,11 +129,11 @@ async fn create_edit_and_verify_password() {
         s.rooms.iter().any(|r| {
             r.name == name
                 && r.password_required != set_password_on_edit
-                && Some(r.id) == s.current_channel
+                && Some(r.id) == s.current_room
         })
     })
     .await;
-    let id = snapshot.current_channel.unwrap();
+    let id = snapshot.current_room.unwrap();
     wait_for(&peer, |s| {
         s.rooms
             .iter()
@@ -143,9 +143,9 @@ async fn create_edit_and_verify_password() {
     verify_description(&peer, id, "Initial description").await;
     let edited = format!("{name}-edited");
     let failure = owner
-        .change_channel(
-            ChannelChange::Edit {
-                channel: id,
+        .change_room(
+            RoomChange::Edit {
+                room: id,
                 name: Some(edited.clone()),
                 lifetime: None,
                 codec: Some(ManagedCodec::Music),
@@ -171,9 +171,9 @@ async fn create_edit_and_verify_password() {
     verify_description(&peer, id, "喵喵\nSecond line").await;
     assert_eq!(
         owner
-            .change_channel(
-                ChannelChange::Edit {
-                    channel: id,
+            .change_room(
+                RoomChange::Edit {
+                    room: id,
                     name: None,
                     lifetime: None,
                     codec: None,
@@ -198,8 +198,8 @@ async fn create_edit_and_verify_password() {
             .as_deref(),
         Some("第二个主题")
     );
-    let set_topic = |topic| ChannelChange::Edit {
-        channel: id,
+    let set_topic = |topic| RoomChange::Edit {
+        room: id,
         name: None,
         lifetime: None,
         codec: None,
@@ -209,7 +209,7 @@ async fn create_edit_and_verify_password() {
         capacity: None,
     };
     let invalid = owner
-        .change_channel(
+        .change_room(
             set_topic("话".repeat(86)),
             owner.snapshot().audio_generation,
         )
@@ -220,7 +220,7 @@ async fn create_edit_and_verify_password() {
     );
     assert_eq!(
         owner
-            .change_channel(set_topic(String::new()), owner.snapshot().audio_generation)
+            .change_room(set_topic(String::new()), owner.snapshot().audio_generation)
             .await,
         None
     );
@@ -230,15 +230,15 @@ async fn create_edit_and_verify_password() {
             .any(|room| room.id == id && room.topic.as_deref().unwrap_or_default().is_empty())
     })
     .await;
-    assert!(peer.join_channel(id, "incorrect".into()).await.is_some());
-    assert!(peer.join_channel(id, password).await.is_none());
+    assert!(peer.join_room(id, "incorrect".into()).await.is_some());
+    assert!(peer.join_room(id, password).await.is_none());
     peer.disconnect();
     owner.disconnect();
-    eprintln!("Created and edited temporary channel {id}; independent client verified codec, descriptions, password rejection and successful join.");
+    eprintln!("Created and edited temporary room {id}; independent client verified codec, descriptions, password rejection and successful join.");
 }
 
-fn capacity_checkpoint(action: &str, channel: u64) {
-    println!("CHECKPOINT {action} {channel}");
+fn capacity_checkpoint(action: &str, room: u64) {
+    println!("CHECKPOINT {action} {room}");
     let mut line = String::new();
     assert!(std::io::stdin().read_line(&mut line).unwrap() > 0);
 }
@@ -246,12 +246,12 @@ fn capacity_checkpoint(action: &str, channel: u64) {
 async fn create_with_capacity(
     session: &Session,
     name: &str,
-    capacity: Option<ChannelCapacity>,
+    capacity: Option<RoomCapacity>,
 ) -> u64 {
-    let change = ChannelChange::Create {
+    let change = RoomChange::Create {
         parent: 0,
         name: name.into(),
-        lifetime: ChannelLifetime::Temporary,
+        lifetime: RoomLifetime::Temporary,
         codec: None,
         password: String::new(),
         topic: String::new(),
@@ -260,7 +260,7 @@ async fn create_with_capacity(
     };
     assert_eq!(
         session
-            .change_channel(change, session.snapshot().audio_generation)
+            .change_room(change, session.snapshot().audio_generation)
             .await,
         None
     );
@@ -268,21 +268,21 @@ async fn create_with_capacity(
         snapshot
             .rooms
             .iter()
-            .any(|room| room.name == name && Some(room.id) == snapshot.current_channel)
+            .any(|room| room.name == name && Some(room.id) == snapshot.current_room)
     })
     .await
-    .current_channel
+    .current_room
     .unwrap()
 }
 
 async fn change_capacity(
     session: &Session,
-    channel: u64,
+    room: u64,
     name: Option<String>,
-    capacity: Option<ChannelCapacity>,
+    capacity: Option<RoomCapacity>,
 ) -> Option<String> {
-    let change = ChannelChange::Edit {
-        channel,
+    let change = RoomChange::Edit {
+        room,
         name,
         lifetime: None,
         codec: None,
@@ -292,23 +292,23 @@ async fn change_capacity(
         capacity,
     };
     session
-        .change_channel(change, session.snapshot().audio_generation)
+        .change_room(change, session.snapshot().audio_generation)
         .await
 }
 
-async fn verify_capacity(session: &Session, channel: u64, capacity: ChannelCapacity) {
+async fn verify_capacity(session: &Session, room: u64, capacity: RoomCapacity) {
     wait_for(session, |snapshot| {
         snapshot
             .rooms
             .iter()
-            .any(|room| room.id == channel && room.capacity == Some(capacity))
+            .any(|candidate| candidate.id == room && candidate.capacity == Some(capacity))
     })
     .await;
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable TS3 instance and a ServerQuery driver"]
-async fn channel_capacity_and_permissions() {
+async fn room_capacity_and_permissions() {
     const CHANNEL_MAXCLIENTS_REACHED: u32 = 0x0309;
     let address = std::env::var("OPENTS_TEST_SERVER").expect("specify authorized test server");
     let owner = Session::new(
@@ -323,26 +323,26 @@ async fn channel_capacity_and_permissions() {
         generate_identity(),
         None,
     );
-    let lobby = wait_for(&owner, |snapshot| snapshot.current_channel.is_some())
+    let lobby = wait_for(&owner, |snapshot| snapshot.current_room.is_some())
         .await
-        .current_channel
+        .current_room
         .unwrap();
-    wait_for(&peer, |snapshot| snapshot.current_channel.is_some()).await;
+    wait_for(&peer, |snapshot| snapshot.current_room.is_some()).await;
     capacity_checkpoint("grant", 0);
 
-    let default_channel = create_with_capacity(&owner, "OpenTS-Capacity-Default", None).await;
-    capacity_checkpoint("default", default_channel);
-    let unlimited = ChannelCapacity::Unlimited;
+    let default_room = create_with_capacity(&owner, "OpenTS-Capacity-Default", None).await;
+    capacity_checkpoint("default", default_room);
+    let unlimited = RoomCapacity::Unlimited;
     let explicit = create_with_capacity(&owner, "OpenTS-Capacity-Unlimited", Some(unlimited)).await;
     verify_capacity(&peer, explicit, unlimited).await;
     capacity_checkpoint("explicit-unlimited", explicit);
 
-    let one = ChannelCapacity::Limited { maximum: 1 };
+    let one = RoomCapacity::Limited { maximum: 1 };
     let limited = create_with_capacity(&owner, "OpenTS-Capacity-Limited", Some(one)).await;
     verify_capacity(&peer, limited, one).await;
     capacity_checkpoint("finite-create", limited);
     assert!(matches!(
-        peer.join_channel(limited, String::new()).await,
+        peer.join_room(limited, String::new()).await,
         Some(JoinFailure::ServerRejected {
             code: CHANNEL_MAXCLIENTS_REACHED,
             ..
@@ -369,11 +369,11 @@ async fn channel_capacity_and_permissions() {
     .await;
     capacity_checkpoint("renamed", limited);
 
-    // TS3 rejects a zero limit on a temporary channel through the voice protocol.
-    let promote = ChannelChange::Edit {
-        channel: limited,
+    // TS3 rejects a zero limit on a temporary room through the voice protocol.
+    let promote = RoomChange::Edit {
+        room: limited,
         name: None,
-        lifetime: Some(ChannelLifetime::Permanent),
+        lifetime: Some(RoomLifetime::Permanent),
         codec: None,
         password: None,
         topic: None,
@@ -382,16 +382,16 @@ async fn channel_capacity_and_permissions() {
     };
     assert_eq!(
         owner
-            .change_channel(promote, owner.snapshot().audio_generation)
+            .change_room(promote, owner.snapshot().audio_generation)
             .await,
         None
     );
-    assert!(owner.join_channel(lobby, String::new()).await.is_none());
+    assert!(owner.join_room(lobby, String::new()).await.is_none());
     for (label, capacity) in [
-        ("zero", ChannelCapacity::Limited { maximum: 0 }),
+        ("zero", RoomCapacity::Limited { maximum: 0 }),
         (
             "maximum",
-            ChannelCapacity::Limited {
+            RoomCapacity::Limited {
                 maximum: i32::MAX as u32,
             },
         ),
@@ -417,7 +417,7 @@ async fn channel_capacity_and_permissions() {
     })
     .await;
 
-    let two = ChannelCapacity::Limited { maximum: 2 };
+    let two = RoomCapacity::Limited { maximum: 2 };
     assert_eq!(
         change_capacity(&owner, limited, None, Some(two)).await,
         None
@@ -432,10 +432,10 @@ async fn channel_capacity_and_permissions() {
         None,
     );
     verify_capacity(&new_client, limited, two).await;
-    assert!(owner.join_channel(limited, String::new()).await.is_none());
-    assert!(peer.join_channel(limited, String::new()).await.is_none());
+    assert!(owner.join_room(limited, String::new()).await.is_none());
+    assert!(peer.join_room(limited, String::new()).await.is_none());
     assert!(matches!(
-        new_client.join_channel(limited, String::new()).await,
+        new_client.join_room(limited, String::new()).await,
         Some(JoinFailure::ServerRejected {
             code: CHANNEL_MAXCLIENTS_REACHED,
             ..

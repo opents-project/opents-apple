@@ -11,14 +11,14 @@ struct TalkGroup: Codable, Identifiable, Equatable {
         let address: Address
         var serverName: String
         var members: [String: String] = [:]
-        var channels: [UInt64: String] = [:]
+        var rooms: [UInt64: String] = [:]
 
         // Optional for presets saved before group destinations were supported.
         var serverGroups: [UInt64: String]?
-        var channelGroups: [UInt64: String]?
+        var roomGroups: [UInt64: String]?
 
         var id: Address { address }
-        var hasTargets: Bool { !members.isEmpty || !channels.isEmpty || serverGroups?.isEmpty == false || channelGroups?.isEmpty == false }
+        var hasTargets: Bool { !members.isEmpty || !rooms.isEmpty || serverGroups?.isEmpty == false || roomGroups?.isEmpty == false }
     }
 
     var id = UUID()
@@ -69,13 +69,13 @@ struct TalkGroupDispatch<Route> {
 struct TalkTargetSnapshot {
     struct Target {
         let name: String
-        var channel: UInt64?
+        var room: UInt64?
         var clients: Set<String> = []
         var groupMemberNames: [String: String]? = nil
 
-        func delivery(channels: Set<UInt64>, clients: Set<String>) -> (sent: Bool, failure: String?) {
-            if let channel {
-                return channels.contains(channel) ? (true, nil) : (false, name)
+        func delivery(rooms: Set<UInt64>, clients: Set<String>) -> (sent: Bool, failure: String?) {
+            if let room {
+                return rooms.contains(room) ? (true, nil) : (false, name)
             }
             guard !self.clients.isDisjoint(with: clients) else { return (false, name) }
             if let groupMemberNames {
@@ -103,14 +103,14 @@ struct TalkDelivery: Sendable {
         var failedByServer: [String: [String]] = [:]
         var serverOrder: [String] = []
         var serverNames: [String: String] = [:]
-        for (snapshot, channels, clients) in attempts {
+        for (snapshot, rooms, clients) in attempts {
             let key = snapshot.address.server
             if serverNames[key] == nil {
                 serverNames[key] = snapshot.serverName
                 serverOrder.append(key)
             }
             for target in snapshot.targets {
-                let result = target.delivery(channels: channels, clients: clients)
+                let result = target.delivery(rooms: rooms, clients: clients)
                 if result.sent { sentByServer[key, default: []].append(target.name) }
                 if let failure = result.failure { failedByServer[key, default: []].append(failure) }
             }
@@ -145,7 +145,7 @@ struct TalkGroupStore {
         guard let data = preferences.data(forKey: key),
               let legacy = try? JSONDecoder().decode(Legacy.self, from: data) else { return false }
         let destination = TalkGroup.Destination(address: address, serverName: name,
-                                               members: legacy.members, channels: legacy.channels)
+                                               members: legacy.members, rooms: legacy.channels)
         guard destination.hasTargets else { return false }
         var groups = load()
         groups.append(TalkGroup(name: name, destinations: [destination]))

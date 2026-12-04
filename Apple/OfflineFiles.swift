@@ -1,11 +1,11 @@
 #if DEBUG
 import Foundation
 
-/// Absolute paths in the simulated channel's file namespace.
-struct ChannelFilePath: Hashable {
+/// Absolute paths in the simulated room's file namespace.
+struct RoomFilePath: Hashable {
     let components: [String]
     var display: String { "/" + components.joined(separator: "/") }
-    static let root = ChannelFilePath(components: [])
+    static let root = RoomFilePath(components: [])
 
     private init(components: [String]) { self.components = components }
 
@@ -37,7 +37,7 @@ enum DirectoryResult: Equatable {
 
 struct DirectoryRead: Equatable {
     let id = UUID()
-    let path: ChannelFilePath
+    let path: RoomFilePath
 }
 
 enum SimulatedDirection { case upload, download }
@@ -46,14 +46,14 @@ enum SimulatedTransferStatus { case running, completed, cancelled, denied, faile
 struct SimulatedTransfer: Identifiable {
     let id = UUID()
     let direction: SimulatedDirection
-    let path: ChannelFilePath
+    let path: RoomFilePath
     var percent = 0
     var status = SimulatedTransferStatus.running
 }
 
 struct OfflineFileBrowser {
     private(set) var server: String?
-    private(set) var path = ChannelFilePath.root
+    private(set) var path = RoomFilePath.root
     private(set) var request: DirectoryRead?
     private(set) var result: DirectoryResult?
     private(set) var transfers: [SimulatedTransfer] = []
@@ -63,7 +63,7 @@ struct OfflineFileBrowser {
         self.server = server
     }
 
-    mutating func open(_ path: ChannelFilePath) -> DirectoryRead? {
+    mutating func open(_ path: RoomFilePath) -> DirectoryRead? {
         guard server != nil else { return nil }
         self.path = path
         result = nil

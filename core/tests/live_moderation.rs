@@ -35,8 +35,8 @@ async fn wait_for(session: &Session, check: impl Fn(&Snapshot) -> bool) -> Snaps
     .unwrap_or_else(|_| {
         let snapshot = session.snapshot();
         panic!(
-            "TS3 state timed out: server={:?}, reconnecting={}, error={:?}, channel={:?}",
-            snapshot.server, snapshot.reconnecting, snapshot.error, snapshot.current_channel
+            "TS3 state timed out: server={:?}, reconnecting={}, error={:?}, room={:?}",
+            snapshot.server, snapshot.reconnecting, snapshot.error, snapshot.current_room
         );
     })
 }
@@ -283,7 +283,7 @@ async fn moderation_round_trip() {
         "channelcreate channel_name=Moderation-QA channel_flag_permanent=1",
     );
     assert!(response.contains("error id=0 "), "{response}");
-    let channel = response
+    let room = response
         .split_whitespace()
         .find_map(|part| part.strip_prefix("cid="))
         .unwrap()
@@ -299,7 +299,7 @@ async fn moderation_round_trip() {
     })
     .await;
     let admin_target = member(&admin_ready, "ModQA Admin").unwrap();
-    let default_channel = admin_target.0;
+    let default_room = admin_target.0;
     let grant = query(
         &mut stream,
         &format!(
@@ -309,16 +309,16 @@ async fn moderation_round_trip() {
     );
     assert!(grant.contains("error id=0 "), "{grant}");
     wait_for(&guest, |s| member(s, "ModQA Guest").is_some()).await;
-    assert!(guest.join_channel(channel, String::new()).await.is_none());
+    assert!(guest.join_room(room, String::new()).await.is_none());
     let snapshot = wait_for(&admin, |s| {
-        member(s, "ModQA Guest").is_some_and(|m| m.0 == channel)
+        member(s, "ModQA Guest").is_some_and(|m| m.0 == room)
     })
     .await;
     let guest_target = member(&snapshot, "ModQA Guest").unwrap();
     let guest_admin_target = wait_for(&guest, |s| member(s, "ModQA Admin").is_some()).await;
     let guest_admin_target = member(&guest_admin_target, "ModQA Admin").unwrap();
     for op in [
-        MemberModeration::KickChannel,
+        MemberModeration::KickRoom,
         MemberModeration::KickServer,
         MemberModeration::BanOneHour,
     ] {
@@ -356,11 +356,11 @@ async fn moderation_round_trip() {
     assert_eq!(admin.remove_server_ban(rule.id, generation).await, None);
     eprintln!("Guest unban rejected; admin could remove a preexisting name rule");
     assert_eq!(
-        moderate(&admin, &guest_target, MemberModeration::KickChannel).await,
+        moderate(&admin, &guest_target, MemberModeration::KickRoom).await,
         None
     );
     wait_for(&admin, |s| {
-        member(s, "ModQA Guest").is_some_and(|m| m.0 == default_channel)
+        member(s, "ModQA Guest").is_some_and(|m| m.0 == default_room)
     })
     .await;
     let info = query(
@@ -369,13 +369,13 @@ async fn moderation_round_trip() {
     );
     assert!(info
         .split_whitespace()
-        .any(|part| part == format!("cid={default_channel}")));
-    eprintln!("Channel kick moved guest to default channel");
+        .any(|part| part == format!("cid={default_room}")));
+    eprintln!("Room kick moved guest to default room");
     assert_eq!(
-        moderate(&admin, &guest_target, MemberModeration::KickChannel)
+        moderate(&admin, &guest_target, MemberModeration::KickRoom)
             .await
             .as_deref(),
-        Some("Member changed channels")
+        Some("Member changed rooms")
     );
     assert_eq!(
         moderate(&admin, &guest_target, MemberModeration::KickServer).await,

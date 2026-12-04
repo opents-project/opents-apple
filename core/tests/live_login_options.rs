@@ -1,4 +1,4 @@
-// Run explicitly against a loopback fixture with a password-protected server and channel.
+// Run explicitly against a loopback fixture with a password-protected server and room.
 use opents_core::{generate_identity, LoginOptions, Session, Snapshot};
 use std::{env, net::SocketAddr, time::Duration};
 
@@ -13,7 +13,7 @@ async fn login(address: &str, options: LoginOptions) -> Snapshot {
     let snapshot = tokio::time::timeout(Duration::from_secs(45), async {
         loop {
             let snapshot = session.snapshot();
-            if snapshot.error.is_some() || snapshot.current_channel.is_some() {
+            if snapshot.error.is_some() || snapshot.current_room.is_some() {
                 break snapshot;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -29,25 +29,25 @@ async fn login(address: &str, options: LoginOptions) -> Snapshot {
 
 #[tokio::test]
 #[ignore = "requires a password-protected loopback TS3 fixture"]
-async fn server_password_and_default_channel() {
+async fn server_password_and_default_room() {
     let address = env::var("OPENTS_TEST_SERVER").unwrap();
     assert!(address.parse::<SocketAddr>().unwrap().ip().is_loopback());
     let server_password = env::var("OPENTS_TEST_SERVER_PASSWORD").unwrap();
-    let channel_password = env::var("OPENTS_TEST_CHANNEL_PASSWORD").unwrap();
-    let default_channel = env::var("OPENTS_TEST_CHANNEL_PATH").unwrap();
-    let channel_id = env::var("OPENTS_TEST_CHANNEL_ID").unwrap().parse().unwrap();
+    let room_password = env::var("OPENTS_TEST_ROOM_PASSWORD").unwrap();
+    let default_room = env::var("OPENTS_TEST_ROOM_PATH").unwrap();
+    let room_id = env::var("OPENTS_TEST_ROOM_ID").unwrap().parse().unwrap();
 
     let joined = login(
         &address,
         LoginOptions {
             server_password: server_password.clone(),
-            default_channel: default_channel.clone(),
-            channel_password,
+            default_room: default_room.clone(),
+            room_password,
         },
     )
     .await;
     assert!(joined.error.is_none(), "login failed: {:?}", joined.error);
-    assert_eq!(joined.current_channel, Some(channel_id));
+    assert_eq!(joined.current_room, Some(room_id));
 
     let lobby = login(
         &address,
@@ -58,20 +58,20 @@ async fn server_password_and_default_channel() {
     )
     .await;
     assert!(lobby.error.is_none());
-    assert!(lobby.current_channel.is_some());
-    assert_ne!(lobby.current_channel, Some(channel_id));
+    assert!(lobby.current_room.is_some());
+    assert_ne!(lobby.current_room, Some(room_id));
 
-    let missing_channel_password = login(
+    let missing_room_password = login(
         &address,
         LoginOptions {
             server_password: server_password.clone(),
-            default_channel: default_channel.clone(),
+            default_room: default_room.clone(),
             ..LoginOptions::default()
         },
     )
     .await;
-    assert_ne!(missing_channel_password.current_channel, Some(channel_id));
-    if let Some(error) = missing_channel_password.error {
+    assert_ne!(missing_room_password.current_room, Some(room_id));
+    if let Some(error) = missing_room_password.error {
         assert_eq!(error, "Server refused connection: ChannelInvalidPassword");
     }
 
@@ -80,5 +80,5 @@ async fn server_password_and_default_channel() {
         rejected.error.as_deref(),
         Some("Server refused connection: ServerInvalidPassword")
     );
-    assert!(rejected.current_channel.is_none());
+    assert!(rejected.current_room.is_none());
 }

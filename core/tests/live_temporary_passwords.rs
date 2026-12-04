@@ -80,11 +80,11 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
         )
     };
     let actor = connect("TempPassOperator", "");
-    let actor_snapshot = wait_for(&actor, |snap| snap.current_channel.is_some()).await;
+    let actor_snapshot = wait_for(&actor, |snap| snap.current_room.is_some()).await;
     // TeamSpeak temporarily blocks bursts of new connections from the same host.
     tokio::time::sleep(Duration::from_secs(3)).await;
     let guest = connect("TempPassUnprivileged", "");
-    let guest_generation = wait_for(&guest, |snap| snap.current_channel.is_some())
+    let guest_generation = wait_for(&guest, |snap| snap.current_room.is_some())
         .await
         .audio_generation;
     let generation = actor_snapshot.audio_generation;
@@ -120,7 +120,7 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
     assert!(empty.passwords.is_empty());
 
     let target = query(&mut control, "channelcreate channel_name=Protected-QA channel_flag_permanent=1 channel_password=channel-qa");
-    let channel_id = target
+    let room_id = target
         .trim()
         .strip_prefix("cid=")
         .unwrap()
@@ -132,7 +132,7 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
             TEMP_PASSWORD.into(),
             DESCRIPTION.into(),
             120,
-            channel_id,
+            room_id,
             "channel-qa".into(),
             generation,
         )
@@ -143,7 +143,7 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
     assert_eq!(listed.passwords.len(), 1);
     let row = &listed.passwords[0];
     assert_eq!(row.creator, "TempPassOperator");
-    assert_eq!(row.channel_id, channel_id);
+    assert_eq!(row.room_id, room_id);
     assert!(row.password == TEMP_PASSWORD);
     assert_eq!(row.description, DESCRIPTION);
     let now = std::time::SystemTime::now()
@@ -151,11 +151,11 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
         .unwrap()
         .as_secs() as i64;
     assert!((now + 100..=now + 125).contains(&row.expires_at));
-    assert!(query(&mut control, "servertemppasswordlist").contains(&format!("tcid={channel_id}")));
+    assert!(query(&mut control, "servertemppasswordlist").contains(&format!("tcid={room_id}")));
 
     tokio::time::sleep(Duration::from_secs(3)).await;
     let visitor = connect("TempPassVisitor", TEMP_PASSWORD);
-    wait_for(&visitor, |snap| snap.current_channel == Some(channel_id)).await;
+    wait_for(&visitor, |snap| snap.current_room == Some(room_id)).await;
     assert!(denied_by_permission(
         guest
             .revoke_temporary_server_password(TEMP_PASSWORD.into(), guest_generation)
@@ -179,7 +179,7 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
 
     tokio::time::sleep(Duration::from_secs(3)).await;
     let primary = connect("TempPassControl", "primary-qa");
-    wait_for(&primary, |snap| snap.current_channel.is_some()).await;
+    wait_for(&primary, |snap| snap.current_room.is_some()).await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let denied = connect("TempPassRevokedVisitor", TEMP_PASSWORD);
     let disconnected = wait_for(&denied, |snap| snap.error.is_some()).await;
@@ -194,11 +194,11 @@ async fn temporary_passwords_can_be_listed_used_and_revoked() {
         "{:?}",
         disconnected.error
     );
-    assert!(disconnected.current_channel.is_none());
-    assert_eq!(visitor.snapshot().current_channel, Some(channel_id));
+    assert!(disconnected.current_room.is_none());
+    assert_eq!(visitor.snapshot().current_room, Some(room_id));
     query(&mut control, "serveredit virtualserver_password");
     query(
         &mut control,
-        &format!("channeldelete cid={channel_id} force=1"),
+        &format!("channeldelete cid={room_id} force=1"),
     );
 }

@@ -52,7 +52,7 @@ fn own_database_id(snapshot: &Snapshot) -> u64 {
 }
 
 #[tokio::test]
-#[ignore = "changes two test members and a channel on a disposable TS3 server"]
+#[ignore = "changes two test members and a room on a disposable TS3 server"]
 async fn offline_members_and_editable_permission_scopes_round_trip() {
     let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
         .unwrap()
@@ -76,17 +76,17 @@ async fn offline_members_and_editable_permission_scopes_round_trip() {
         generate_identity(),
         None,
     );
-    let connected = wait_for(&actor, |snapshot| snapshot.current_channel.is_some()).await;
+    let connected = wait_for(&actor, |snapshot| snapshot.current_room.is_some()).await;
     let generation = connected.audio_generation;
     let actor_id = own_database_id(&connected);
-    let cid = connected.current_channel.unwrap();
+    let cid = connected.current_room.unwrap();
     let subject = Session::new(
         voice.to_string(),
         "OfflinePermissionQA".into(),
         generate_identity(),
         None,
     );
-    let connected = wait_for(&subject, |snapshot| snapshot.current_channel.is_some()).await;
+    let connected = wait_for(&subject, |snapshot| snapshot.current_room.is_some()).await;
     let dbid = own_database_id(&connected);
     subject.disconnect();
     wait_for(&actor, |snapshot| {
@@ -162,12 +162,12 @@ async fn offline_members_and_editable_permission_scopes_round_trip() {
             format!("clientpermlist cldbid={dbid}"),
         ),
         (
-            DirectPermissionTarget::Channel { channel_id: cid },
+            DirectPermissionTarget::Room { room_id: cid },
             format!("channelpermlist cid={cid}"),
         ),
         (
-            DirectPermissionTarget::ChannelClient {
-                channel_id: cid,
+            DirectPermissionTarget::RoomClient {
+                room_id: cid,
                 database_id: dbid,
             },
             format!("channelclientpermlist cid={cid} cldbid={dbid}"),

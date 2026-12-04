@@ -151,8 +151,8 @@ enum LogSample {
         case .denied: return .denied(permission: nil)
         case .failed: return .failed(message: nil)
         case .populated:
-            let events = ["Server started", "Client connected", "Channel created", "Client moved",
-                          "Client disconnected", "Client connected", "Channel updated"]
+            let events = ["Server started", "Client connected", "Room created", "Client moved",
+                          "Client disconnected", "Client connected", "Room updated"]
             guard let end = Int(exactly: request.cursor ?? UInt64(events.count)),
                   (1...events.count).contains(end) else { return .failed(message: nil) }
             let start = max(0, end - 3)

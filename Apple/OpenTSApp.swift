@@ -9,7 +9,7 @@ struct OpenTSApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacApplicationDelegate.self) private var macDelegate
     @StateObject private var updater = AppUpdater()
-    @AppStorage(ChannelTreeDensity.storageKey) private var channelTreeDensity = ChannelTreeDensity.standard
+    @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
     #else
     @UIApplicationDelegateAdaptor(MobileNotificationDelegate.self) private var notifications
     #endif
@@ -34,7 +34,7 @@ struct OpenTSApp: App {
         .handlesExternalEvents(matching: ServerInvite.schemes)
         .commands {
             CommandGroup(after: .appInfo) { UpdateMenuItem(updater: updater) }
-            MacConnectionCommands(tabs: tabs, channelTreeDensity: $channelTreeDensity)
+            MacConnectionCommands(tabs: tabs, roomTreeDensity: $roomTreeDensity)
         }
         Settings { AppSettingsView(model: tabs.selected.model) }
         Window("Permissions", id: PermissionDirectoryWindow.windowID) {
@@ -176,7 +176,7 @@ private enum MacMenuPriority {
 
 private struct MacConnectionCommands: Commands {
     @ObservedObject var tabs: ServerTabs
-    @Binding var channelTreeDensity: ChannelTreeDensity
+    @Binding var roomTreeDensity: RoomTreeDensity
     @FocusedValue(\.macConnectionMenu) private var connectionMenu
     @Environment(\.openWindow) private var openWindow
 
@@ -225,13 +225,13 @@ private struct MacConnectionCommands: Commands {
             Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }
         }
         CommandGroup(after: .sidebar) {
-            connectionAction("Show current channel", .showCurrentChannel)
+            connectionAction("Show current room", .showCurrentRoom)
             connectionAction("Text chat", .toggleChat)
             connectionAction("Intercom", .toggleTalkGroupPanel)
             Divider()
-            Toggle("Standard Channel Spacing", isOn: channelSpacingChoice(.standard))
+            Toggle("Standard Room Spacing", isOn: roomSpacingChoice(.standard))
                 .keyboardShortcut("=", modifiers: .command)
-            Toggle("Compact Channel Spacing", isOn: channelSpacingChoice(.compact))
+            Toggle("Compact Room Spacing", isOn: roomSpacingChoice(.compact))
                 .keyboardShortcut("-", modifiers: .command)
         }
     }
@@ -259,8 +259,8 @@ private struct MacConnectionCommands: Commands {
         openWindow(id: PermissionDirectoryWindow.windowID)
     }
 
-    private func channelSpacingChoice(_ choice: ChannelTreeDensity) -> Binding<Bool> {
-        Binding(get: { channelTreeDensity == choice }, set: { _ in channelTreeDensity = choice })
+    private func roomSpacingChoice(_ choice: RoomTreeDensity) -> Binding<Bool> {
+        Binding(get: { roomTreeDensity == choice }, set: { _ in roomTreeDensity = choice })
     }
 }
 

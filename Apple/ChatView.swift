@@ -28,7 +28,7 @@ struct ChatView: View {
 
     private var scope: ChatConversation? {
         if let selection, selection == .server || model.chat.threads[selection] != nil { return selection }
-        return model.currentChannel.map { .channel(id: $0) }
+        return model.currentRoomID.map { .room(id: $0) }
     }
 
     private var currentSearchContext: SearchContext? {
@@ -41,7 +41,7 @@ struct ChatView: View {
     private func name(_ conversation: ChatConversation) -> String {
         switch conversation {
         case .server: return model.server
-        case .channel(let id):
+        case .room(let id):
             return model.room(id)?.name ?? model.chat[conversation].name ?? "#\(id)"
         case .direct(let uid): return model.chat[conversation].name ?? uid
         }
@@ -52,16 +52,16 @@ struct ChatView: View {
         let destination = name(scope)
         switch scope {
         case .server: return "To server: \(destination)"
-        case .channel: return "To channel: \(destination)"
+        case .room: return "To room: \(destination)"
         case .direct: return "Private message to \(destination)"
         }
     }
 
     private var destinations: some View {
-        let currentChannel = model.currentChannel.map { ChatConversation.channel(id: $0) }
+        let currentRoom = model.currentRoomID.map { ChatConversation.room(id: $0) }
         let saved = model.chat.threads.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
-        let channels = saved.filter {
-            if case .channel = $0 { return $0 != currentChannel }
+        let rooms = saved.filter {
+            if case .room = $0 { return $0 != currentRoom }
             return false
         }
         let peers = saved.filter {
@@ -70,13 +70,13 @@ struct ChatView: View {
         }
         return Menu {
             Button { selection = nil } label: {
-                destinationTitle(Text("Current channel"), conversation: currentChannel)
+                destinationTitle(Text("Current room"), conversation: currentRoom)
             }
             Button { selection = .server } label: {
                 destinationTitle(Text("Server"), conversation: .server)
             }
-            if !channels.isEmpty {
-                Section("Channel history") { conversationButtons(channels) }
+            if !rooms.isEmpty {
+                Section("Room history") { conversationButtons(rooms) }
             }
             if !peers.isEmpty {
                 Section("Private messages") { conversationButtons(peers) }

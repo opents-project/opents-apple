@@ -2,9 +2,9 @@ import SwiftUI
 
 #if os(macOS)
 enum PermissionEditorScope {
-    case serverGroup, channelGroup, member, channel, channelMember
+    case serverGroup, roomGroup, member, room, roomMember
 
-    var hasCommonView: Bool { self == .serverGroup || self == .channelGroup }
+    var hasCommonView: Bool { self == .serverGroup || self == .roomGroup }
     var allowsNegated: Bool { self == .serverGroup }
     var allowsSkip: Bool { self == .serverGroup || self == .member }
 }
@@ -425,7 +425,7 @@ private struct CommonPermissionSection {
             "i_client_ban_power", "i_client_needed_ban_power", "i_client_move_power",
             "i_client_needed_move_power", "b_client_use_reserved_slot"
         ]),
-        CommonPermissionSection(title: "Channel management", names: [
+        CommonPermissionSection(title: "Room management", names: [
             "i_channel_join_power", "i_channel_needed_join_power", "i_channel_modify_power",
             "i_channel_needed_modify_power", "b_channel_create_child", "b_channel_modify_topic"
         ]),
@@ -451,7 +451,7 @@ private struct CommonPermissionSection {
         "i_group_needed_member_add_power": "Required power to add group members",
         "i_group_member_remove_power": "Group member remove power",
         "i_group_needed_member_remove_power": "Required power to remove group members",
-        "i_group_show_name_in_tree": "Show group name in channel tree",
+        "i_group_show_name_in_tree": "Show group name in room tree",
         "i_client_kick_from_server_power": "Kick from server power",
         "i_client_needed_kick_from_server_power": "Required power to kick from server",
         "i_client_ban_power": "Client ban power",
@@ -459,21 +459,21 @@ private struct CommonPermissionSection {
         "i_client_move_power": "Client move power",
         "i_client_needed_move_power": "Required power to move clients",
         "b_client_use_reserved_slot": "Use a reserved slot",
-        "i_channel_join_power": "Channel join power",
-        "i_channel_needed_join_power": "Required power to join channels",
-        "i_channel_modify_power": "Channel modify power",
-        "i_channel_needed_modify_power": "Required power to modify channels",
-        "b_channel_create_child": "Create sub-channels",
-        "b_channel_modify_topic": "Modify channel topic",
+        "i_channel_join_power": "Room join power",
+        "i_channel_needed_join_power": "Required power to join rooms",
+        "i_channel_modify_power": "Room modify power",
+        "i_channel_needed_modify_power": "Required power to modify rooms",
+        "b_channel_create_child": "Create subrooms",
+        "b_channel_modify_topic": "Modify room topic",
         "i_client_talk_power": "Client talk power",
         "i_client_needed_talk_power": "Required power to speak",
         "i_client_whisper_power": "Client whisper power",
         "i_client_private_textmessage_power": "Private message power",
         "i_client_needed_private_textmessage_power": "Required power to send private messages",
-        "b_client_channel_textmessage_send": "Send channel messages",
+        "b_client_channel_textmessage_send": "Send room messages",
         "b_client_server_textmessage_send": "Send server messages",
         "b_client_request_talker": "Request talk power",
-        "b_client_skip_channelgroup_permissions": "Ignore channel group permissions",
+        "b_client_skip_channelgroup_permissions": "Ignore room group permissions",
         "i_ft_file_browse_power": "File browse power",
         "i_ft_file_upload_power": "File upload power",
         "i_ft_file_download_power": "File download power",

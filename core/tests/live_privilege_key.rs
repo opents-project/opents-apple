@@ -44,7 +44,7 @@ async fn privilege_key_is_consumed_only_on_the_current_connection() {
         generate_identity(),
         None,
     );
-    let generation = wait_for(&session, |snapshot| snapshot.current_channel.is_some())
+    let generation = wait_for(&session, |snapshot| snapshot.current_room.is_some())
         .await
         .audio_generation;
     let has_group = |snapshot: &Snapshot| {
@@ -109,7 +109,7 @@ fn query(stream: &mut BufReader<TcpStream>, command: &str) -> String {
 
 #[tokio::test]
 #[ignore = "creates and revokes test keys on a disposable TS3 server"]
-async fn manages_server_and_channel_privilege_keys() {
+async fn manages_server_and_room_privilege_keys() {
     let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
         .unwrap()
         .parse()
@@ -131,15 +131,15 @@ async fn manages_server_and_channel_privilege_keys() {
         .unwrap()
         .parse::<u64>()
         .unwrap();
-    let channel_group = query(&mut stream, "channelgrouplist")
+    let room_group = query(&mut stream, "channelgrouplist")
         .split('|')
-        .find(|row| row.contains(" name=Channel\\sAdmin type=1 "))
+        .find(|row| row.contains(" name=Room\\sAdmin type=1 "))
         .and_then(|row| row.split_whitespace().next())
         .and_then(|field| field.strip_prefix("cgid="))
         .unwrap()
         .parse::<u64>()
         .unwrap();
-    let channel = query(
+    let room = query(
         &mut stream,
         "channelcreate channel_name=Privilege-QA channel_flag_permanent=1",
     )
@@ -151,7 +151,7 @@ async fn manages_server_and_channel_privilege_keys() {
     let connect =
         |name: &str| Session::new(voice.to_string(), name.into(), generate_identity(), None);
     let actor = connect("KeyAdminQA");
-    let connected = wait_for(&actor, |snapshot| snapshot.current_channel.is_some()).await;
+    let connected = wait_for(&actor, |snapshot| snapshot.current_room.is_some()).await;
     let generation = connected.audio_generation;
     let dbid = connected
         .rooms
@@ -193,8 +193,8 @@ async fn manages_server_and_channel_privilege_keys() {
     assert_eq!(
         actor
             .create_privilege_key(
-                GroupKind::Channel,
-                channel_group,
+                GroupKind::Room,
+                room_group,
                 0,
                 String::new(),
                 generation
@@ -202,7 +202,7 @@ async fn manages_server_and_channel_privilege_keys() {
             .await
             .error
             .as_deref(),
-        Some("Invalid channel ID"),
+        Some("Invalid room ID"),
     );
     let first = actor
         .create_privilege_key(
@@ -217,32 +217,32 @@ async fn manages_server_and_channel_privilege_keys() {
     let first_key = first.key.expect("Server key returned");
     let second = actor
         .create_privilege_key(
-            GroupKind::Channel,
-            channel_group,
-            channel,
+            GroupKind::Room,
+            room_group,
+            room,
             String::new(),
             generation,
         )
         .await;
     assert_eq!(second.error, None);
-    let second_key = second.key.expect("Channel key returned");
+    let second_key = second.key.expect("Room key returned");
     let listed = actor.list_privilege_keys(generation).await;
     assert_eq!(listed.error, None);
     assert!(listed.keys.iter().any(|row| row.key == first_key
         && matches!(row.kind, GroupKind::Server)
         && row.group_id == server_group
-        && row.channel_id == 0
+        && row.room_id == 0
         && row.description == "合成 | server QA"
         && row.created_at > 0));
     assert!(listed.keys.iter().any(|row| row.key == second_key
-        && matches!(row.kind, GroupKind::Channel)
-        && row.group_id == channel_group
-        && row.channel_id == channel
+        && matches!(row.kind, GroupKind::Room)
+        && row.group_id == room_group
+        && row.room_id == room
         && row.description.is_empty()));
 
     tokio::time::sleep(Duration::from_secs(3)).await;
     let guest = connect("KeyRecipientQA");
-    let guest_connected = wait_for(&guest, |snapshot| snapshot.current_channel.is_some()).await;
+    let guest_connected = wait_for(&guest, |snapshot| snapshot.current_room.is_some()).await;
     let guest_dbid = guest_connected
         .rooms
         .iter()
@@ -291,18 +291,18 @@ async fn manages_server_and_channel_privilege_keys() {
             .as_deref(),
         Some("This privilege key is invalid or has already been used.")
     );
-    assert!(!query(&mut stream, "privilegekeylist").contains(&format!("token_id2={channel} ")));
+    assert!(!query(&mut stream, "privilegekeylist").contains(&format!("token_id2={room} ")));
     let third = actor
         .create_privilege_key(
-            GroupKind::Channel,
-            channel_group,
-            channel,
-            "Channel redemption QA".into(),
+            GroupKind::Room,
+            room_group,
+            room,
+            "Room redemption QA".into(),
             generation,
         )
         .await;
     assert_eq!(third.error, None);
-    let third_key = third.key.expect("Channel key returned");
+    let third_key = third.key.expect("Room key returned");
     assert_eq!(
         guest
             .redeem_privilege_key(third_key, guest_connected.audio_generation)
@@ -311,11 +311,11 @@ async fn manages_server_and_channel_privilege_keys() {
     );
     assert!(!query(
         &mut stream,
-        &format!("channelgroupclientlist cid={channel} cldbid={guest_dbid} cgid={channel_group}")
+        &format!("channelgroupclientlist cid={room} cldbid={guest_dbid} cgid={room_group}")
     )
     .is_empty());
     let remaining = actor.list_privilege_keys(generation).await;
     assert_eq!(remaining.error, None);
     assert!(remaining.keys.is_empty());
-    query(&mut stream, &format!("channeldelete cid={channel} force=1"));
+    query(&mut stream, &format!("channeldelete cid={room} force=1"));
 }

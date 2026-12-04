@@ -2,8 +2,8 @@ import SwiftUI
 
 struct ConnectionLogin {
     var serverPassword: String
-    var defaultChannel: String
-    var channelPassword: String
+    var defaultRoom: String
+    var roomPassword: String
     private(set) var invitePrivilegeKey: InvitePrivilegeKey?
 
     struct InvitePrivilegeKey {
@@ -11,15 +11,15 @@ struct ConnectionLogin {
         let value: String
     }
 
-    init(serverPassword: String = "", defaultChannel: String = "", channelPassword: String = "") {
+    init(serverPassword: String = "", defaultRoom: String = "", roomPassword: String = "") {
         self.serverPassword = serverPassword
-        self.defaultChannel = defaultChannel
-        self.channelPassword = channelPassword
+        self.defaultRoom = defaultRoom
+        self.roomPassword = roomPassword
     }
 
     var coreOptions: LoginOptions {
-        LoginOptions(serverPassword: serverPassword, defaultChannel: defaultChannel,
-                     channelPassword: channelPassword)
+        LoginOptions(serverPassword: serverPassword, defaultRoom: defaultRoom,
+                     roomPassword: roomPassword)
     }
 
     mutating func takeInvitePrivilegeKey(for address: String) -> String? {
@@ -37,8 +37,8 @@ struct ConnectionLogin {
 
 extension ConnectionLogin {
     init(invite: ServerInvite, usesPrivilegeKey: Bool = true) {
-        self.init(serverPassword: invite.serverPassword, defaultChannel: invite.defaultChannel,
-                  channelPassword: invite.channelPassword)
+        self.init(serverPassword: invite.serverPassword, defaultRoom: invite.defaultRoom,
+                  roomPassword: invite.roomPassword)
         if usesPrivilegeKey, let key = invite.privilegeKey {
             invitePrivilegeKey = InvitePrivilegeKey(address: invite.address, value: key)
         }
@@ -50,10 +50,10 @@ struct ConnectionLoginFields: View {
 
     var body: some View {
         SecureField("Server password", text: $login.serverPassword)
-        TextField("Default channel", text: $login.defaultChannel)
+        TextField("Default room", text: $login.defaultRoom)
             .autocorrectionDisabled()
-        SecureField("Default channel password", text: $login.channelPassword)
-            .disabled(login.defaultChannel.isEmpty)
+        SecureField("Default room password", text: $login.roomPassword)
+            .disabled(login.defaultRoom.isEmpty)
     }
 }
 

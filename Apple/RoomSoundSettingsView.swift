@@ -73,8 +73,8 @@ struct AppSettingsView: View {
                 }
             }
             Section("Event Sounds") {
-                ForEach(ChannelSound.allCases, id: \.self) { cue in
-                    ChannelSoundToggle(cue: cue)
+                ForEach(RoomSound.allCases, id: \.self) { cue in
+                    RoomSoundToggle(cue: cue)
                 }
             }
             TalkGroupHistorySettings()
@@ -151,11 +151,11 @@ private struct ClientNotificationToggle: View {
     }
 }
 
-private struct ChannelSoundToggle: View {
-    let cue: ChannelSound
+private struct RoomSoundToggle: View {
+    let cue: RoomSound
     @AppStorage private var enabled: Bool
 
-    init(cue: ChannelSound) {
+    init(cue: RoomSound) {
         self.cue = cue
         _enabled = AppStorage(wrappedValue: true, cue.preferenceKey)
     }
@@ -168,9 +168,9 @@ private struct ChannelSoundToggle: View {
         switch cue {
         case .connected: "Server connection sound"
         case .disconnected: "Server disconnection sound"
-        case .channelChanged: "Channel switch sound"
-        case .memberJoined: "Member joins current channel"
-        case .memberLeft: "Member leaves current channel"
+        case .roomChanged: "Room switch sound"
+        case .memberJoined: "Member joins current room"
+        case .memberLeft: "Member leaves current room"
         }
     }
 }

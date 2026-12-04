@@ -6,7 +6,7 @@ struct MacConnectionsHome: View {
     @ObservedObject var tabs: ServerTabs
     let tabSelected: Bool
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
-    @AppStorage(ChannelTreeDensity.storageKey) private var density = ChannelTreeDensity.standard
+    @AppStorage(RoomTreeDensity.storageKey) private var density = RoomTreeDensity.standard
     @State private var selectedID: ServerBookmark.ID?
     @State private var utility: Utility?
 

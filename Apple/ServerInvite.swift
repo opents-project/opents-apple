@@ -10,8 +10,8 @@ struct ServerInvite {
     let address: String
     let nickname: String?
     let serverPassword: String
-    let defaultChannel: String
-    let channelPassword: String
+    let defaultRoom: String
+    let roomPassword: String
     let privilegeKey: String?
 
     static func matches(_ text: String) -> Bool {
@@ -38,22 +38,22 @@ struct ServerInvite {
             guard let queryPort = Self.positiveNumber(value, as: UInt16.self) else { return nil }
             port = Int(queryPort)
         }
-        // TeamSpeak gives cid precedence over the named channel. The TS3 handshake encodes a
-        // channel ID as /<id>, which is also accepted by the ordinary Default channel field.
-        let channel: String
+        // TeamSpeak gives cid precedence over the named room. The TS3 handshake encodes a
+        // room ID as /<id>, which is also accepted by the ordinary Default room field.
+        let room: String
         if let value = fields["cid"] {
             guard let id = Self.positiveNumber(value, as: UInt64.self) else { return nil }
-            channel = "/\(id)"
+            room = "/\(id)"
         } else {
-            channel = fields["channel"] ?? String(components.path.dropFirst())
+            room = fields["channel"] ?? String(components.path.dropFirst())
         }
-        guard channel.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        guard room.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
 
         address = host + (port.map { ":\($0)" } ?? "")
         nickname = fields["nickname"].flatMap { $0.isEmpty ? nil : $0 }
         serverPassword = fields["password"] ?? ""
-        defaultChannel = channel
-        channelPassword = channel.isEmpty ? "" : fields["channelpassword"] ?? ""
+        defaultRoom = room
+        roomPassword = room.isEmpty ? "" : fields["channelpassword"] ?? ""
         if let token = fields["token"], !token.isEmpty {
             guard !token.contains(where: \.isWhitespace) else { return nil }
             privilegeKey = token
@@ -62,7 +62,7 @@ struct ServerInvite {
         }
     }
 
-    static func shareURL(address: String, channelID: UInt64? = nil) -> URL? {
+    static func shareURL(address: String, roomID: UInt64? = nil) -> URL? {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let authority: String
         if IPv6Address(address) != nil {
@@ -73,9 +73,9 @@ struct ServerInvite {
         guard var components = URLComponents(string: "\(scheme)://\(authority)"),
               components.path.isEmpty, components.query == nil, !authority.hasSuffix(":"),
               serverHost(components) != nil else { return nil }
-        if let channelID {
-            guard channelID != 0 else { return nil }
-            components.queryItems = [URLQueryItem(name: "cid", value: String(channelID))]
+        if let roomID {
+            guard roomID != 0 else { return nil }
+            components.queryItems = [URLQueryItem(name: "cid", value: String(roomID))]
         }
         return components.url
     }

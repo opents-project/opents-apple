@@ -8,20 +8,20 @@ import UIKit
 #endif
 
 enum ClientNotificationKind: String, CaseIterable {
-    case privateMessage, channelMessage, serverMessage, poke, connectionInterrupted
+    case privateMessage, roomMessage, serverMessage, poke, connectionInterrupted
 
     static let enabledKey = "clientNotifications.v1.enabled"
 
     var preferenceKey: String { "clientNotifications.v1." + rawValue }
 
     var enabledByDefault: Bool {
-        self != .channelMessage && self != .serverMessage
+        self != .roomMessage && self != .serverMessage
     }
 
     var title: String {
         switch self {
         case .privateMessage: String(localized: "New private message")
-        case .channelMessage: String(localized: "New channel message")
+        case .roomMessage: String(localized: "New room message")
         case .serverMessage: String(localized: "New server message")
         case .poke: String(localized: "You were poked")
         case .connectionInterrupted: String(localized: "Server connection interrupted")
@@ -31,7 +31,7 @@ enum ClientNotificationKind: String, CaseIterable {
     init(chat: ChatScope) {
         switch chat {
         case .direct: self = .privateMessage
-        case .channel: self = .channelMessage
+        case .room: self = .roomMessage
         case .server: self = .serverMessage
         }
     }

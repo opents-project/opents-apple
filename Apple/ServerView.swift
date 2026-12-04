@@ -96,19 +96,19 @@ struct ServerView: View {
 }
 
 #if os(macOS)
-enum ChannelTreeDensity: String {
+enum RoomTreeDensity: String {
     case standard, compact
 
-    static let storageKey = "channelTreeDensity"
+    static let storageKey = "roomTreeDensity"
 }
 #endif
 
-extension ChannelNode {
+extension RoomNode {
     var isExpandable: Bool { children?.isEmpty == false || !room.memberDetails.isEmpty }
 }
 
 #if os(iOS)
-final class MobileChannelViewport {
+final class MobileRoomViewport {
     private var rows: [UInt64: CGFloat] = [:]
     private(set) var anchor: UInt64?
     var lastReveal: UUID?
@@ -125,34 +125,34 @@ final class MobileChannelViewport {
     }
 }
 
-private struct MobileChannelViewportKey: EnvironmentKey {
-    static let defaultValue: MobileChannelViewport? = nil
+private struct MobileRoomViewportKey: EnvironmentKey {
+    static let defaultValue: MobileRoomViewport? = nil
 }
 
 extension EnvironmentValues {
-    var mobileChannelViewport: MobileChannelViewport? {
-        get { self[MobileChannelViewportKey.self] }
-        set { self[MobileChannelViewportKey.self] = newValue }
+    var mobileRoomViewport: MobileRoomViewport? {
+        get { self[MobileRoomViewportKey.self] }
+        set { self[MobileRoomViewportKey.self] = newValue }
     }
 }
 #endif
 
-enum ChannelTreeRowLayout {
+enum RoomTreeRowLayout {
     static let iconWidth: CGFloat = 18
     static let iconSpacing: CGFloat = 5
 }
 
-struct ChannelRows<ChannelMenu: View>: View {
-    let nodes: [ChannelNode]
+struct RoomRows<RoomMenu: View>: View {
+    let nodes: [RoomNode]
     let current: UInt64?
     @Binding var expanded: Set<UInt64>
     let audio: VoiceAudio
     let generation: UInt64
     @Binding var selection: SidebarSelection?
     let memberDragScope: MemberDragScope?
-    @ViewBuilder var channelMenu: (Room) -> ChannelMenu
+    @ViewBuilder var roomMenu: (Room) -> RoomMenu
     #if os(iOS)
-    @Environment(\.mobileChannelViewport) private var viewport
+    @Environment(\.mobileRoomViewport) private var viewport
     #endif
 
     var body: some View {
@@ -164,12 +164,12 @@ struct ChannelRows<ChannelMenu: View>: View {
                     if !node.room.memberDetails.isEmpty {
                         MemberPlaybackList(members: node.room.memberDetails, audio: audio,
                                            generation: generation, selection: $selection,
-                                           channel: node.id, memberDragScope: memberDragScope)
+                                           room: node.id, memberDragScope: memberDragScope)
                     }
                     if let children = node.children {
-                        ChannelRows(nodes: children, current: current, expanded: $expanded, audio: audio,
+                        RoomRows(nodes: children, current: current, expanded: $expanded, audio: audio,
                                     generation: generation, selection: $selection, memberDragScope: memberDragScope,
-                                    channelMenu: channelMenu)
+                                    roomMenu: roomMenu)
                     }
                 } label: { link(node) }
                 .id(node.id)
@@ -179,14 +179,14 @@ struct ChannelRows<ChannelMenu: View>: View {
         }
     }
 
-    private func link(_ node: ChannelNode) -> some View {
-        NavigationLink(value: SidebarSelection.channel(node.id)) {
+    private func link(_ node: RoomNode) -> some View {
+        NavigationLink(value: SidebarSelection.room(node.id)) {
             HStack {
                 #if os(macOS)
-                HStack(spacing: ChannelTreeRowLayout.iconSpacing) {
+                HStack(spacing: RoomTreeRowLayout.iconSpacing) {
                     Image(systemName: current == node.id ? "person.wave.2.fill" : "bubble.left")
-                        .foregroundStyle(selection == .channel(node.id) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
-                        .frame(width: ChannelTreeRowLayout.iconWidth)
+                        .foregroundStyle(selection == .room(node.id) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                        .frame(width: RoomTreeRowLayout.iconWidth)
                         .accessibilityHidden(true)
                     Text(node.room.name)
                         .font(.body)
@@ -213,15 +213,15 @@ struct ChannelRows<ChannelMenu: View>: View {
                     }
                 } else {
                     Text(verbatim: "—").foregroundStyle(.secondary)
-                        .accessibilityLabel("Member count unavailable. Channel not subscribed.")
-                        .help("Member count unavailable. Channel not subscribed.")
+                        .accessibilityLabel("Member count unavailable. Room not subscribed.")
+                        .help("Member count unavailable. Room not subscribed.")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             #if os(iOS)
             .contentShape(Rectangle())
             #endif
-            .modifier(MemberChannelDrop(scope: memberDragScope, channel: node.id))
+            .modifier(MemberRoomDrop(scope: memberDragScope, room: node.id))
             #if os(iOS)
             .onGeometryChange(for: CGFloat?.self) { proxy in
                 let frame = proxy.frame(in: .scrollView(axis: .vertical))
@@ -232,7 +232,7 @@ struct ChannelRows<ChannelMenu: View>: View {
             #endif
         }
         #if os(iOS)
-        .contextMenu { channelMenu(node.room) }
+        .contextMenu { roomMenu(node.room) }
         #endif
     }
 }

@@ -5,18 +5,18 @@ use tsclientlib::prelude::*;
 use tsclientlib::{ChannelId, ChannelType, ClientId, Codec, Connection, MessageHandle};
 
 #[derive(uniffi::Enum)]
-pub enum ChannelLifetime {
+pub enum RoomLifetime {
     Temporary,
     SemiPermanent,
     Permanent,
 }
 
-impl From<ChannelLifetime> for ChannelType {
-    fn from(value: ChannelLifetime) -> Self {
+impl From<RoomLifetime> for ChannelType {
+    fn from(value: RoomLifetime) -> Self {
         match value {
-            ChannelLifetime::Temporary => Self::Temporary,
-            ChannelLifetime::SemiPermanent => Self::SemiPermanent,
-            ChannelLifetime::Permanent => Self::Permanent,
+            RoomLifetime::Temporary => Self::Temporary,
+            RoomLifetime::SemiPermanent => Self::SemiPermanent,
+            RoomLifetime::Permanent => Self::Permanent,
         }
     }
 }
@@ -37,12 +37,12 @@ impl From<ManagedCodec> for Codec {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum ChannelCapacity {
+pub enum RoomCapacity {
     Unlimited,
     Limited { maximum: u32 },
 }
 
-impl ChannelCapacity {
+impl RoomCapacity {
     pub(crate) fn from_book(value: ChannelClientLimit) -> Self {
         match value {
             ChannelClientLimit::Unlimited => Self::Unlimited,
@@ -70,25 +70,25 @@ fn validate_topic(topic: &str) -> Result<(), String> {
 }
 
 #[derive(uniffi::Enum)]
-pub enum ChannelChange {
+pub enum RoomChange {
     ReadDescription {
-        channel: u64,
+        room: u64,
     },
     Create {
         parent: u64,
         name: String,
-        lifetime: ChannelLifetime,
+        lifetime: RoomLifetime,
         codec: Option<ManagedCodec>,
         password: String,
         topic: String,
         description: String,
         // None leaves the choice to the server.
-        capacity: Option<ChannelCapacity>,
+        capacity: Option<RoomCapacity>,
     },
     Edit {
-        channel: u64,
+        room: u64,
         name: Option<String>,
-        lifetime: Option<ChannelLifetime>,
+        lifetime: Option<RoomLifetime>,
         codec: Option<ManagedCodec>,
         // None preserves the password. An empty value explicitly clears it.
         password: Option<String>,
@@ -96,15 +96,15 @@ pub enum ChannelChange {
         topic: Option<String>,
         description: Option<String>,
         // None preserves the existing capacity.
-        capacity: Option<ChannelCapacity>,
+        capacity: Option<RoomCapacity>,
     },
     Move {
-        channel: u64,
+        room: u64,
         parent: u64,
         predecessor: u64,
     },
     Delete {
-        channel: u64,
+        room: u64,
     },
     MoveMember {
         client_id: u16,
@@ -115,21 +115,21 @@ pub enum ChannelChange {
 }
 
 pub struct Request {
-    pub change: ChannelChange,
+    pub change: RoomChange,
     pub generation: u64,
     pub reply: oneshot::Sender<Option<String>>,
 }
 
-impl ChannelChange {
+impl RoomChange {
     pub fn send(self, con: &mut Connection) -> Result<MessageHandle, String> {
         let book = con.get_state().map_err(|error| error.to_string())?;
         let command = match self {
-            Self::ReadDescription { channel } => {
-                if !book.channels.contains_key(&ChannelId(channel)) {
-                    return Err("Channel is unavailable.".into());
+            Self::ReadDescription { room } => {
+                if !book.channels.contains_key(&ChannelId(room)) {
+                    return Err("Room is unavailable.".into());
                 }
                 return ts_bookkeeping::messages::c2s::OutChannelDescriptionRequestPart {
-                    channel_id: ChannelId(channel),
+                    channel_id: ChannelId(room),
                 }
                 .send_with_result(con)
                 .map_err(|error| error.to_string());
@@ -145,10 +145,10 @@ impl ChannelChange {
                 capacity,
             } => {
                 if name.trim().is_empty() {
-                    return Err("Enter a channel name.".into());
+                    return Err("Enter a room name.".into());
                 }
                 if parent != 0 && !book.channels.contains_key(&ChannelId(parent)) {
-                    return Err("The parent channel is unavailable.".into());
+                    return Err("The parent room is unavailable.".into());
                 }
                 let mut options = ChannelOptions::new(&name)
                     .parent_id(ChannelId(parent))
@@ -172,7 +172,7 @@ impl ChannelChange {
                 book.server.add_channel(options)
             }
             Self::Edit {
-                channel,
+                room,
                 name,
                 lifetime,
                 codec,
@@ -183,12 +183,12 @@ impl ChannelChange {
             } => {
                 let room = book
                     .channels
-                    .get(&ChannelId(channel))
-                    .ok_or("Channel is unavailable.")?;
+                    .get(&ChannelId(room))
+                    .ok_or("Room is unavailable.")?;
                 let mut update = room.edit();
                 if let Some(name) = &name {
                     if name.trim().is_empty() {
-                        return Err("Enter a channel name.".into());
+                        return Err("Enter a room name.".into());
                     }
                     update = update.set_name(name);
                 }
@@ -220,61 +220,61 @@ impl ChannelChange {
                 update.to_packet()
             }
             Self::Move {
-                channel,
+                room,
                 parent,
                 predecessor,
             } => {
-                let channel = ChannelId(channel);
+                let room_id = ChannelId(room);
                 let parent = ChannelId(parent);
                 let predecessor = ChannelId(predecessor);
                 let room = book
                     .channels
-                    .get(&channel)
-                    .ok_or("Channel is unavailable.")?;
+                    .get(&room_id)
+                    .ok_or("Room is unavailable.")?;
                 let mut ancestor = parent;
                 for _ in 0..=book.channels.len() {
                     if ancestor == ChannelId(0) {
                         break;
                     }
-                    if ancestor == channel {
-                        return Err("A channel cannot be moved inside itself.".into());
+                    if ancestor == room_id {
+                        return Err("A room cannot be moved inside itself.".into());
                     }
                     ancestor = book
                         .channels
                         .get(&ancestor)
-                        .ok_or("The parent channel is unavailable.")?
+                        .ok_or("The parent room is unavailable.")?
                         .parent;
                 }
                 if ancestor != ChannelId(0) {
-                    return Err("The parent channel is unavailable.".into());
+                    return Err("The parent room is unavailable.".into());
                 }
                 if predecessor != ChannelId(0)
-                    && (predecessor == channel
+                    && (predecessor == room_id
                         || !book
                             .channels
                             .get(&predecessor)
                             .is_some_and(|sibling| sibling.parent == parent))
                 {
-                    return Err("The selected channel position is unavailable.".into());
+                    return Err("The selected room position is unavailable.".into());
                 }
                 if room.parent == parent {
                     room.edit().set_order(predecessor).to_packet()
                 } else {
                     ts_bookkeeping::messages::c2s::OutChannelMovePart {
-                        channel_id: channel,
+                        channel_id: room_id,
                         parent_id: parent,
                         order: Some(predecessor),
                     }
                     .to_packet()
                 }
             }
-            Self::Delete { channel } => {
-                let channel = ChannelId(channel);
-                if !book.channels.contains_key(&channel) {
-                    return Err("Channel is unavailable.".into());
+            Self::Delete { room } => {
+                let room = ChannelId(room);
+                if !book.channels.contains_key(&room) {
+                    return Err("Room is unavailable.".into());
                 }
                 ts_bookkeeping::messages::c2s::OutChannelDeletePart {
-                    channel_id: channel,
+                    channel_id: room,
                     force: false,
                 }
                 .to_packet()
@@ -287,12 +287,12 @@ impl ChannelChange {
             } => {
                 let destination = ChannelId(destination);
                 if !book.channels.contains_key(&destination) {
-                    return Err("Channel is unavailable.".into());
+                    return Err("Room is unavailable.".into());
                 }
                 MemberTarget::new(client_id, database_id)
                     .validate_online(con, ChannelId(source))?;
                 if ChannelId(source) == destination {
-                    return Err("The member is already in this channel.".into());
+                    return Err("The member is already in this room.".into());
                 }
                 ts_bookkeeping::messages::c2s::OutClientMovePart {
                     client_id: ClientId(client_id),

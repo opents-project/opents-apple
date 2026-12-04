@@ -9,7 +9,7 @@ struct TemporaryPasswordsTarget: Identifiable {
 
 struct TemporaryPasswordsView: View {
     let target: TemporaryPasswordsTarget
-    let channels: [ChannelNode]
+    let rooms: [RoomNode]
     let isCurrent: () -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -24,8 +24,8 @@ struct TemporaryPasswordsView: View {
     @State private var password = ""
     @State private var description = ""
     @State private var validityMinutes = "60"
-    @State private var channelID: UInt64 = 0
-    @State private var channelPassword = ""
+    @State private var roomID: UInt64 = 0
+    @State private var roomPassword = ""
 
     var body: some View {
         NavigationStack {
@@ -100,7 +100,7 @@ struct TemporaryPasswordsView: View {
                         LabeledContent("Expires") {
                             Text(Date(timeIntervalSince1970: Double(row.expiresAt)), format: .dateTime)
                         }
-                        LabeledContent("Join Channel") { channelLabel(row.channelId) }
+                        LabeledContent("Join Room") { roomLabel(row.roomId) }
                         if revealed == row.password {
                             Text(verbatim: row.password).monospaced().textSelection(.enabled).privacySensitive()
                         }
@@ -145,14 +145,14 @@ struct TemporaryPasswordsView: View {
                     .keyboardType(.numberPad)
                     #endif
             }
-            Picker("Join Channel", selection: $channelID) {
-                Text("Default channel").tag(UInt64(0))
-                ForEach(channelChoices) { channel in
-                    Text(channel.path).tag(channel.id)
+            Picker("Join Room", selection: $roomID) {
+                Text("Default room").tag(UInt64(0))
+                ForEach(roomChoices) { room in
+                    Text(room.path).tag(room.id)
                 }
             }
-            if channelID != 0 {
-                SecureField("Channel Password (optional)", text: $channelPassword)
+            if roomID != 0 {
+                SecureField("Room Password (optional)", text: $roomPassword)
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -160,30 +160,30 @@ struct TemporaryPasswordsView: View {
             }
         }
         .disabled(busy)
-        .onChange(of: channelID) { _, _ in channelPassword = "" }
+        .onChange(of: roomID) { _, _ in roomPassword = "" }
     }
 
-    private struct ChannelChoice: Identifiable {
+    private struct RoomChoice: Identifiable {
         let id: UInt64
         let path: String
     }
 
-    private var channelChoices: [ChannelChoice] {
-        func choices(_ nodes: [ChannelNode], parents: [String]) -> [ChannelChoice] {
+    private var roomChoices: [RoomChoice] {
+        func choices(_ nodes: [RoomNode], parents: [String]) -> [RoomChoice] {
             nodes.flatMap { node in
                 let path = parents + [node.room.name]
-                return [ChannelChoice(id: node.id, path: path.joined(separator: " / "))]
+                return [RoomChoice(id: node.id, path: path.joined(separator: " / "))]
                     + choices(node.children ?? [], parents: path)
             }
         }
-        return choices(channels, parents: [])
+        return choices(rooms, parents: [])
     }
 
-    @ViewBuilder private func channelLabel(_ id: UInt64) -> some View {
+    @ViewBuilder private func roomLabel(_ id: UInt64) -> some View {
         if id == 0 {
-            Text("Default channel")
-        } else if let channel = channelChoices.first(where: { $0.id == id }) {
-            Text(channel.path)
+            Text("Default room")
+        } else if let room = roomChoices.first(where: { $0.id == id }) {
+            Text(room.path)
         } else {
             Text("#\(id)")
         }
@@ -192,7 +192,7 @@ struct TemporaryPasswordsView: View {
     private var canCreate: Bool {
         !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && durationSeconds != nil
-            && (channelID == 0 || channelChoices.contains(where: { $0.id == channelID }))
+            && (roomID == 0 || roomChoices.contains(where: { $0.id == roomID }))
     }
 
     private var durationSeconds: UInt32? {
@@ -205,8 +205,8 @@ struct TemporaryPasswordsView: View {
         password = ""
         description = ""
         validityMinutes = "60"
-        channelID = 0
-        channelPassword = ""
+        roomID = 0
+        roomPassword = ""
     }
 
     private func reload() async {
@@ -227,7 +227,7 @@ struct TemporaryPasswordsView: View {
         error = nil
         let failure = await target.session.createTemporaryServerPassword(
             password: password, description: description, durationSeconds: durationSeconds,
-            channelId: channelID, channelPassword: channelPassword, generation: target.generation)
+            roomId: roomID, roomPassword: roomPassword, generation: target.generation)
         busy = false
         guard isCurrent() else { return }
         if let failure {

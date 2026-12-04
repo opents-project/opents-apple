@@ -2,18 +2,18 @@ import Foundation
 
 @main struct OfflineFilesCheck {
     static func main() {
-        let root = ChannelFilePath.root
+        let root = RoomFilePath.root
         precondition(root.parent == nil && root.display == "/")
-        precondition(ChannelFilePath("//Documents/./") == root.child("Documents"))
-        precondition(ChannelFilePath("/cafe\u{301}")?.display == "/café")
+        precondition(RoomFilePath("//Documents/./") == root.child("Documents"))
+        precondition(RoomFilePath("/cafe\u{301}")?.display == "/café")
         for path in ["", "relative", "/..", "/Documents/../notes.txt", "/a\\..\\b", "/a\u{0}b"] {
-            precondition(ChannelFilePath(path) == nil, path)
+            precondition(RoomFilePath(path) == nil, path)
         }
         for name in ["", ".", "..", "a/b", "/outside", "a\\b"] { precondition(root.child(name) == nil) }
         precondition(root.child("Empty")?.parent == root)
 
         var browser = OfflineFileBrowser()
-        func navigate(_ path: ChannelFilePath) {
+        func navigate(_ path: RoomFilePath) {
             let read = browser.open(path)!
             browser.receive(OfflineFileBrowser.sample(read), for: read)
         }

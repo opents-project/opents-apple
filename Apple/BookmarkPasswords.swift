@@ -3,9 +3,9 @@ import Security
 
 struct BookmarkPasswords: Codable {
     var server: String
-    var channel: String
+    var room: String
 
-    var isEmpty: Bool { server.isEmpty && channel.isEmpty }
+    var isEmpty: Bool { server.isEmpty && room.isEmpty }
 }
 
 struct BookmarkPasswordStore {

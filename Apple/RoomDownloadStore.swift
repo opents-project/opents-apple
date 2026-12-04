@@ -2,11 +2,11 @@ import CryptoKit
 import Darwin
 import Foundation
 
-struct ChannelDownloadStore {
+struct RoomDownloadStore {
     let server: String
     let identity: String
-    let channel: UInt64
-    var root = URL.applicationSupportDirectory.appending(path: "OpenTS/ChannelDownloads-v1")
+    let room: UInt64
+    var root = URL.applicationSupportDirectory.appending(path: "OpenTS/RoomDownloads-v1")
 
     struct Version: Codable, Equatable {
         let size: UInt64
@@ -28,7 +28,7 @@ struct ChannelDownloadStore {
     }
 
     private func folder(for remotePath: String) -> URL {
-        let key = [server, identity, String(channel), remotePath]
+        let key = [server, identity, String(room), remotePath]
             .map { "\($0.utf8.count).\($0)" }.joined()
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return root.appending(path: digest, directoryHint: .isDirectory)
@@ -90,7 +90,7 @@ struct ChannelDownloadStore {
         deinit { close(descriptor) }
 
         func state(for version: Version) -> State {
-            ChannelDownloadStore.state(in: folder, name: name, version: version)
+            RoomDownloadStore.state(in: folder, name: name, version: version)
         }
 
         func writeReceipt(for version: Version, complete: Bool) throws {

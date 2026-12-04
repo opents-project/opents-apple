@@ -56,7 +56,7 @@ async fn avatar_and_group_icon_round_trip() {
     query(&mut stream, &format!("login serveradmin {password}"));
     query(&mut stream, "use sid=1");
     let session = Session::new(voice.to_string(), "OpenTS-Artwork-QA".into(), generate_identity(), None);
-    let connected = wait_for(&session, |s| s.current_channel.is_some()).await;
+    let connected = wait_for(&session, |s| s.current_room.is_some()).await;
     let member = connected.rooms.iter().flat_map(|r| &r.member_details).find(|m| m.is_self).unwrap();
     let uid = member.uid.clone().unwrap();
     let db = member.database_id;
@@ -80,7 +80,7 @@ async fn avatar_and_group_icon_round_trip() {
     let icon_id = 3_602_956_989u32;
     let source = path.join("source.png").to_str().unwrap().to_owned();
     std::fs::write(&source, &png).unwrap();
-    let artwork = session.channel_file_job_for_generation(0, String::new(), generation);
+    let artwork = session.room_file_job_for_generation(0, String::new(), generation);
     assert_eq!(artwork.upload_avatar(source.clone()).await.error, None);
     assert_eq!(session.set_avatar_revision(revision.into(), generation).await, None);
     let avatar = path.join("avatar.png").to_str().unwrap().to_owned();
@@ -141,7 +141,7 @@ async fn reads_and_edits_only_the_requested_properties() {
         generate_identity(),
         None,
     );
-    let connected = wait_for(&actor, |snapshot| snapshot.current_channel.is_some()).await;
+    let connected = wait_for(&actor, |snapshot| snapshot.current_room.is_some()).await;
     let generation = connected.audio_generation;
     let dbid = connected
         .rooms

@@ -122,7 +122,7 @@ async fn away_preserves_listening_and_whisper_uses_a_confirmed_temporary_return(
         wait_for_audio(
             &background,
             heard_before,
-            "away listener missed ordinary channel audio",
+            "away listener missed ordinary room audio",
         )
         .await;
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -130,14 +130,14 @@ async fn away_preserves_listening_and_whisper_uses_a_confirmed_temporary_return(
         let bystander_before = witness.audio().diagnostics().rx_packets;
         assert_eq!(sent_frames(&background).await, 0);
         let audio = background.audio();
-        audio.set_channel_capture_suppressed(true);
+        audio.set_room_capture_suppressed(true);
         assert_eq!(background.set_away(None, generation).await, None);
         wait_for(&target, |s| {
             member(s, &uid).is_some_and(|m| m.away_message.is_none())
         })
         .await;
         let token = audio.begin_group_whisper(WhisperTargets {
-            channels: vec![],
+            rooms: vec![],
             client_uids: vec![target_uid.clone()],
         });
         let target_before = target.audio().diagnostics().rx_packets;
@@ -164,7 +164,7 @@ async fn away_preserves_listening_and_whisper_uses_a_confirmed_temporary_return(
             member(s, &uid).is_some_and(|m| m.away_message.as_deref() == Some(reason))
         })
         .await;
-        audio.set_channel_capture_suppressed(false);
+        audio.set_room_capture_suppressed(false);
         assert_eq!(sent_frames(&background).await, 0);
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -200,7 +200,7 @@ async fn send_pcm(session: &Session, group: Option<(u64, u64)>) -> u64 {
 }
 
 #[tokio::test]
-#[ignore = "creates a moderated channel and grants one identity rights on a disposable TS3 instance"]
+#[ignore = "creates a moderated room and grants one identity rights on a disposable TS3 instance"]
 async fn request_cancel_grant_and_revoke_talk_power() {
     let voice: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
         .unwrap()
@@ -215,7 +215,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
     query(&mut control, &format!("login serveradmin {password}")).await;
     query(&mut control, "use sid=1").await;
     let rooms = query(&mut control, "channelcreate channel_name=Talk\\sPower\\sQA channel_flag_permanent=1 channel_needed_talk_power=50").await;
-    let channel = id(&rooms, "cid=");
+    let room = id(&rooms, "cid=");
     let groups = query(&mut control, "servergrouplist").await;
     let admin_group = groups
         .split('|')
@@ -238,13 +238,13 @@ async fn request_cancel_grant_and_revoke_talk_power() {
     .await;
 
     let first = wait_for(&requester, |s| member(s, &s.identity_uid).is_some()).await;
-    let lobby = first.current_channel.unwrap();
+    let lobby = first.current_room.unwrap();
     let requester_uid = first.identity_uid;
-    assert_ne!(channel, lobby);
+    assert_ne!(room, lobby);
     for session in [&requester, &moderator, &visitor] {
-        wait_for(session, |s| s.rooms.iter().any(|room| room.id == channel)).await;
-        assert!(session.join_channel(channel, String::new()).await.is_none());
-        wait_for(session, |s| s.current_channel == Some(channel)).await;
+        wait_for(session, |s| s.rooms.iter().any(|candidate| candidate.id == room)).await;
+        assert!(session.join_room(room, String::new()).await.is_none());
+        wait_for(session, |s| s.current_room == Some(room)).await;
     }
     let initial = wait_for(&moderator, |s| member(s, &requester_uid).is_some()).await;
     let target = member(&initial, &requester_uid).unwrap();
@@ -252,7 +252,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
         initial
             .rooms
             .iter()
-            .find(|r| r.id == channel)
+            .find(|r| r.id == room)
             .unwrap()
             .needed_talk_power,
         Some(50)
@@ -274,20 +274,20 @@ async fn request_cancel_grant_and_revoke_talk_power() {
 
     assert_eq!(
         requester
-            .change_talk_power(request(Some("stale")), channel, generation + 1)
+            .change_talk_power(request(Some("stale")), room, generation + 1)
             .await,
         Some(TalkPowerFailure::Interrupted)
     );
     assert_eq!(
         requester
-            .change_talk_power(request(Some("other channel")), lobby, generation)
+            .change_talk_power(request(Some("other room")), lobby, generation)
             .await,
-        Some(TalkPowerFailure::ChannelChanged)
+        Some(TalkPowerFailure::RoomChanged)
     );
     for reason in ["", "申请发言 | QA"] {
         assert_eq!(
             requester
-                .change_talk_power(request(Some(reason)), channel, generation)
+                .change_talk_power(request(Some(reason)), room, generation)
                 .await,
             None
         );
@@ -303,7 +303,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
         assert!(id(&row, "client_talk_request=") > 0);
         assert_eq!(
             requester
-                .change_talk_power(request(None), channel, generation)
+                .change_talk_power(request(None), room, generation)
                 .await,
             None
         );
@@ -321,7 +321,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
 
     let guest_generation = visitor.snapshot().audio_generation;
     let denied = visitor
-        .change_talk_power(set_grant(true, &requester_uid), channel, guest_generation)
+        .change_talk_power(set_grant(true, &requester_uid), room, guest_generation)
         .await;
     assert!(
         matches!(denied, Some(TalkPowerFailure::PermissionDenied { .. })),
@@ -332,7 +332,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
         moderator
             .change_talk_power(
                 set_grant(true, "nonmatching UID"),
-                channel,
+                room,
                 moderator_generation
             )
             .await,
@@ -340,7 +340,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
     );
     assert_eq!(
         requester
-            .change_talk_power(request(Some("Please grant")), channel, generation)
+            .change_talk_power(request(Some("Please grant")), room, generation)
             .await,
         None
     );
@@ -355,7 +355,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
             moderator
                 .change_talk_power(
                     set_grant(grant, &requester_uid),
-                    channel,
+                    room,
                     moderator_generation
                 )
                 .await,
@@ -379,13 +379,13 @@ async fn request_cancel_grant_and_revoke_talk_power() {
         assert!(observed.talk_power_request.is_none());
         assert_eq!(sent_frames(&requester).await > 0, grant);
     }
-    assert!(requester.join_channel(lobby, String::new()).await.is_none());
+    assert!(requester.join_room(lobby, String::new()).await.is_none());
     let row = query(&mut control, &format!("clientinfo clid={target_id}")).await;
     assert_eq!(id(&row, "cid="), lobby);
     wait_for(&moderator, |s| {
         !s.rooms
             .iter()
-            .find(|room| room.id == channel)
+            .find(|candidate| candidate.id == room)
             .unwrap()
             .member_details
             .iter()
@@ -396,7 +396,7 @@ async fn request_cancel_grant_and_revoke_talk_power() {
         moderator
             .change_talk_power(
                 set_grant(true, &requester_uid),
-                channel,
+                room,
                 moderator_generation
             )
             .await,
@@ -442,7 +442,7 @@ async fn whisper_priority_and_recording_interoperate() {
     let speaker_initial = wait_for(&speaker, |s| member(s, &s.identity_uid).is_some()).await;
     let witness_initial = wait_for(&witness, |s| member(s, &s.identity_uid).is_some()).await;
     let recipient_initial = wait_for(&recipient, |s| member(s, &s.identity_uid).is_some()).await;
-    let lobby = speaker_initial.current_channel.unwrap();
+    let lobby = speaker_initial.current_room.unwrap();
     assert_ne!(lobby, remote_room);
     let speaker_db = member(&speaker_initial, &speaker_initial.identity_uid)
         .unwrap()
@@ -463,7 +463,7 @@ async fn whisper_priority_and_recording_interoperate() {
                 speaker_initial.audio_generation,
             )
             .await,
-        "the default Server Admin can change a guest's priority speaker status in a channel without direct permissions"
+        "the default Server Admin can change a guest's priority speaker status in a room without direct permissions"
     );
     assert!(
         !recipient
@@ -560,12 +560,12 @@ async fn whisper_priority_and_recording_interoperate() {
     println!("Recording status acknowledged and independently read back on start and stop");
 
     assert!(recipient
-        .join_channel(remote_room, String::new())
+        .join_room(remote_room, String::new())
         .await
         .is_none());
-    wait_for(&recipient, |s| s.current_channel == Some(remote_room)).await;
+    wait_for(&recipient, |s| s.current_room == Some(remote_room)).await;
     speaker
-        .change_channel_subscription(remote_room, false, true, speaker_initial.audio_generation)
+        .change_room_subscription(remote_room, false, true, speaker_initial.audio_generation)
         .await;
     wait_for(&speaker, |s| {
         member(s, &recipient_initial.identity_uid).is_some()
@@ -580,17 +580,17 @@ async fn whisper_priority_and_recording_interoperate() {
             .is_some_and(|me| me.microphone_enabled && me.output_enabled)
     })
     .await;
-    for (channels, client_uids) in [
+    for (rooms, client_uids) in [
         (Vec::new(), vec![recipient_initial.identity_uid.clone()]),
         (vec![remote_room], Vec::new()),
     ] {
-        let expected_channels = channels.clone();
+        let expected_rooms = rooms.clone();
         let expected_uids = client_uids.clone();
         let voice = speaker.audio();
-        voice.set_channel_capture_suppressed(true);
+        voice.set_room_capture_suppressed(true);
         let unavailable_uid = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned();
         let token = voice.begin_group_whisper(WhisperTargets {
-            channels,
+            rooms,
             client_uids: client_uids.into_iter().chain([unavailable_uid]).collect(),
         });
         assert_ne!(token, 0);
@@ -611,12 +611,12 @@ async fn whisper_priority_and_recording_interoperate() {
         assert!(send_pcm(&speaker, Some((token, 2))).await > 0);
         let first = voice.group_whisper_receipt(token, 1);
         assert!(first.complete);
-        assert_eq!(first.channels, expected_channels);
+        assert_eq!(first.rooms, expected_rooms);
         assert_eq!(first.client_uids, expected_uids);
         voice.end_group_whisper(token);
         let second = voice.group_whisper_receipt(token, 2);
         assert!(second.complete);
-        assert_eq!(second.channels, expected_channels);
+        assert_eq!(second.rooms, expected_rooms);
         assert_eq!(second.client_uids, expected_uids);
         assert!(voice.group_whisper_has_sent(token));
     }
@@ -630,13 +630,13 @@ async fn whisper_priority_and_recording_interoperate() {
     }));
     assert!(witness.audio().take_talk_history(true).is_empty());
     let voice = speaker.audio();
-    voice.set_channel_capture_suppressed(true);
+    voice.set_room_capture_suppressed(true);
     let token = voice.begin_group_whisper(WhisperTargets {
-        channels: vec![],
+        rooms: vec![],
         client_uids: vec!["AAAAAAAAAAAAAAAAAAAAAAAAAAA=".into()],
     });
     assert_ne!(token, 0);
-    // An unavailable member drops capture while ordinary channel audio is fenced.
+    // An unavailable member drops capture while ordinary room audio is fenced.
     assert_eq!(send_pcm(&speaker, Some((token, 1))).await, 0);
     assert!(!voice.group_whisper_has_sent(token));
     let witness_before = witness.audio().diagnostics().rx_packets;
@@ -644,9 +644,9 @@ async fn whisper_priority_and_recording_interoperate() {
     voice.end_group_whisper(token);
     let no_targets = voice.group_whisper_receipt(token, 1);
     assert!(
-        no_targets.complete && no_targets.channels.is_empty() && no_targets.client_uids.is_empty()
+        no_targets.complete && no_targets.rooms.is_empty() && no_targets.client_uids.is_empty()
     );
-    voice.set_channel_capture_suppressed(false);
+    voice.set_room_capture_suppressed(false);
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::timeout(Duration::from_secs(2), async {
         while witness.audio().diagnostics().rx_packets <= witness_before {
@@ -654,16 +654,16 @@ async fn whisper_priority_and_recording_interoperate() {
         }
     })
     .await
-    .expect("ordinary audio did not reach the sender's channel");
+    .expect("ordinary audio did not reach the sender's room");
     assert_eq!(recipient.audio().diagnostics().rx_packets, recipient_before);
-    println!("Member and channel whispers reached only the remote target; inactive target never fell back to ordinary speech");
+    println!("Member and room whispers reached only the remote target; inactive target never fell back to ordinary speech");
 
     recipient
         .audio()
         .set_filtered_talk_senders(vec![speaker_initial.identity_uid.clone()]);
-    voice.set_channel_capture_suppressed(true);
+    voice.set_room_capture_suppressed(true);
     let token = voice.begin_group_whisper(WhisperTargets {
-        channels: vec![],
+        rooms: vec![],
         client_uids: vec![recipient_initial.identity_uid.clone()],
     });
     assert_ne!(token, 0);
@@ -677,10 +677,10 @@ async fn whisper_priority_and_recording_interoperate() {
         .iter()
         .all(|clip| clip.not_played_live && !clip.pcm.is_empty()));
     voice.end_group_whisper(token);
-    voice.set_channel_capture_suppressed(false);
+    voice.set_room_capture_suppressed(false);
 
-    assert!(recipient.join_channel(lobby, String::new()).await.is_none());
-    wait_for(&recipient, |s| s.current_channel == Some(lobby)).await;
+    assert!(recipient.join_room(lobby, String::new()).await.is_none());
+    wait_for(&recipient, |s| s.current_room == Some(lobby)).await;
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::timeout(Duration::from_secs(2), async {
         while recipient.audio().diagnostics().rx_packets <= recipient_before {
@@ -688,8 +688,8 @@ async fn whisper_priority_and_recording_interoperate() {
         }
     })
     .await
-    .expect("the talk sender filter dropped ordinary channel audio");
-    println!("Filtered talks were archived without live playback; ordinary channel audio remained audible");
+    .expect("the talk sender filter dropped ordinary room audio");
+    println!("Filtered talks were archived without live playback; ordinary room audio remained audible");
 
     for session in [&speaker, &recipient, &witness] {
         session.disconnect();

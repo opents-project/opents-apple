@@ -72,7 +72,7 @@ final class ServerArtwork: ObservableObject {
             } catch { return nil }
             defer { try? FileManager.default.removeItem(at: directory) }
             let destination = directory.appending(path: "image")
-            let job = session.channelFileJobForGeneration(channel: 0, password: "", generation: generation)
+            let job = session.roomFileJobForGeneration(room: 0, password: "", generation: generation)
             let result = await withTaskCancellationHandler {
                 switch source {
                 case .avatar(let uid, _):

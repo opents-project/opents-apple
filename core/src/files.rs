@@ -23,19 +23,19 @@ use ts_bookkeeping::messages::c2s::{
 use tsclientlib::{prelude::*, ChannelId, Connection, InMessage, MessageHandle, StreamItem};
 
 #[derive(Clone, uniffi::Record)]
-pub struct RemoteChannelFile {
+pub struct RemoteRoomFile {
     pub name: String,
     pub size: u64,
     pub directory: bool,
     pub modified_at: i64,
 }
 #[derive(uniffi::Record)]
-pub struct ChannelFileResult {
-    pub entries: Vec<RemoteChannelFile>,
+pub struct RoomFileResult {
+    pub entries: Vec<RemoteRoomFile>,
     pub error: Option<String>,
 }
-type Outcome = Result<Vec<RemoteChannelFile>, String>;
-impl From<Outcome> for ChannelFileResult {
+type Outcome = Result<Vec<RemoteRoomFile>, String>;
+impl From<Outcome> for RoomFileResult {
     fn from(result: Outcome) -> Self {
         match result {
             Ok(entries) => Self {
@@ -51,8 +51,8 @@ impl From<Outcome> for ChannelFileResult {
 }
 
 #[derive(uniffi::Object)]
-pub struct ChannelFileJob {
-    channel: u64,
+pub struct RoomFileJob {
+    room: u64,
     password: String,
     generation: u64,
     sender: mpsc::Sender<Request>,
@@ -60,13 +60,13 @@ pub struct ChannelFileJob {
     progress: Arc<Progress>,
 }
 pub(crate) fn job(
-    channel: u64,
+    room: u64,
     password: String,
     generation: u64,
     sender: mpsc::Sender<Request>,
-) -> Arc<ChannelFileJob> {
-    Arc::new(ChannelFileJob {
-        channel,
+) -> Arc<RoomFileJob> {
+    Arc::new(RoomFileJob {
+        room,
         password,
         generation,
         sender,
@@ -117,7 +117,7 @@ impl Operation {
 }
 
 pub(crate) struct Request {
-    channel: u64,
+    room: u64,
     password: String,
     generation: u64,
     path: String,
@@ -138,14 +138,14 @@ fn safe_path(path: &str) -> bool {
     path.strip_prefix('/')
         .is_some_and(|rest| rest.split('/').all(safe_component))
 }
-impl ChannelFileJob {
-    async fn request(&self, path: String, op: Operation) -> ChannelFileResult {
+impl RoomFileJob {
+    async fn request(&self, path: String, op: Operation) -> RoomFileResult {
         if !(path == "/" && matches!(op, Operation::List) || safe_path(&path)) {
             return Err("Invalid remote path".into()).into();
         }
         let (reply, rx) = oneshot::channel();
         let request = Request {
-            channel: self.channel,
+            room: self.room,
             password: self.password.clone(),
             generation: self.generation,
             path,
@@ -164,7 +164,7 @@ impl ChannelFileJob {
     }
 }
 #[uniffi::export]
-impl ChannelFileJob {
+impl RoomFileJob {
     pub fn transferred_fraction(&self) -> Option<f64> {
         let total = self.progress.total.load(Ordering::Relaxed);
         (total > 0).then(|| self.progress.bytes.load(Ordering::Relaxed) as f64 / total as f64)
@@ -172,10 +172,10 @@ impl ChannelFileJob {
     pub fn cancel(&self) {
         self.cancel.send_replace(true);
     }
-    pub async fn list_files(&self, path: String) -> ChannelFileResult {
+    pub async fn list_files(&self, path: String) -> RoomFileResult {
         self.request(path, Operation::List).await
     }
-    pub async fn create_directory(&self, parent: String, name: String) -> ChannelFileResult {
+    pub async fn create_directory(&self, parent: String, name: String) -> RoomFileResult {
         if !safe_component(&name) {
             return Err("Invalid file name".into()).into();
         }
@@ -189,16 +189,16 @@ impl ChannelFileJob {
         };
         self.request(path, Operation::CreateDirectory).await
     }
-    pub async fn rename(&self, path: String, name: String) -> ChannelFileResult {
+    pub async fn rename(&self, path: String, name: String) -> RoomFileResult {
         if !safe_component(&name) {
             return Err("Invalid file name".into()).into();
         }
         self.request(path, Operation::Rename(name)).await
     }
-    pub async fn delete(&self, path: String) -> ChannelFileResult {
+    pub async fn delete(&self, path: String) -> RoomFileResult {
         self.request(path, Operation::Delete).await
     }
-    pub async fn download(&self, path: String, destination: String) -> ChannelFileResult {
+    pub async fn download(&self, path: String, destination: String) -> RoomFileResult {
         self.request(
             path,
             Operation::Download(DownloadTarget::fresh(destination.into())),
@@ -210,7 +210,7 @@ impl ChannelFileJob {
         path: String,
         destination: String,
         expected_size: u64,
-    ) -> ChannelFileResult {
+    ) -> RoomFileResult {
         self.request(
             path,
             Operation::Download(DownloadTarget {
@@ -222,20 +222,20 @@ impl ChannelFileJob {
         .await
     }
 
-    pub async fn download_server_icon(&self, icon_id: u32, destination: String) -> ChannelFileResult {
-        if self.channel != 0 || icon_id == 0 {
+    pub async fn download_server_icon(&self, icon_id: u32, destination: String) -> RoomFileResult {
+        if self.room != 0 || icon_id == 0 {
             return Err("Invalid server icon".into()).into();
         }
         self.download_server_image(format!("/icon_{icon_id}"), destination, 64 * 1024)
             .await
     }
 
-    pub async fn download_avatar(&self, uid: String, destination: String) -> ChannelFileResult {
+    pub async fn download_avatar(&self, uid: String, destination: String) -> RoomFileResult {
         use base64::Engine as _;
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(uid.as_bytes()) else {
             return Err("Invalid avatar identity".into()).into();
         };
-        if self.channel != 0 || bytes.len() != 20 {
+        if self.room != 0 || bytes.len() != 20 {
             return Err("Invalid avatar identity".into()).into();
         }
         let uid = tsproto_types::Uid::from_bytes(&bytes);
@@ -246,7 +246,7 @@ impl ChannelFileJob {
         )
         .await
     }
-    pub async fn upload(&self, path: String, source: String) -> ChannelFileResult {
+    pub async fn upload(&self, path: String, source: String) -> RoomFileResult {
         let input = std::fs::File::open(source).and_then(|f| {
             let meta = f.metadata()?;
             if !meta.is_file() {
@@ -260,8 +260,8 @@ impl ChannelFileJob {
         }
     }
 
-    pub async fn upload_avatar(&self, source: String) -> ChannelFileResult {
-        if self.channel != 0 {
+    pub async fn upload_avatar(&self, source: String) -> RoomFileResult {
+        if self.room != 0 {
             return Err("Invalid avatar destination".into()).into();
         }
         let input = std::fs::File::open(source).and_then(|file| {
@@ -279,28 +279,28 @@ impl ChannelFileJob {
         }
     }
 
-    pub async fn remove_avatar(&self) -> ChannelFileResult {
-        if self.channel != 0 {
+    pub async fn remove_avatar(&self) -> RoomFileResult {
+        if self.room != 0 {
             return Err("Invalid avatar destination".into()).into();
         }
         self.request("/avatar_".into(), Operation::Delete).await
     }
 
-    pub async fn upload_server_icon(&self, icon_id: u32, source: String) -> ChannelFileResult {
-        if self.channel != 0 || icon_id == 0 {
+    pub async fn upload_server_icon(&self, icon_id: u32, source: String) -> RoomFileResult {
+        if self.room != 0 || icon_id == 0 {
             return Err("Invalid server icon".into()).into();
         }
         self.upload(format!("/icon_{icon_id}"), source).await
     }
 }
 
-impl ChannelFileJob {
+impl RoomFileJob {
     async fn download_server_image(
         &self,
         path: String,
         destination: String,
         maximum_size: u64,
-    ) -> ChannelFileResult {
+    ) -> RoomFileResult {
         self.request(
             path,
             Operation::Download(DownloadTarget {
@@ -317,7 +317,7 @@ struct Active {
     request: Request,
     command: MessageHandle,
     id: u16,
-    rows: BTreeMap<String, RemoteChannelFile>,
+    rows: BTreeMap<String, RemoteRoomFile>,
     deadline: Instant,
     copy: Option<JoinHandle<io::Result<()>>>,
     upload_confirmed: watch::Sender<bool>,
@@ -336,7 +336,7 @@ pub(crate) struct Worker {
     suspended: Option<Request>,
     server_key: Option<String>,
     next_id: u16,
-    // The finish notification has only channel and path. Drain an abandoned list
+    // The finish notification has only room and path. Drain an abandoned list
     // before allowing another request for that same directory.
     abandoned: HashMap<(u64, String), MessageHandle>,
 }
@@ -369,14 +369,14 @@ impl Worker {
                 return Err("Cancelled".into());
             }
             if matches!(r.op, Operation::List)
-                && self.abandoned.contains_key(&(r.channel, r.path.clone()))
+                && self.abandoned.contains_key(&(r.room, r.path.clone()))
             {
                 return Err(
                     "The previous directory request is still pending. Retry or reconnect.".into(),
                 );
             }
-            let channel_id = ChannelId(r.channel);
-            let channel_password: std::borrow::Cow<'_, str> = if r.password.is_empty() {
+            let room_id = ChannelId(r.room);
+            let room_password: std::borrow::Cow<'_, str> = if r.password.is_empty() {
                 String::new()
             } else {
                 tsproto_types::crypto::encode_password(r.password.as_bytes())
@@ -387,14 +387,14 @@ impl Worker {
             let client_filetransfer_id = self.next_id;
             match &r.op {
                 Operation::List => OutFileListRequestPart {
-                    channel_id,
-                    channel_password,
+                    channel_id: room_id,
+                    channel_password: room_password,
                     path: name,
                 }
                 .send_with_result(con),
                 Operation::CreateDirectory => OutCreateDirectoryPart {
-                    channel_id,
-                    channel_password,
+                    channel_id: room_id,
+                    channel_password: room_password,
                     directory_name: name,
                 }
                 .send_with_result(con),
@@ -402,24 +402,24 @@ impl Worker {
                     let (parent, _) = r.path.rsplit_once('/').expect("validated absolute path");
                     let new_path = format!("{parent}/{new_leaf}");
                     OutRenameFilePart {
-                        channel_id,
-                        target_channel_id: Some(channel_id),
-                        target_channel_password: Some(channel_password.clone()),
-                        channel_password,
+                        channel_id: room_id,
+                        target_channel_id: Some(room_id),
+                        target_channel_password: Some(room_password.clone()),
+                        channel_password: room_password,
                         old_name: name,
                         new_name: new_path.as_str().into(),
                     }
                     .send_with_result(con)
                 }
                 Operation::Delete => OutDeleteFilePart {
-                    channel_id,
-                    channel_password,
+                    channel_id: room_id,
+                    channel_password: room_password,
                     name,
                 }
                 .send_with_result(con),
                 Operation::Upload(_, size, overwrite) => OutInitUploadPart {
-                    channel_id,
-                    channel_password,
+                    channel_id: room_id,
+                    channel_password: room_password,
                     name,
                     client_filetransfer_id,
                     size: *size,
@@ -429,8 +429,8 @@ impl Worker {
                 }
                 .send_with_result(con),
                 Operation::Download(_) => OutInitDownloadPart {
-                    channel_id,
-                    channel_password,
+                    channel_id: room_id,
+                    channel_password: room_password,
                     name,
                     client_filetransfer_id,
                     seek_position: 0,
@@ -475,7 +475,7 @@ impl Worker {
         if let Some(active) = &self.active {
             if matches!(active.request.op, Operation::List) {
                 self.abandoned.insert(
-                    (active.request.channel, active.request.path.clone()),
+                    (active.request.room, active.request.path.clone()),
                     active.command,
                 );
             }
@@ -618,13 +618,13 @@ impl Worker {
                     code.rsplit(':').next().and_then(|v| v.parse::<u16>().ok()) == Some(a.command.0)
                 }) {
                     for row in msg.iter().filter(|r| {
-                        r.channel_id.0 == a.request.channel
+                        r.channel_id.0 == a.request.room
                             && r.path == a.request.path
                             && safe_component(&r.name)
                     }) {
                         a.rows.insert(
                             row.name.clone(),
-                            RemoteChannelFile {
+                            RemoteRoomFile {
                                 name: row.name.clone(),
                                 size: row.size,
                                 directory: !row.is_file,
@@ -639,7 +639,7 @@ impl Worker {
             {
                 if msg
                     .iter()
-                    .any(|r| r.channel_id.0 == a.request.channel && r.path == a.request.path)
+                    .any(|r| r.channel_id.0 == a.request.room && r.path == a.request.path)
                 {
                     let rows = std::mem::take(&mut a.rows);
                     self.finish(Ok(rows.into_values().collect()));
@@ -914,7 +914,7 @@ mod tests {
         let (cancel, cancel_rx) = watch::channel(false);
         let (reply, rx) = oneshot::channel();
         let request = Request {
-            channel: 3,
+            room: 3,
             path: "/".into(),
             generation: 0,
             password: String::new(),

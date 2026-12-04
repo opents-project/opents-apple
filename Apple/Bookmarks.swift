@@ -15,7 +15,7 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
     var name: String
     var address: String
     var nickname: String
-    var defaultChannel: String?
+    var defaultRoom: String?
     // Legacy bookmarks inherit the current selection. An Identity with a nil UID selects the default.
     var identity: Identity?
     var hasPasswords: Bool?
@@ -26,8 +26,8 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
         if hasPasswords == true && passwords == nil && !allowMissingPasswords {
             throw store.failure(errSecItemNotFound)
         }
-        return ConnectionLogin(serverPassword: passwords?.server ?? "", defaultChannel: defaultChannel ?? "",
-                               channelPassword: passwords?.channel ?? "")
+        return ConnectionLogin(serverPassword: passwords?.server ?? "", defaultRoom: defaultRoom ?? "",
+                               roomPassword: passwords?.room ?? "")
     }
 
     func connectionIdentity(fallingBackTo currentUID: String?) -> String? {
@@ -40,9 +40,9 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
         savePasswords: (BookmarkPasswords, UUID) throws -> Void
     ) throws -> Data {
         var result = bookmark
-        result.defaultChannel = login.defaultChannel.isEmpty ? nil : login.defaultChannel
+        result.defaultRoom = login.defaultRoom.isEmpty ? nil : login.defaultRoom
         let passwords = BookmarkPasswords(server: login.serverPassword,
-                                           channel: result.defaultChannel == nil ? "" : login.channelPassword)
+                                           room: result.defaultRoom == nil ? "" : login.roomPassword)
         result.hasPasswords = passwords.isEmpty ? nil : true
         var entries = saved(from: data)
         let hadPasswords: Bool

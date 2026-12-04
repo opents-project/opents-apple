@@ -1,28 +1,28 @@
 import SwiftUI
 
-struct ChannelEditorTarget: Identifiable {
+struct RoomEditorTarget: Identifiable {
     let id = UUID()
     let parent: UInt64
     let room: Room?
     let generation: UInt64
 }
 
-struct ChannelActionTarget: Identifiable {
+struct RoomActionTarget: Identifiable {
     let room: Room
     let generation: UInt64
     var id: UInt64 { room.id }
 }
 
-struct ChannelManagementView: View {
+struct RoomManagementView: View {
     @ObservedObject var model: ServerModel
-    let target: ChannelEditorTarget
+    let target: RoomEditorTarget
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var topicDraft: String?
     @State private var descriptionDraft: String?
     @State private var descriptionError: String?
     @State private var loadingDescription = false
-    @State private var lifetime: ChannelLifetime
+    @State private var lifetime: RoomLifetime
     @State private var codec: ManagedCodec?
     @State private var capacityMode: CapacityMode
     @State private var maximumClients = ""
@@ -36,7 +36,7 @@ struct ChannelManagementView: View {
     private enum CapacityMode {
         case unchanged, unlimited, limited
 
-        init(_ capacity: ChannelCapacity?) {
+        init(_ capacity: RoomCapacity?) {
             switch capacity {
             case nil: self = .unchanged
             case .unlimited: self = .unlimited
@@ -45,7 +45,7 @@ struct ChannelManagementView: View {
         }
     }
 
-    init(model: ServerModel, target: ChannelEditorTarget) {
+    init(model: ServerModel, target: RoomEditorTarget) {
         self.model = model
         self.target = target
         _name = State(initialValue: target.room?.name ?? "")
@@ -58,7 +58,7 @@ struct ChannelManagementView: View {
         }
     }
 
-    private static func lifetime(for room: Room?) -> ChannelLifetime {
+    private static func lifetime(for room: Room?) -> RoomLifetime {
         switch room?.kind {
         case "Permanent": return .permanent
         case "SemiPermanent": return .semiPermanent
@@ -74,7 +74,7 @@ struct ChannelManagementView: View {
         }
     }
 
-    private var change: ChannelChange? {
+    private var change: RoomChange? {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let capacity = requestedCapacity
         guard topicIsValid, capacityMode != .limited || capacity != nil else { return nil }
@@ -98,11 +98,11 @@ struct ChannelManagementView: View {
         let newCapacity = capacity == room.capacity ? nil : capacity
         guard newName != nil || newLifetime != nil || newCodec != nil || newPassword != nil
             || newTopic != nil || newDescription != nil || newCapacity != nil else { return nil }
-        return .edit(channel: room.id, name: newName, lifetime: newLifetime, codec: newCodec, password: newPassword,
+        return .edit(room: room.id, name: newName, lifetime: newLifetime, codec: newCodec, password: newPassword,
                      topic: newTopic, description: newDescription, capacity: newCapacity)
     }
 
-    private var requestedCapacity: ChannelCapacity? {
+    private var requestedCapacity: RoomCapacity? {
         switch capacityMode {
         case .unchanged: return nil
         case .unlimited: return .unlimited
@@ -130,24 +130,24 @@ struct ChannelManagementView: View {
         guard let room = target.room, initialDescription == nil, !loadingDescription else { return }
         loadingDescription = true
         defer { loadingDescription = false }
-        descriptionError = await model.readChannelDescription(room.id)
+        descriptionError = await model.readRoomDescription(room.id)
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 if target.room == nil {
-                    LabeledContent("Parent channel", value: model.room(target.parent)?.name ?? model.server)
+                    LabeledContent("Parent room", value: model.room(target.parent)?.name ?? model.server)
                 }
-                TextField("Channel name", text: $name)
-                TextField("Channel topic", text: Binding(get: { topicDraft ?? initialTopic }, set: { topicDraft = $0 }))
+                TextField("Room name", text: $name)
+                TextField("Room topic", text: Binding(get: { topicDraft ?? initialTopic }, set: { topicDraft = $0 }))
                 if !topicIsValid {
                     Text("Enter a single-line topic of up to 255 UTF-8 bytes.").foregroundStyle(.secondary)
                 }
-                Picker("Channel type", selection: $lifetime) {
-                    Text("Temporary").tag(ChannelLifetime.temporary)
-                    Text("Semi-permanent").tag(ChannelLifetime.semiPermanent)
-                    Text("Permanent").tag(ChannelLifetime.permanent)
+                Picker("Room type", selection: $lifetime) {
+                    Text("Temporary").tag(RoomLifetime.temporary)
+                    Text("Semi-permanent").tag(RoomLifetime.semiPermanent)
+                    Text("Permanent").tag(RoomLifetime.permanent)
                 }
                 Picker("Audio codec", selection: $codec) {
                     if target.room == nil { Text("Server default").tag(nil as ManagedCodec?) }
@@ -176,7 +176,7 @@ struct ChannelManagementView: View {
                     }
                 }
                 if let room = target.room {
-                    Picker("Channel Password", selection: $passwordAction) {
+                    Picker("Room Password", selection: $passwordAction) {
                         Text("Keep current setting").tag(PasswordAction.preserve)
                         Text("Set new password").tag(PasswordAction.replace)
                         if room.passwordRequired { Text("Remove password").tag(PasswordAction.clear) }
@@ -185,27 +185,27 @@ struct ChannelManagementView: View {
                 if target.room == nil || passwordAction == .replace {
                     SecureField(target.room == nil ? "Password (optional)" : "New password", text: $password)
                 }
-                Section("Channel description") {
+                Section("Room description") {
                     if target.room == nil || initialDescription != nil || descriptionDraft != nil {
                         TextEditor(text: Binding(
                             get: { descriptionDraft ?? initialDescription ?? "" },
                             set: { descriptionDraft = $0 }
                         ))
                         .frame(minHeight: 80)
-                        .accessibilityLabel("Channel description")
+                        .accessibilityLabel("Room description")
                     } else if let descriptionError {
                         Text(descriptionError).foregroundStyle(.secondary)
                         Button("Retry") { Task { await loadDescription() } }.disabled(loadingDescription)
                     } else {
                         ProgressView().controlSize(.small)
-                            .accessibilityLabel("Loading channel description")
+                            .accessibilityLabel("Loading room description")
                     }
                 }
                 if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             }
             .formStyle(.grouped)
             .disabled(saving)
-            .navigationTitle(target.room == nil ? Text("Create channel") : Text("Edit channel"))
+            .navigationTitle(target.room == nil ? Text("Create room") : Text("Edit room"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -214,7 +214,7 @@ struct ChannelManagementView: View {
                         saving = true
                         error = nil
                         Task {
-                            error = await model.changeChannel(change, generation: target.generation)
+                            error = await model.changeRoom(change, generation: target.generation)
                             saving = false
                             if error == nil { dismiss() }
                         }
@@ -231,38 +231,38 @@ struct ChannelManagementView: View {
     }
 }
 
-struct ChannelPlacementView: View {
+struct RoomPlacementView: View {
     @ObservedObject var model: ServerModel
-    let target: ChannelActionTarget
+    let target: RoomActionTarget
     @Environment(\.dismiss) private var dismiss
     @State private var parent: UInt64
     @State private var predecessor: UInt64
     @State private var moving = false
     @State private var error: String?
 
-    init(model: ServerModel, target: ChannelActionTarget) {
+    init(model: ServerModel, target: RoomActionTarget) {
         self.model = model
         self.target = target
         _parent = State(initialValue: target.room.parent)
         _predecessor = State(initialValue: target.room.predecessor)
     }
 
-    private struct ParentChannel: Identifiable {
+    private struct ParentRoom: Identifiable {
         let id: UInt64
         let path: String
-        let children: [ChannelNode]
+        let children: [RoomNode]
     }
 
-    private var parents: [ParentChannel] {
-        func list(_ nodes: [ChannelNode], under prefix: String) -> [ParentChannel] {
-            nodes.flatMap { node -> [ParentChannel] in
+    private var parents: [ParentRoom] {
+        func list(_ nodes: [RoomNode], under prefix: String) -> [ParentRoom] {
+            nodes.flatMap { node -> [ParentRoom] in
                 guard node.id != target.room.id else { return [] }
                 let path = prefix.isEmpty ? node.room.name : "\(prefix) › \(node.room.name)"
                 let children = node.children ?? []
-                return [ParentChannel(id: node.id, path: path, children: children)] + list(children, under: path)
+                return [ParentRoom(id: node.id, path: path, children: children)] + list(children, under: path)
             }
         }
-        return [ParentChannel(id: 0, path: model.server, children: model.channels)] + list(model.channels, under: "")
+        return [ParentRoom(id: 0, path: model.server, children: model.rooms)] + list(model.rooms, under: "")
     }
 
     private var canMove: Bool {
@@ -278,27 +278,27 @@ struct ChannelPlacementView: View {
         let siblings = destinations.first(where: { $0.id == parent })?.children ?? []
         NavigationStack {
             Form {
-                LabeledContent("Channel name", value: target.room.name)
-                Picker("Parent channel", selection: $parent) {
+                LabeledContent("Room name", value: target.room.name)
+                Picker("Parent room", selection: $parent) {
                     ForEach(destinations) { option in
                         Text(verbatim: option.path).tag(option.id)
                     }
                 }
-                Picker("Channel position", selection: $predecessor) {
+                Picker("Room position", selection: $predecessor) {
                     Text("First in list").tag(UInt64(0))
                     ForEach(siblings.filter { $0.id != target.room.id }) { node in
                         Text("After \(node.room.name)").tag(node.id)
                     }
                 }
                 if let error {
-                    Text(NSLocalizedString(error, comment: "Channel move error"))
+                    Text(NSLocalizedString(error, comment: "Room move error"))
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)
             .disabled(moving)
-            .navigationTitle("Move channel")
+            .navigationTitle("Move room")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(moving) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -316,7 +316,7 @@ struct ChannelPlacementView: View {
     private func move() async {
         guard canMove else { return }
         moving = true
-        error = await model.changeChannel(.move(channel: target.room.id, parent: parent, predecessor: predecessor),
+        error = await model.changeRoom(.move(room: target.room.id, parent: parent, predecessor: predecessor),
                                           generation: target.generation)
         moving = false
         if error == nil { dismiss() }

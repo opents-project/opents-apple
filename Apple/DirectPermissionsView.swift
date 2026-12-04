@@ -11,16 +11,16 @@ struct DirectPermissionEditorTarget: Identifiable {
     var scope: PermissionEditorScope {
         switch subject {
         case .client: .member
-        case .channel: .channel
-        case .channelClient: .channelMember
+        case .room: .room
+        case .roomClient: .roomMember
         }
     }
 
     var title: LocalizedStringKey {
         switch subject {
         case .client: "Member Permissions"
-        case .channel: "Channel Permissions"
-        case .channelClient: "Channel Member Permissions"
+        case .room: "Room Permissions"
+        case .roomClient: "Room Member Permissions"
         }
     }
 }
