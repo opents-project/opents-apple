@@ -214,354 +214,100 @@ private func mobileConnectionTitle(tabs: ServerTabs) -> some ToolbarContent {
 struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
     var iconOnly = false
-    @State private var showingConnections = false
-    @State private var openDraftAfterDismissal = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     var body: some View {
-        let selected = tabs.selected
-        let phone = UIDevice.current.userInterfaceIdiom == .phone || iconOnly
-        Group {
-            if iconOnly && tabs.showsConnectionSwitcher {
-                VerticalConnectionPopoverButton(
-                    isPresented: $showingConnections,
-                    connectionName: tabs.label(for: selected).title,
-                    content: connectionPopover,
-                )
-                .frame(width: 44, height: 44)
-            } else if phone && !iconOnly {
-                PhoneConnectionTitleButton(
-                    title: tabs.label(for: selected).title,
-                    menu: tabs.showsConnectionSwitcher ? nil : UIMenu(children: [
-                        UIAction(title: String(localized: "New Connection"), image: UIImage(systemName: "plus"),
-                                 attributes: tabs.connection == nil ? [] : .disabled) { _ in
-                            tabs.requestConnection()
-                        },
-                        UIAction(title: String(localized: "Disconnect"),
-                                 image: UIImage(systemName: "bolt.horizontal.circle"),
-                                 attributes: selected.model.active ? .destructive : [.destructive, .disabled]) { _ in
-                            tabs.disconnect(selected.model)
-                        },
-                    ]),
-                    openSwitcher: { showingConnections = true },
-                )
-                .frame(width: PhoneConnectionTitleButton.width(for: tabs.label(for: selected).title), height: 44)
-                .fixedSize(horizontal: true, vertical: false)
-                .popover(isPresented: $showingConnections) {
-                    connectionPopover
-                        .presentationCompactAdaptation(.popover)
-                }
-            } else if tabs.showsConnectionSwitcher {
-                Button { showingConnections = true } label: { triggerLabel }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showingConnections) { connectionPopover }
-            } else {
-                nativeMenu(selected: selected, phone: phone)
-            }
-        }
-        .accessibilityHint("Connections")
-        .accessibilityIdentifier("mobile-connection-switcher")
-    }
-
-    private func nativeMenu(selected: ServerTabs.Tab, phone: Bool) -> some View {
-        Menu {
-            if phone && !tabs.showsConnectionSwitcher {
-                connectionActions(selected, disconnectTitle: "Disconnect")
-            } else {
-                Section {
-                    connectionActions(selected, disconnectTitle: "Disconnect from Current")
-                    if !phone && tabs.showsConnectionSwitcher {
-                        Button("Disconnect from All", systemImage: "bolt.slash", role: .destructive) { tabs.disconnectAll() }
-                            .disabled(!tabs.hasActiveConnection)
-                    }
-                } header: {
-                    Text("Connections")
-                }
-            }
-        } label: { triggerLabel }
-    }
-
-    @ViewBuilder private var triggerLabel: some View {
         let title = tabs.label(for: tabs.selected).title
-        if iconOnly {
-            Label("Connections", systemImage: "server.rack")
-                .labelStyle(.iconOnly)
-                .accessibilityValue(Text(verbatim: title))
-        } else {
-            HStack(spacing: 5) {
-                Text(verbatim: title).font(.headline).lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(.primary)
-            .contentShape(Rectangle())
-        }
+        ConnectionMenuButton(title: title, iconOnly: iconOnly, menu: connectionMenu)
+            .frame(width: iconOnly ? 44 : ConnectionMenuButton.width(for: title), height: 44)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var connectionRowHeight: CGFloat { typeSize.isAccessibilitySize ? 82 : 50 }
-    private let popoverIconWidth: CGFloat = 20
-    private let popoverIconSpacing: CGFloat = 11
-    private let popoverLeadingInset: CGFloat = 28
-    private let popoverTrailingInset: CGFloat = 12
-
-    private var connectionPopover: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(tabs.entries) { tab in
-                        popoverRow(tab)
-                    }
+    private var connectionMenu: UIMenu {
+        let selected = tabs.selected
+        let multiple = tabs.showsConnectionSwitcher
+        var items: [UIMenuElement] = []
+        if multiple {
+            let connections = tabs.entries.map { tab in
+                let label = tabs.label(for: tab)
+                let action = UIAction(title: label.title, state: tab.id == selected.id ? .on : .off) { _ in
+                    tabs.select(tab)
                 }
-            }
-            .frame(height: min(250, CGFloat(tabs.entries.count) * connectionRowHeight))
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                connectionPopoverAction("New Connection", icon: "plus") { openDraftAfterDismissal = true }
-                    .disabled(tabs.connection != nil)
-                connectionPopoverAction("Disconnect from Current", icon: "bolt.horizontal.circle", role: .destructive) {
-                    tabs.disconnect(tabs.selected.model)
+                let room = label.subtitle ?? tab.model.currentRoom?.name
+                if tab.model.unreadChat {
+                    let unread = String(localized: "Unread Messages")
+                    action.subtitle = [room, "\(unread) · \(tab.model.unreadChatCount.formatted())"]
+                        .compactMap { $0 }.joined(separator: " · ")
+                } else {
+                    action.subtitle = room
                 }
-                .disabled(!tabs.selected.model.active)
-                if UIDevice.current.userInterfaceIdiom != .phone && tabs.showsConnectionSwitcher {
-                    connectionPopoverAction("Disconnect from All", icon: "bolt.slash", role: .destructive) {
-                        tabs.disconnectAll()
-                    }
-                    .disabled(!tabs.hasActiveConnection)
-                }
+                return action
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, popoverLeadingInset)
-            .padding(.trailing, popoverTrailingInset)
+            items.append(UIMenu(options: .displayInline, children: connections))
         }
-        .frame(idealWidth: 300, maxWidth: 340)
-        .fixedSize(horizontal: false, vertical: true)
-        .background {
-            ConnectionPopoverDismissal {
-                guard openDraftAfterDismissal else { return }
-                openDraftAfterDismissal = false
-                tabs.requestConnection()
-            }
-        }
-    }
 
-    private func popoverRow(_ tab: ServerTabs.Tab) -> some View {
-        let selected = tab.id == tabs.selected.id
-        let label = tabs.label(for: tab)
-        return HStack(alignment: .center, spacing: 2) {
-            Button {
-                showingConnections = false
-                tabs.select(tab)
-            } label: {
-                HStack(alignment: .center, spacing: popoverIconSpacing) {
-                    Image(systemName: selected ? "checkmark" : "server.rack")
-                        .frame(width: popoverIconWidth)
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: label.title).fontWeight(selected ? .semibold : .regular)
-                        if let subtitle = label.subtitle ?? tab.model.currentRoom?.name {
-                            Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if tab.model.unreadChat {
-                        Text(tab.model.unreadChatCount.formatted()).font(.caption.monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
-                            .accessibilityLabel("\(tab.model.unreadChatCount) unread messages")
-                    }
-                }
-                .frame(height: connectionRowHeight, alignment: .center)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-        .frame(height: connectionRowHeight, alignment: .center)
-        .padding(.leading, popoverLeadingInset)
-        .padding(.trailing, popoverTrailingInset)
-    }
-
-    private func connectionPopoverAction(_ title: LocalizedStringKey, icon: String, role: ButtonRole? = nil,
-                                         perform: @escaping () -> Void) -> some View {
-        Button(role: role) {
-            perform()
-            showingConnections = false
-        } label: {
-            HStack(alignment: .center, spacing: popoverIconSpacing) {
-                Image(systemName: icon)
-                    .font(.body.weight(.regular))
-                    .imageScale(.medium)
-                    .frame(width: popoverIconWidth)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.body)
-                    .fontWeight(.regular)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(role == .destructive ? Color(uiColor: .systemRed) : Color.primary)
-    }
-
-    @ViewBuilder private func connectionActions(_ selected: ServerTabs.Tab,
-                                               disconnectTitle: LocalizedStringKey) -> some View {
-        Button("New Connection", systemImage: "plus") {
+        let create = UIAction(title: String(localized: "New Connection"), image: UIImage(systemName: "plus"),
+                              attributes: tabs.connection == nil ? [] : .disabled) { _ in
             tabs.requestConnection()
         }
-        Button(disconnectTitle, systemImage: "bolt.horizontal.circle", role: .destructive) {
+        let disconnectTitle = multiple ? String(localized: "Disconnect from Current") : String(localized: "Disconnect")
+        let disconnect = UIAction(title: disconnectTitle, image: UIImage(systemName: "bolt.horizontal.circle"),
+                                  attributes: selected.model.active ? .destructive : [.destructive, .disabled]) { _ in
             tabs.disconnect(selected.model)
         }
-        .disabled(!selected.model.active)
-    }
-
-    private func connectionTitle(_ tab: ServerTabs.Tab) -> String {
-        let label = tabs.label(for: tab)
-        return label.subtitle.map { "\(label.title) · \($0)" } ?? label.title
+        var actions = [create, disconnect]
+        if multiple && UIDevice.current.userInterfaceIdiom != .phone {
+            actions.append(UIAction(title: String(localized: "Disconnect from All"), image: UIImage(systemName: "bolt.slash"),
+                                    attributes: tabs.hasActiveConnection ? .destructive : [.destructive, .disabled]) { _ in
+                tabs.disconnectAll()
+            })
+        }
+        items.append(UIMenu(options: .displayInline, children: actions))
+        return UIMenu(children: items)
     }
 }
 
-private struct PhoneConnectionTitleButton: UIViewRepresentable {
+private struct ConnectionMenuButton: UIViewRepresentable {
     let title: String
-    let menu: UIMenu?
-    let openSwitcher: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    let iconOnly: Bool
+    let menu: UIMenu
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
-        button.contentHorizontalAlignment = .leading
-        button.addAction(UIAction { [weak coordinator = context.coordinator] _ in
-            coordinator?.openSwitcher?()
-        }, for: .touchUpInside)
+        button.showsMenuAsPrimaryAction = true
         button.accessibilityIdentifier = "mobile-connection-switcher"
-        button.accessibilityHint = String(localized: "Connections")
         return button
     }
 
     func updateUIView(_ button: UIButton, context: Context) {
         var configuration = UIButton.Configuration.plain()
-        configuration.title = title
-        configuration.titleLineBreakMode = .byTruncatingTail
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var attributes = incoming
-            attributes.font = .preferredFont(forTextStyle: .headline)
-            return attributes
-        }
-        configuration.image = UIImage(systemName: "chevron.down",
-                                      withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small))
-        configuration.imagePlacement = .trailing
-        configuration.imagePadding = 5
         configuration.contentInsets = .zero
-        configuration.baseForegroundColor = .label
+        if iconOnly {
+            configuration.image = UIImage(systemName: "server.rack")
+        } else {
+            configuration.title = title
+            configuration.titleLineBreakMode = .byTruncatingTail
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var attributes = incoming
+                attributes.font = .preferredFont(forTextStyle: .headline)
+                return attributes
+            }
+            configuration.image = UIImage(systemName: "chevron.down",
+                                          withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small))
+            configuration.imagePlacement = .trailing
+            configuration.imagePadding = 5
+            configuration.baseForegroundColor = .label
+        }
+        button.contentHorizontalAlignment = iconOnly ? .center : .leading
         button.configuration = configuration
-        button.accessibilityLabel = title
+        button.accessibilityLabel = iconOnly ? String(localized: "Connections") : title
+        button.accessibilityValue = iconOnly ? title : nil
+        button.accessibilityHint = iconOnly ? nil : String(localized: "Connections")
         button.menu = menu
-        button.showsMenuAsPrimaryAction = menu != nil
-        context.coordinator.openSwitcher = menu == nil ? openSwitcher : nil
     }
 
     static func width(for title: String) -> CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .headline)
         let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
         return min(176, max(88, ceil(textWidth) + 20))
-    }
-
-    final class Coordinator {
-        var openSwitcher: (() -> Void)?
-    }
-}
-
-// Requesting the form while a popover is still dismissing can lose its presentation.
-private struct ConnectionPopoverDismissal: UIViewControllerRepresentable {
-    let onDismissed: () -> Void
-
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.onDismissed = onDismissed
-    }
-
-    final class Controller: UIViewController {
-        var onDismissed: (() -> Void)?
-
-        override func viewDidDisappear(_ animated: Bool) {
-            super.viewDidDisappear(animated)
-            onDismissed?()
-        }
-    }
-}
-
-// The vertical toolbar hosts its items outside the content layout. Anchor
-// the popover to the actual UIKit control instead of a SwiftUI layout rect.
-private struct VerticalConnectionPopoverButton<Content: View>: UIViewRepresentable {
-    @Binding var isPresented: Bool
-    let connectionName: String
-    let content: Content
-
-    func makeCoordinator() -> Coordinator { Coordinator(isPresented: $isPresented) }
-
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: "server.rack"), for: .normal)
-        button.accessibilityLabel = String(localized: "Connections")
-        button.accessibilityIdentifier = "mobile-connection-switcher"
-        button.addAction(UIAction { [weak coordinator = context.coordinator] _ in
-            coordinator?.isPresented.wrappedValue = true
-        }, for: .touchUpInside)
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) {
-        button.accessibilityValue = connectionName
-        let coordinator = context.coordinator
-        coordinator.isPresented = $isPresented
-        if !isPresented {
-            coordinator.dismiss()
-            return
-        }
-        if let hosting = coordinator.hosting {
-            hosting.rootView = content
-            return
-        }
-        guard let window = button.window, let presenter = window.rootViewController else { return }
-        var top = presenter
-        while let next = top.presentedViewController { top = next }
-        let hosting = UIHostingController(rootView: content)
-        hosting.modalPresentationStyle = .popover
-        hosting.preferredContentSize = hosting.sizeThatFits(in: CGSize(width: 300, height: 380))
-        guard let popover = hosting.popoverPresentationController else { return }
-        popover.delegate = coordinator
-        popover.sourceView = button
-        popover.sourceRect = button.bounds
-        popover.permittedArrowDirections = .right
-        coordinator.hosting = hosting
-        top.present(hosting, animated: true)
-    }
-
-    static func dismantleUIView(_ uiView: UIButton, coordinator: Coordinator) {
-        coordinator.dismiss()
-    }
-
-    final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
-        var isPresented: Binding<Bool>
-        weak var hosting: UIHostingController<Content>?
-
-        init(isPresented: Binding<Bool>) { self.isPresented = isPresented }
-
-        func dismiss() {
-            hosting?.dismiss(animated: true)
-            hosting = nil
-        }
-
-        func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
-
-        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            hosting = nil
-            isPresented.wrappedValue = false
-        }
     }
 }
 
