@@ -41,6 +41,7 @@ struct MobileConnectionLayout {
 struct MobileConnectionSplit<Sidebar: View, Detail: View>: View {
     let layout: MobileConnectionLayout
     var compactColumn: Binding<NavigationSplitViewColumn> = .constant(.detail)
+    var detailOnly = false
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
     @State private var compactVisibility = NavigationSplitViewVisibility.all
@@ -48,7 +49,7 @@ struct MobileConnectionSplit<Sidebar: View, Detail: View>: View {
     @ViewBuilder
     var body: some View {
         if layout.isTiled {
-            TiledConnectionSplit(layout: layout, sidebar: sidebar, detail: detail)
+            TiledConnectionSplit(layout: layout, detailOnly: detailOnly, sidebar: sidebar, detail: detail)
         } else {
             NavigationSplitView(columnVisibility: $compactVisibility, preferredCompactColumn: compactColumn) {
                 sidebar().navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
@@ -88,6 +89,7 @@ extension View {
 
 private struct TiledConnectionSplit<Sidebar: View, Detail: View>: View {
     let layout: MobileConnectionLayout
+    let detailOnly: Bool
     @ViewBuilder let sidebar: () -> Sidebar
     @ViewBuilder let detail: () -> Detail
     @AppStorage("mobileConnectionsSidebarFraction") private var savedFraction = 0.0
@@ -105,21 +107,25 @@ private struct TiledConnectionSplit<Sidebar: View, Detail: View>: View {
     var body: some View {
         let width = clamped(preferred + dragOffset)
         HStack(spacing: 0) {
-            NavigationStack {
-                sidebar()
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .toolbar(.hidden, for: .navigationBar)
+            if !detailOnly {
+                NavigationStack {
+                    sidebar()
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .toolbar(.hidden, for: .navigationBar)
+                }
+                .frame(width: width)
+                .background(.background)
+                Divider()
             }
-            .frame(width: width)
-            .background(.background)
-            Divider()
             NavigationStack { detail() }
                 .frame(maxWidth: .infinity)
         }
         .overlay(alignment: .leading) {
-            resizeHandle(width: width)
-                .padding(.leading, max(0, width - 14))
+            if !detailOnly {
+                resizeHandle(width: width)
+                    .padding(.leading, max(0, width - 14))
+            }
         }
     }
 

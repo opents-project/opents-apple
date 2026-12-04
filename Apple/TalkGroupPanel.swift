@@ -28,15 +28,20 @@ struct TalkGroupRadioIcon: Shape {
 
 struct TalkGroupPanel: View {
     @ObservedObject var tabs: ServerTabs
+    var expanded: Binding<Bool>? = nil
 
     var body: some View {
-        TalkGroupPanelContent(tabs: tabs, source: tabs.selected.model.audio)
+        TalkGroupPanelContent(tabs: tabs, source: tabs.selected.model.audio, expanded: expanded)
     }
 }
 
 private struct TalkGroupPanelContent: View {
     @ObservedObject var tabs: ServerTabs
     @ObservedObject var source: VoiceAudio
+    let expanded: Binding<Bool>?
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var mobilePadHeight: CGFloat = 60
+    #endif
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
     @Environment(\.controlActiveState) private var windowActivity
@@ -80,34 +85,15 @@ private struct TalkGroupPanelContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { intercomChannelActions }
-                .frame(minHeight: 160, maxHeight: .infinity)
-            Divider()
-            if !groups.isEmpty && !source.microphone {
-                Label("Microphone Muted", systemImage: "mic.slash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if !groups.isEmpty && !source.output {
-                Label("Speaker Muted", systemImage: "speaker.slash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if let sourceFailure {
-                Label(sourceFailure, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+        Group {
+            #if os(iOS)
+            GeometryReader { geometry in
+                panel(size: geometry.size)
             }
-            if groups.isEmpty {
-                newGroupButton
-            } else {
-                ViewThatFits(in: .vertical) {
-                    pads.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { pads }
-                }
-                .frame(maxHeight: 146)
-                .fixedSize(horizontal: false, vertical: true)
-            }
+            #else
+            panel(size: .zero)
+            #endif
         }
-        .padding()
         .sheet(item: $editing) { draft in
             TalkGroupEditor(group: draft, tabs: tabs, isNew: !groups.contains { $0.id == draft.id },
                                save: save, remove: remove)
@@ -150,6 +136,55 @@ private struct TalkGroupPanelContent: View {
         }
     }
 
+    private func panel(size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { intercomChannelActions }
+                #if os(macOS)
+                .frame(minHeight: 160, maxHeight: .infinity)
+                #else
+                .frame(maxHeight: .infinity)
+                #endif
+            Divider()
+            if !groups.isEmpty && !source.microphone {
+                Label("Microphone Muted", systemImage: "mic.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !groups.isEmpty && !source.output {
+                Label("Speaker Muted", systemImage: "speaker.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let sourceFailure {
+                Label(sourceFailure, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if groups.isEmpty {
+                newGroupButton
+            } else {
+                #if os(iOS)
+                let width = max(1, size.width - 32)
+                let columns = max(1, Int((width + 8) / 148))
+                let rows = (groups.count + columns - 1) / columns
+                let height = mobilePadHeight + (expanded?.wrappedValue == true ? 12 : 0)
+                let available = max(height, size.height * (expanded?.wrappedValue == true ? 0.45 : 0.36))
+                ScrollView {
+                    pads(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
+                         height: height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(CGFloat(rows) * (height + 8) - 8, available))
+                #else
+                ViewThatFits(in: .vertical) {
+                    pads().fixedSize(horizontal: false, vertical: true)
+                    ScrollView { pads() }
+                }
+                .frame(maxHeight: 146)
+                .fixedSize(horizontal: false, vertical: true)
+                #endif
+            }
+        }
+        .padding(16)
+    }
+
     private var newGroupButton: some View {
         Button("New Intercom Channel", systemImage: "plus") {
             presentEditor(TalkGroup(name: ""))
@@ -157,6 +192,19 @@ private struct TalkGroupPanelContent: View {
     }
 
     @ViewBuilder private var intercomChannelActions: some View {
+        #if os(iOS)
+        if let expanded {
+            Button {
+                expanded.wrappedValue.toggle()
+            } label: {
+                Image(systemName: expanded.wrappedValue ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(expanded.wrappedValue ? Text("Exit Full Screen") : Text("Full Screen Intercom"))
+            .accessibilityIdentifier("intercom.fullScreen")
+        }
+        #endif
         if !groups.isEmpty {
             #if os(iOS)
             Menu {
@@ -181,10 +229,11 @@ private struct TalkGroupPanelContent: View {
         }
     }
 
-    private var pads: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
+    private func pads(columns: [GridItem] = [GridItem(.adaptive(minimum: 112), spacing: 8)],
+                      height: CGFloat = 44) -> some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
             ForEach(groups) { group in
-                TalkGroupPad(title: group.name, transmitting: held?.id == group.id && held?.transmitting == true,
+                TalkGroupPad(title: group.name, height: height, transmitting: held?.id == group.id && held?.transmitting == true,
                              continuous: held?.id == group.id && held?.continuous == true,
                              allowsContinuousTalk: group.allowsContinuousTalk,
                              microphoneEnabled: source.microphone, outputEnabled: source.output,
@@ -361,6 +410,7 @@ private struct TalkGroupPanelContent: View {
 
 private struct TalkGroupPad: View {
     let title: String
+    let height: CGFloat
     let transmitting: Bool
     let continuous: Bool
     let allowsContinuousTalk: Bool
@@ -412,8 +462,15 @@ private struct TalkGroupPad: View {
             Image(systemName: icon)
         }
         .font(.callout.weight(.semibold))
+        #if os(iOS)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        #else
         .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, minHeight: 44)
+        #endif
         .foregroundStyle(isTransmitting ? Color.white : canTransmit ? Color.primary : Color.secondary)
         .background(isTransmitting ? Color.green : continuous ? Color.accentColor.opacity(0.24)
                     : Color.secondary.opacity(canTransmit ? 0.12 : 0.08), in: RoundedRectangle(cornerRadius: 8))

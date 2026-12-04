@@ -137,6 +137,7 @@ struct VoiceControls: View {
     @ObservedObject var audio: VoiceAudio
     let compact: Bool
     let revealRoom: () -> Void
+    var shown = true
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
@@ -181,6 +182,12 @@ struct VoiceControls: View {
         }
         .padding(.horizontal, horizontalInset).padding(.vertical, 4)
         .background(.bar)
+        .onChange(of: shown) { _, visible in
+            if !visible && audio.captureMode == .pushToTalk {
+                accessibleHolding = false
+                audio.press(false)
+            }
+        }
         .onDisappear {
             accessibleHolding = false
             audio.releaseViewCapture()

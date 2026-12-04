@@ -21,6 +21,11 @@ struct ConnectedServerView: View {
     @State private var widePhoneSplit = false
     @State private var roomViewport = MobileRoomViewport()
     @State private var mobilePage = MobilePage.overview
+    @State private var intercomExpanded = false
+
+    private var fullScreenIntercom: Bool {
+        intercomExpanded && mobilePage == .talk && isSelectedConnection && model.connectedSession != nil
+    }
     @State private var pageOpenedFromCompactDetail = false
     #else
     @State private var compactColumn = NavigationSplitViewColumn.detail
@@ -160,7 +165,7 @@ struct ConnectedServerView: View {
             } else {
                 let auxiliaryVisible = mobilePage != .overview && compactColumn == .sidebar
                 VStack(spacing: 0) {
-                    mobileSections(tiled: false)
+                    if !fullScreenIntercom { mobileSections(tiled: false) }
                     ZStack {
                         sidebar()
                             .opacity(auxiliaryVisible ? 0 : 1)
@@ -177,13 +182,14 @@ struct ConnectedServerView: View {
         .mobileAxisToolbar { vertical in
             if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth) }
         }
+        .toolbar(fullScreenIntercom ? .hidden : .automatic, for: .navigationBar)
     }
 
     private func mobileDetail(tiled: Bool, availableWidth: CGFloat) -> some View {
         let auxiliaryVisible = mobilePage != .overview && (tiled || compactColumn == .detail)
         let title = auxiliaryVisible && !tiled ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
-            if tiled || auxiliaryVisible { mobileSections(tiled: tiled) }
+            if !fullScreenIntercom && (tiled || auxiliaryVisible) { mobileSections(tiled: tiled) }
             if auxiliaryVisible { mobileAuxiliaryPage }
             else { roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
@@ -211,6 +217,7 @@ struct ConnectedServerView: View {
                 }
             }
         }
+        .toolbar(fullScreenIntercom ? .hidden : .automatic, for: .navigationBar)
     }
 
     private func mobileSections(tiled: Bool) -> some View {
@@ -246,7 +253,7 @@ struct ConnectedServerView: View {
         case .talk:
             if isSelectedConnection, let mobileTabs {
                 if model.connectedSession != nil {
-                    TalkGroupPanel(tabs: mobileTabs)
+                    TalkGroupPanel(tabs: mobileTabs, expanded: $intercomExpanded)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Text("Reconnecting…")
@@ -332,8 +339,13 @@ struct ConnectedServerView: View {
             .sheet(item: $mobileGroupAssignment) { assignment in
                 MemberGroupAssignmentView(model: model, target: assignment.target, kind: assignment.kind)
             }
+            .onChange(of: mobilePage) { _, page in if page != .talk { intercomExpanded = false } }
+            .onChange(of: model.connectedSession == nil) { _, disconnected in if disconnected { intercomExpanded = false } }
             .onChange(of: isSelectedConnection) { _, selected in
-                if !selected { mobileGroupAssignment = nil }
+                if !selected {
+                    mobileGroupAssignment = nil
+                    intercomExpanded = false
+                }
             }
         #endif
     }
@@ -437,18 +449,30 @@ struct ConnectedServerView: View {
                 }
                 #if os(iOS)
                 serverSplit(layout: layout)
+                voiceFooter(compact: narrow, shown: !fullScreenIntercom)
                 #else
                 serverSplit(alongside: chatFitsAlongside)
+                voiceFooter(compact: narrow)
                 #endif
-                Divider()
-                VoiceControls(model: model, audio: model.audio, compact: narrow, revealRoom: revealCurrent)
             }
         }
     }
 
+    private func voiceFooter(compact: Bool, shown: Bool = true) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            VoiceControls(model: model, audio: model.audio, compact: compact,
+                          revealRoom: revealCurrent, shown: shown)
+        }
+        .frame(height: shown ? nil : 0)
+        .clipped()
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
+    }
+
     #if os(iOS)
     private func serverSplit(layout: MobileConnectionLayout) -> some View {
-        MobileConnectionSplit(layout: layout, compactColumn: $compactColumn) {
+        MobileConnectionSplit(layout: layout, compactColumn: $compactColumn, detailOnly: fullScreenIntercom) {
             mobileSidebar(tiled: layout.isTiled, availableWidth: layout.width)
         } detail: {
             mobileDetail(tiled: layout.isTiled, availableWidth: layout.width)
