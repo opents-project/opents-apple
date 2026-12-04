@@ -209,6 +209,7 @@ final class ServerModel: ObservableObject {
     @Published var pendingChatNavigation: ChatConversation?
     #endif
     private(set) var submittedNickname = ""
+    private(set) var submittedIdentityUID: String?
 
     func connect() {
         guard !active else { return }
@@ -219,8 +220,9 @@ final class ServerModel: ObservableObject {
         error = nil
         invitePrivilegeKeyResult = nil
         let diagnostic = ClientDiagnostics.shared.begin()
+        let requestedIdentityUID = selectedIdentityUID
         let identity: String
-        do { identity = try IdentityStore().forConnection(selectedUID: selectedIdentityUID) }
+        do { identity = try IdentityStore().forConnection(selectedUID: requestedIdentityUID) }
         catch {
             ClientDiagnostics.shared.record(.identityUnavailable, connection: diagnostic)
             self.error = error.localizedDescription
@@ -229,6 +231,7 @@ final class ServerModel: ObservableObject {
         diagnosticConnection = diagnostic
         notificationConnectionID = UUID()
         connectionIdentity = storedIdentityUid(credential: identity)
+        submittedIdentityUID = requestedIdentityUID
         let destination = address.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingInvitePrivilegeKey = login.takeInvitePrivilegeKey(for: destination)
         let initialNickname = nickname
@@ -712,6 +715,7 @@ final class ServerModel: ObservableObject {
         chatObservation = nil
         chatReading = nil
         connectionIdentity = nil
+        submittedIdentityUID = nil
         chat = ChatState()
         chatSending = nil
         chatErrors = [:]

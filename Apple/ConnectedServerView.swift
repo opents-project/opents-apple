@@ -1678,7 +1678,7 @@ struct ConnectedServerView: View {
     private func saveCurrentBookmark() {
         guard isSelectedConnection, !model.address.isEmpty else { return }
         let bookmark = ServerBookmark(name: model.server, address: model.address, nickname: model.nickname,
-                                      identity: .init(uid: model.selectedIdentityUID))
+                                      identity: .init(uid: model.submittedIdentityUID))
         savingConnectionBookmark = BookmarkEdit(bookmark: bookmark, login: model.login.withoutInvitePrivilegeKey)
     }
 
