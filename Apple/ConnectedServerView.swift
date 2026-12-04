@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct ConnectedServerView: View {
     @ObservedObject var model: ServerModel
@@ -43,6 +46,7 @@ struct ConnectedServerView: View {
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
     #if os(iOS)
+    @State private var presentedIdentityUID = ""
     @State private var showingBookmarkManager = false
     @State private var mobileGroupAssignment: MobileGroupAssignment?
     #endif
@@ -753,6 +757,17 @@ struct ConnectedServerView: View {
             }
         }
         .sheet(isPresented: $showingContacts) { LocalContactsView() }
+        #if os(iOS)
+        .alert("My Identity", isPresented: $showingIdentity, presenting: presentedIdentityUID) { uid in
+            Button("Copy UID") {
+                guard model.connectedSession != nil, model.identityUID == uid else { return }
+                UIPasteboard.general.string = uid
+            }
+            Button("Done", role: .cancel) {}
+        } message: { uid in
+            Text(verbatim: uid)
+        }
+        #else
         .sheet(isPresented: $showingIdentity) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("TeamSpeak Identity UID").font(.headline)
@@ -760,6 +775,7 @@ struct ConnectedServerView: View {
                 Button("Done") { showingIdentity = false }
             }.padding().presentationDetents([.medium])
         }
+        #endif
         #if os(iOS)
         .sheet(isPresented: $showingSettings) {
             AppSettingsView(model: model)
@@ -1697,7 +1713,12 @@ struct ConnectedServerView: View {
         Section {
             Button("Change Nickname", systemImage: "pencil", action: editNickname)
                 .disabled(!canEditSelf)
-            Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
+            Button("My Identity", systemImage: "person.text.rectangle") {
+                guard model.connectedSession != nil, !model.identityUID.isEmpty else { return }
+                presentedIdentityUID = model.identityUID
+                showingIdentity = true
+            }
+            .disabled(model.connectedSession == nil || model.identityUID.isEmpty)
             selfTalkPowerAction
             Button("Local contacts", systemImage: "person.2") { showingContacts = true }
             Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
