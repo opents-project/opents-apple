@@ -34,8 +34,8 @@ struct VoiceMenu: View {
                    action: showActivationThreshold)
         }
         #if os(iOS)
+        Divider()
         if audio.canToggleSpeaker {
-            Divider()
             Button(audio.speakerOverride ? "Use Default Audio Route" : "Use iPhone Loudspeaker",
                    systemImage: audio.speakerOverride ? "speaker.wave.2.fill" : "speaker.wave.2",
                    action: audio.toggleSpeaker)
