@@ -296,6 +296,7 @@ private struct TalkGroupPanelContent: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button("Back to Talk History", systemImage: "chevron.backward") { showLargeButtons(false) }
+                    .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("intercom.backToHistory")
                     .fixedSize()
                 Spacer()
@@ -311,7 +312,6 @@ private struct TalkGroupPanelContent: View {
                 largePads(size: geometry.size, minimumHeight: 60)
             }
         }
-        .onExitCommand { showLargeButtons(false) }
         .accessibilityAction(.escape) { showLargeButtons(false) }
     }
 
