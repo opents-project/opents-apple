@@ -45,6 +45,7 @@ private struct TalkGroupPanelContent: View {
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
     @Environment(\.controlActiveState) private var windowActivity
+    @State private var showsLargeButtons = false
     #endif
     @State private var groups = TalkGroupStore().load()
     @State private var editing: TalkGroup?
@@ -96,7 +97,11 @@ private struct TalkGroupPanelContent: View {
                 }
             }
             #else
-            panel(size: .zero)
+            if showsLargeButtons {
+                largeButtonPanel
+            } else {
+                panel(size: .zero)
+            }
             #endif
         }
         .sheet(item: $editing) { draft in
@@ -129,6 +134,9 @@ private struct TalkGroupPanelContent: View {
         }
         #if os(macOS)
         .onChange(of: windowActivity) { _, activity in if activity != .key { stop() } }
+        .onChange(of: groups.isEmpty) { _, empty in
+            if empty { showLargeButtons(false) }
+        }
         #endif
         .onChange(of: phase) { _, phase in if phase != .active { stop() } }
         .onDisappear { stop() }
@@ -230,6 +238,10 @@ private struct TalkGroupPanelContent: View {
             }
             #else
             newGroupButton
+            Button("Large Intercom Buttons", systemImage: "square.grid.2x2") { showLargeButtons(true) }
+                .labelStyle(.iconOnly)
+                .help("Large Intercom Buttons")
+                .accessibilityIdentifier("intercom.largeButtons")
             #endif
         }
     }
@@ -262,6 +274,54 @@ private struct TalkGroupPanelContent: View {
 
     #if os(iOS)
     private func fullScreenPads(size: CGSize, expanded: Binding<Bool>) -> some View {
+        func leave() {
+            stop()
+            expanded.wrappedValue = false
+        }
+        return largePads(size: size, minimumHeight: mobilePadHeight)
+            // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
+            .overlay(alignment: .leading) {
+                Color.clear.frame(width: 16).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 12).onEnded { value in
+                        if value.translation.width > 42 && value.translation.width > abs(value.translation.height) { leave() }
+                    })
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAction(.escape, leave)
+            .onAppear { if groups.isEmpty { leave() } }
+            .onChange(of: groups.isEmpty) { _, empty in if empty { leave() } }
+    }
+    #else
+    private var largeButtonPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button("Back to Talk History", systemImage: "chevron.backward") { showLargeButtons(false) }
+                    .accessibilityIdentifier("intercom.backToHistory")
+                    .fixedSize()
+                Spacer()
+                if let sourceFailure {
+                    Label(sourceFailure, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            GeometryReader { geometry in
+                largePads(size: geometry.size, minimumHeight: 60)
+            }
+        }
+        .onExitCommand { showLargeButtons(false) }
+        .accessibilityAction(.escape) { showLargeButtons(false) }
+    }
+
+    private func showLargeButtons(_ show: Bool) {
+        stop()
+        showsLargeButtons = show
+    }
+    #endif
+
+    private func largePads(size: CGSize, minimumHeight: CGFloat) -> some View {
         let inset: CGFloat = 16
         let gap: CGFloat = 8
         let width = max(1, size.width - 2 * inset)
@@ -270,13 +330,9 @@ private struct TalkGroupPanelContent: View {
         let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / height).rounded())
         let columns = max(1, min(count, ideal, Int((width + gap) / (104 + gap))))
         let rows = max(1, (count + columns - 1) / columns)
-        let padHeight = max(mobilePadHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
+        let padHeight = max(minimumHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
         let perRow = count / rows
         let remainder = count % rows
-        func leave() {
-            stop()
-            expanded.wrappedValue = false
-        }
         return ScrollView {
             LazyVStack(spacing: gap) {
                 ForEach(0..<rows, id: \.self) { row in
@@ -292,19 +348,7 @@ private struct TalkGroupPanelContent: View {
             .padding(inset)
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
-        .overlay(alignment: .leading) {
-            Color.clear.frame(width: inset).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
-                    if value.translation.width > 42 && value.translation.width > abs(value.translation.height) { leave() }
-                })
-                .accessibilityHidden(true)
-        }
-        .accessibilityAction(.escape, leave)
-        .onAppear { if groups.isEmpty { leave() } }
-        .onChange(of: groups.isEmpty) { _, empty in if empty { leave() } }
     }
-    #endif
 
     private func presentEditor(_ group: TalkGroup) {
         stop()
@@ -531,7 +575,6 @@ private struct TalkGroupPad: View {
 
     var body: some View {
         Group {
-            #if os(iOS)
             if fullScreen {
                 VStack(spacing: 6) {
                     Image(systemName: icon)
@@ -541,9 +584,6 @@ private struct TalkGroupPad: View {
                 }
                 .multilineTextAlignment(.center)
             } else { compactLabel }
-            #else
-            compactLabel
-            #endif
         }
         .font(.callout.weight(.semibold))
         #if os(iOS)
@@ -553,7 +593,7 @@ private struct TalkGroupPad: View {
         .frame(height: height)
         #else
         .padding(.horizontal, 7)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity, minHeight: height)
         #endif
         .foregroundStyle(isTransmitting ? Color.white : canTransmit ? Color.primary : Color.secondary)
         .background(isTransmitting ? Color.green : continuous ? Color.accentColor.opacity(0.24)

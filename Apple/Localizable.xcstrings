@@ -5359,6 +5359,26 @@
         }
       }
     },
+    "Large Intercom Buttons": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大按钮模式"
+          }
+        }
+      }
+    },
+    "Back to Talk History": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回对讲历史"
+          }
+        }
+      }
+    },
     "Full Screen Intercom": {
       "extractionState": "manual",
       "localizations": {
