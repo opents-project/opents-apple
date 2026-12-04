@@ -420,6 +420,28 @@ impl Arrival {
 // Whisper and ordinary talk spurts use independent packet ID sequences.
 type Source = (ClientId, u64, bool);
 
+// 48 kHz, mono, little-endian PCM from the local intercom release sound.
+const RECEIVE_TAIL_PCM: &[u8] = include_bytes!("../assets/intercom_end.pcm");
+
+struct ReceiveTail {
+    source: Source,
+    uid: Option<IdentityUid>,
+    position: usize,
+}
+
+impl ReceiveTail {
+    fn mix(&mut self, output: &mut [f32]) -> bool {
+        let remaining = &RECEIVE_TAIL_PCM[self.position..];
+        for (sample, stereo) in remaining.chunks_exact(2).zip(output.chunks_exact_mut(2)) {
+            let level = f32::from(i16::from_le_bytes([sample[0], sample[1]])) * (0.35 / 32768.0);
+            stereo[0] += level;
+            stereo[1] += level;
+            self.position += 2;
+        }
+        self.position < RECEIVE_TAIL_PCM.len()
+    }
+}
+
 #[derive(Default)]
 struct Priority {
     room: Option<tsclientlib::ChannelId>,
@@ -431,6 +453,9 @@ struct Priority {
 
 #[derive(Default)]
 struct Playback {
+    receive_tone_enabled: bool,
+    heard_whispers: HashSet<Source>,
+    receive_tail: Option<ReceiveTail>,
     streams: HashMap<Source, (Option<IdentityUid>, Talker)>,
     blocked_uids: HashSet<IdentityUid>,
     filtered_talk_senders: HashSet<IdentityUid>,
@@ -449,7 +474,8 @@ impl Playback {
         let mut ordinary = [0.0; FRAME * 2];
         let mut samples = [0.0; FRAME * 2];
         let now = Instant::now();
-        self.streams.retain(|source, (_, talker)| {
+        let mut tail_start = None;
+        self.streams.retain(|source, (uid, talker)| {
             let rendered = talker.render(&mut samples);
             self.stats.rx_concealed_frames += rendered.concealed_frames as u64;
             self.stats.rx_recovered_frames += rendered.recovered_frames as u64;
@@ -464,6 +490,17 @@ impl Playback {
                 self.audible_at.insert(*source, now);
             }
             let mix = self.controls.get(&source.1).copied().unwrap_or_default();
+            if source.2 && self.receive_tone_enabled {
+                if audible && !mix.muted && mix.gain > 0.0 {
+                    self.heard_whispers.insert(*source);
+                }
+                if rendered.spurt_ended && self.heard_whispers.remove(source)
+                    && tail_start.as_ref().is_none_or(|(offset, _)| rendered.samples < *offset)
+                {
+                    let tail = ReceiveTail { source: *source, uid: *uid, position: 0 };
+                    tail_start = Some((rendered.samples, tail));
+                }
+            }
             let prioritized = !source.2 && self.priority.remote.contains(&(source.0, source.1));
             if prioritized && audible && !mix.muted && mix.gain > 0.0 {
                 self.priority.active_at = Some(now);
@@ -493,6 +530,22 @@ impl Playback {
         });
         self.audible_at
             .retain(|_, at| now.saturating_duration_since(*at) < SPEAKING_HOLD);
+        // Coalesce overlapping releases; a group finishing together must not amplify the cue.
+        let mut offset = 0;
+        if self.receive_tail.is_none() {
+            if let Some((start, tail)) = tail_start {
+                offset = start;
+                self.receive_tail = Some(tail);
+            }
+        }
+        if let Some(tail) = &mut self.receive_tail {
+            let filtered = tail.uid.map_or(!self.filtered_talk_senders.is_empty(), |uid| {
+                self.filtered_talk_senders.contains(&uid) || self.blocked_uids.contains(&uid)
+            });
+            if filtered || !tail.mix(&mut output[offset..]) {
+                self.receive_tail = None;
+            }
+        }
         let dim = self
             .priority
             .active_at
@@ -506,6 +559,10 @@ impl Playback {
     }
 
     fn forget_speaker(&mut self, source: Source) {
+        self.heard_whispers.remove(&source);
+        if self.receive_tail.as_ref().is_some_and(|tail| tail.source == source) {
+            self.receive_tail = None;
+        }
         self.streams.remove(&source);
         self.arrivals.remove(&source);
         self.audible_at.remove(&source);
@@ -985,6 +1042,8 @@ impl Voice {
         if !output || output_muted {
             let mut playback = self.playback.lock().unwrap();
             playback.streams.clear();
+            playback.heard_whispers.clear();
+            playback.receive_tail = None;
             playback.arrivals.clear();
             playback.audible_at.clear();
             playback.spatial_streams.clear();
@@ -1262,6 +1321,12 @@ impl Voice {
             muted: mix.muted,
         };
         let mut playback = self.playback.lock().unwrap();
+        if mix.muted || mix.gain == 0.0 {
+            playback.heard_whispers.retain(|source| source.1 != database_id);
+            if playback.receive_tail.as_ref().is_some_and(|tail| tail.source.1 == database_id) {
+                playback.receive_tail = None;
+            }
+        }
         if mix.muted {
             playback.spatial_streams.retain(|source, _| source.1 != database_id);
         }
@@ -1269,6 +1334,15 @@ impl Voice {
             playback.controls.remove(&database_id);
         } else {
             playback.controls.insert(database_id, mix);
+        }
+    }
+
+    pub fn set_intercom_receive_tone_enabled(&self, enabled: bool) {
+        let mut playback = self.playback.lock().unwrap();
+        playback.receive_tone_enabled = enabled;
+        if !enabled {
+            playback.heard_whispers.clear();
+            playback.receive_tail = None;
         }
     }
 
@@ -1482,6 +1556,177 @@ mod tests {
         voice.set_filtered_talk_senders(vec![]);
         deliver_whisper(16);
         assert!(voice.playback.lock().unwrap().streams.contains_key(&source));
+    }
+
+    fn receive_test_packet(voice: &Voice, id: u16, sender: u16, data: &[u8], whisper: bool) {
+        let codec = CodecType::OpusVoice;
+        let audio = if whisper {
+            AudioData::S2CWhisper {
+                id,
+                from: sender,
+                codec,
+                data,
+            }
+        } else {
+            AudioData::S2C {
+                id,
+                from: sender,
+                codec,
+                data,
+            }
+        };
+        voice.receive_named(
+            InAudioBuf::try_new(Direction::S2C, OutAudio::new(&audio).into_vec()).unwrap(),
+            u64::from(sender),
+            Some(Uid::from_bytes(&[5; 20])),
+            Some("Test"),
+        );
+    }
+
+    fn test_whisper_payload() -> Vec<u8> {
+        let packet = tone_packet(&encoder().unwrap(), 0, 1, 650.0);
+        let packet = InAudioBuf::try_new(Direction::S2C, packet).unwrap();
+        packet.data().data().data().to_vec()
+    }
+
+    #[test]
+    fn receive_tail_follows_rendered_whisper_and_stays_out_of_history() {
+        let payload = test_whisper_payload();
+        for (explicit_end, whisper, enabled) in [
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            let voice = Voice::pair().voice;
+            let reference = Voice::pair().voice;
+            voice.set_intercom_receive_tone_enabled(enabled);
+            for v in [&voice, &reference] {
+                v.set_devices(false, true, false, false);
+                // The previous packet can arrive after the end marker.
+                receive_test_packet(v, 1, 7, &payload, whisper);
+                if explicit_end {
+                    receive_test_packet(v, 3, 7, &[], whisper);
+                }
+                receive_test_packet(v, 2, 7, &payload, whisper);
+            }
+            let mut different = Vec::new();
+            for tick in 0..16 {
+                if voice.playback_frame() != reference.playback_frame() {
+                    different.push(tick);
+                }
+            }
+            if whisper && enabled {
+                let start = if explicit_end { 2 } else { 5 };
+                // The decaying WAV is already digitally silent in its last frame.
+                assert_eq!(different, (start..start + 3).collect::<Vec<_>>());
+            } else {
+                assert!(different.is_empty());
+            }
+            let live = voice.take_talk_history(true);
+            let plain = reference.take_talk_history(true);
+            assert_eq!(live.len(), plain.len());
+            assert!(live.iter().zip(plain).all(|(a, b)| a.pcm == b.pcm));
+        }
+    }
+
+    #[test]
+    fn receive_tail_obeys_muting_filtering_and_audible_playout() {
+        let payload = test_whisper_payload();
+        let silent = pcm_packet(&encoder().unwrap(), 1, 7, &[0.0; FRAME]);
+        let silent = InAudioBuf::try_new(Direction::S2C, silent).unwrap();
+        for case in [
+            "filtered",
+            "blocked",
+            "speaker muted",
+            "output muted",
+            "disabled",
+            "silence",
+        ] {
+            let voice = Voice::pair().voice;
+            voice.set_devices(false, true, false, false);
+            voice.set_intercom_receive_tone_enabled(true);
+            let uid = Uid::from_bytes(&[5; 20]).to_string();
+            let data = if case == "silence" {
+                silent.data().data().data()
+            } else {
+                &payload
+            };
+            receive_test_packet(&voice, 1, 7, data, true);
+            voice.playback_frame();
+            match case {
+                "filtered" => voice.set_filtered_talk_senders(vec![uid]),
+                "blocked" => voice.set_blocked_speaker_uids(vec![uid]),
+                "speaker muted" => voice.set_speaker_mix(
+                    7,
+                    SpeakerMix {
+                        muted: true,
+                        ..Default::default()
+                    },
+                ),
+                "output muted" => voice.set_devices(false, false, false, true),
+                "disabled" => voice.set_intercom_receive_tone_enabled(false),
+                _ => (),
+            }
+            receive_test_packet(&voice, 2, 7, &[], true);
+            for _ in 0..6 {
+                assert!(
+                    voice.playback_frame().iter().all(|n| n.abs() < 0.0001),
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn receive_tail_coalesces_simultaneous_endings_and_stops_when_disabled() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        voice.set_intercom_receive_tone_enabled(true);
+        let payload = test_whisper_payload();
+        for sender in [6, 7] {
+            receive_test_packet(&voice, 1, sender, &payload, true);
+            receive_test_packet(&voice, 2, sender, &[], true);
+        }
+        voice.playback_frame();
+        let frame = voice.playback_frame();
+        let first_tail_frame: Vec<_> = RECEIVE_TAIL_PCM
+            .chunks_exact(2)
+            .take(FRAME)
+            .flat_map(|p| [f32::from(i16::from_le_bytes([p[0], p[1]])) * (0.35 / 32768.0); 2])
+            .collect();
+        assert_eq!(frame, first_tail_frame);
+        voice.set_intercom_receive_tone_enabled(false);
+        assert!(voice.playback_frame().iter().all(|&v| v == 0.0));
+        voice.set_intercom_receive_tone_enabled(true);
+        assert!(voice.playback_frame().iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn receive_tail_treats_queued_spurts_and_archive_rollover_independently() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        voice.set_intercom_receive_tone_enabled(true);
+        let payload = test_whisper_payload();
+        for id in 1..=3002 {
+            receive_test_packet(&voice, id, 7, &payload, true);
+            voice.playback_frame();
+            assert!(voice.playback.lock().unwrap().receive_tail.is_none());
+        }
+        assert!(!voice.take_talk_history(false).is_empty()); // a 60 s archive chunk
+        receive_test_packet(&voice, 3003, 7, &[], true);
+        for id in 3004..3014 {
+            receive_test_packet(&voice, id, 7, &payload, true);
+        }
+        receive_test_packet(&voice, 3014, 7, &[], true);
+        voice.playback_frame();
+        assert!(voice.playback.lock().unwrap().receive_tail.is_some());
+        for _ in 0..10 {
+            voice.playback_frame();
+        }
+        assert!(voice.playback.lock().unwrap().receive_tail.is_none());
+        voice.playback_frame();
+        assert!(voice.playback.lock().unwrap().receive_tail.is_some());
     }
 
     #[test]

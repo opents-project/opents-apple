@@ -17,6 +17,7 @@ pub(crate) struct Rendered {
     pub samples: usize,
     pub concealed_frames: usize,
     pub recovered_frames: usize,
+    pub spurt_ended: bool,
 }
 
 struct Packet {
@@ -227,6 +228,7 @@ impl Talker {
         self.pcm.drain(..(frames + skip) * 2);
         result.samples = frames * 2;
         result.recovered_frames = skip;
+        result.spurt_ended = self.ended && self.pcm.is_empty();
         result
     }
 
