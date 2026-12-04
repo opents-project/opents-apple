@@ -57,10 +57,6 @@ struct ConnectedServerView: View {
     @State private var serverMembersTarget: ServerMembersTarget?
     @State private var directPermissionTarget: DirectPermissionEditorTarget?
     #endif
-    @State private var awayTarget: AwayStatusTarget?
-    @AppStorage(AwayPreferences.asksForReasonKey) private var asksForAwayReason = true
-    @State private var updatingAway = false
-    @State private var awayError: String?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
     @State private var talkPowerChanging = false
@@ -204,9 +200,9 @@ struct ConnectedServerView: View {
                         ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+                        GlobalAwayButton(tabs: mobileTabs)
                         NewConnectionToolbarButton(tabs: mobileTabs)
-                        Menu { moreActions(includesAwayStatus: false) } label: {
+                        Menu { moreActions() } label: {
                             Label("More", systemImage: "ellipsis")
                         }
                     }
@@ -545,20 +541,16 @@ struct ConnectedServerView: View {
         }
         .onChange(of: canEditSelf) { _, available in
             if !available {
-                awayTarget = nil
-                awayError = nil
                 nicknameTarget = nil
                 talkPowerRequestTarget = nil
             }
         }
         .onChange(of: model.generation) { _, generation in
-            if let awayTarget, awayTarget.generation != generation { self.awayTarget = nil }
             if let nicknameTarget, nicknameTarget.generation != generation { self.nicknameTarget = nil }
             if let talkPowerRequestTarget, talkPowerRequestTarget.generation != generation { self.talkPowerRequestTarget = nil }
             if let pokeTarget, pokeTarget.member.generation != generation { self.pokeTarget = nil }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, session in
-            if let awayTarget, ObjectIdentifier(awayTarget.session) != session { self.awayTarget = nil }
             if let nicknameTarget, ObjectIdentifier(nicknameTarget.session) != session { self.nicknameTarget = nil }
             if let talkPowerRequestTarget, ObjectIdentifier(talkPowerRequestTarget.session) != session { self.talkPowerRequestTarget = nil }
             if let pokeTarget, ObjectIdentifier(pokeTarget.session) != session { self.pokeTarget = nil }
@@ -567,22 +559,6 @@ struct ConnectedServerView: View {
 
     private var connectionSelfActions: some View {
         connectionLifecycle
-        .sheet(item: $awayTarget) { target in
-            AwayReasonForm(reason: UserDefaults.standard.string(forKey: target.reasonKey) ?? "") { reason, skipsPrompt in
-                guard isCurrentAwayTarget(target) else { return }
-                awayTarget = nil
-                updateAwayStatus(reason, target: target, disablesPrompt: skipsPrompt)
-            }
-        }
-        .alert("Away Status", isPresented: Binding {
-            awayError != nil
-        } set: { visible in
-            if !visible { awayError = nil }
-        }) {
-            Button("OK") { awayError = nil }
-        } message: {
-            Text(awayError ?? "")
-        }
         .sheet(item: $nicknameTarget) { target in
             NicknameEditView(target: target) { name in
                 guard nicknameTarget?.id == target.id, isSelectedConnection else { return "Connection interrupted" }
@@ -1240,7 +1216,6 @@ struct ConnectedServerView: View {
                 Section("Profile") {
                     avatarControls
                     Button("Change Nickname", systemImage: "pencil", action: editNickname).disabled(!canEditSelf)
-                    awayStatusButton()
                 }
             } else {
                 if member.uid != nil {
@@ -1590,15 +1565,9 @@ struct ConnectedServerView: View {
                         .accessibilityLabel("Channel actions")
                         .accessibilityIdentifier("mobile-detail-channel-actions")
                     }
-                    let away = selfMember?.awayMessage != nil
-                    Button(action: toggleAwayStatus) {
-                        Image(systemName: away ? "moon.fill" : "moon").frame(width: 44, height: 44)
-                    }
-                    .disabled(!canEditSelf || updatingAway)
-                    .accessibilityLabel(away ? Text("Clear Away Status") : Text("Away Status"))
-                    .accessibilityAddTraits(away ? .isSelected : [])
+                    if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
                     Menu {
-                        moreActions(includesAwayStatus: false, includesChannelActions: !showsChannelActions)
+                        moreActions(includesChannelActions: !showsChannelActions)
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44)
                     }
@@ -1608,8 +1577,10 @@ struct ConnectedServerView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
         } else if #available(iOS 27.0, *) {
-            ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
-                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+            if let mobileTabs {
+                ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
+                    GlobalAwayButton(tabs: mobileTabs)
+                }
             }
             if #available(iOS 27.1, *), vertical {
                 ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailChannelActions }
@@ -1617,13 +1588,13 @@ struct ConnectedServerView: View {
             } else {
                 ToolbarItem(placement: .topBarTrailing) { mobileDetailChannelActions }
             }
-            ToolbarOverflowMenu { moreActions(includesAwayStatus: false) }
+            ToolbarOverflowMenu { moreActions() }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
-                awayStatusButton(showsStatus: true).labelStyle(.iconOnly)
+                if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
                 mobileDetailChannelActions
                 Menu {
-                    moreActions(includesAwayStatus: false)
+                    moreActions()
                 } label: { Label("More", systemImage: "ellipsis.circle") }
             }
         }
@@ -1644,7 +1615,10 @@ struct ConnectedServerView: View {
                 }
             }
             .labelStyle(.iconOnly)
-            if let tabs { NewConnectionToolbarButton(tabs: tabs) }
+            if let tabs {
+                GlobalAwayButton(tabs: tabs)
+                NewConnectionToolbarButton(tabs: tabs)
+            }
         }
     }
     #endif
@@ -1660,14 +1634,6 @@ struct ConnectedServerView: View {
         Menu("Channel actions", systemImage: "list.bullet") { channelTreeActions }
     }
     #endif
-
-    private func awayStatusButton(showsStatus: Bool = false) -> some View {
-        let away = selfMember?.awayMessage != nil
-        return Button(away ? "Clear Away Status" : "Away Status",
-                      systemImage: showsStatus && !away ? "moon" : "moon.fill", action: toggleAwayStatus)
-            .disabled(!canEditSelf || updatingAway)
-            .accessibilityAddTraits(showsStatus && away ? .isSelected : [])
-    }
 
     private func saveCurrentBookmark() {
         guard isSelectedConnection, !model.address.isEmpty else { return }
@@ -1692,8 +1658,7 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    @ViewBuilder private func moreActions(includesAwayStatus: Bool = true,
-                                          includesChannelActions: Bool = false) -> some View {
+    @ViewBuilder private func moreActions(includesChannelActions: Bool = false) -> some View {
         Button("Show current channel", systemImage: "person.wave.2", action: revealCurrent)
         if includesChannelActions { mobileChannelActionsMenu }
         Section {
@@ -1708,7 +1673,6 @@ struct ConnectedServerView: View {
         Section {
             Button("Change Nickname", systemImage: "pencil", action: editNickname)
                 .disabled(!canEditSelf)
-            if includesAwayStatus { awayStatusButton() }
             Button("My Identity", systemImage: "person.text.rectangle") { showingIdentity = true }
             selfTalkPowerAction
             Button("Local contacts", systemImage: "person.2") { showingContacts = true }
@@ -1739,7 +1703,6 @@ struct ConnectedServerView: View {
     private var macConnectionMenu: MacConnectionMenu {
         MacConnectionMenu(
             enabled: Set(MacConnectionMenu.Action.allCases.filter(canPerformMacMenuAction)),
-            isAway: selfMember?.awayMessage != nil,
             hasTalkPowerRequest: selfMember?.talkPowerRequest != nil,
             run: performMacMenuAction
         )
@@ -1749,7 +1712,6 @@ struct ConnectedServerView: View {
         guard isSelectedConnection else { return false }
         switch action {
         case .showCurrentChannel: return model.currentChannel != nil
-        case .toggleAway: return canEditSelf && !updatingAway
         case .changeNickname: return canEditSelf
         case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
         case .localContacts, .myIdentity, .toggleChat, .toggleSidebar: return true
@@ -1768,7 +1730,6 @@ struct ConnectedServerView: View {
         let session = model.connectedSession
         switch action {
         case .showCurrentChannel: revealCurrent()
-        case .toggleAway: toggleAwayStatus()
         case .changeNickname: editNickname()
         case .talkPower: toggleSelfTalkPowerRequest()
         case .localContacts: showingContacts = true
@@ -2136,47 +2097,6 @@ struct ConnectedServerView: View {
             && model.connectedSession === target.session && model.generation == target.member.generation
     }
 
-    private func currentAwayTarget() -> AwayStatusTarget? {
-        guard canEditSelf, !updatingAway, let session = model.connectedSession else { return nil }
-        return AwayStatusTarget(session: session, generation: model.generation,
-                                reasonKey: AwayPreferences.reasonKey(for: model))
-    }
-
-    private func isCurrentAwayTarget(_ target: AwayStatusTarget) -> Bool {
-        canEditSelf && !updatingAway && model.connectedSession === target.session && model.generation == target.generation
-    }
-
-    private func toggleAwayStatus() {
-        guard let target = currentAwayTarget(), let member = selfMember else { return }
-        if member.awayMessage != nil {
-            updateAwayStatus(nil, target: target)
-        } else if asksForAwayReason {
-            awayTarget = target
-        } else {
-            let reason = UserDefaults.standard.string(forKey: target.reasonKey) ?? ""
-            updateAwayStatus(reason, target: target)
-        }
-    }
-
-    private func updateAwayStatus(_ reason: String?, target: AwayStatusTarget, disablesPrompt: Bool = false) {
-        guard isCurrentAwayTarget(target) else { return }
-        updatingAway = true
-        Task {
-            let failure = await target.session.setAway(reason: reason, generation: target.generation)
-            updatingAway = false
-            if let failure {
-                guard isSelectedConnection, model.connectedSession === target.session,
-                      model.generation == target.generation else { return }
-                awayError = failure == "ParameterInvalidSize"
-                    ? String(localized: "The server rejected the length of the away reason.")
-                    : NSLocalizedString(failure, comment: "Away status change error")
-            } else if let reason {
-                UserDefaults.standard.set(reason, forKey: target.reasonKey)
-                if disablesPrompt { asksForAwayReason = false }
-            }
-        }
-    }
-
     private func editNickname() {
         guard canEditSelf, let session = model.connectedSession, let member = selfMember else { return }
         nicknameTarget = NicknameEditTarget(session: session, generation: model.generation, nickname: member.name)
@@ -2409,14 +2329,13 @@ struct ConnectedServerView: View {
 #if os(macOS)
 struct MacConnectionMenu {
     enum Action: CaseIterable {
-        case showCurrentChannel, toggleAway, changeNickname, talkPower
+        case showCurrentChannel, changeNickname, talkPower
         case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
         case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
         case toggleChat, toggleTalkGroupPanel, toggleSidebar
     }
 
     let enabled: Set<Action>
-    let isAway: Bool
     let hasTalkPowerRequest: Bool
     let run: @MainActor (Action) -> Void
 
@@ -2483,14 +2402,7 @@ private struct GroupAssignmentAvailability {
     func options(_ kind: GroupKind) -> Set<UInt64> { kind == .server ? server : channel }
 }
 
-private struct AwayStatusTarget: Identifiable {
-    let id = UUID()
-    let session: Session
-    let generation: UInt64
-    let reasonKey: String
-}
-
-private struct AwayReasonForm: View {
+struct AwayReasonForm: View {
     @Environment(\.dismiss) private var dismiss
     private let apply: (String, Bool) -> Void
     @State private var reason: String

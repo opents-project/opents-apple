@@ -459,6 +459,10 @@ impl Session {
         result.await.unwrap_or_else(|_| Some("Connection closed".into()))
     }
 
+    pub async fn set_automatic_away(&self, away: bool, generation: u64) -> Option<String> {
+        self.set_away(away.then(String::new), generation).await
+    }
+
     pub async fn change_nickname(&self, nickname: String, generation: u64) -> Option<String> {
         let nickname = nickname.trim();
         if nickname.is_empty() {

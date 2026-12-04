@@ -26,6 +26,7 @@ final class ServerTabs: ObservableObject {
     @Published private(set) var connectionAttempt: ServerModel?
     @Published var connectionError: String?
     @Published var invalidInvite = false
+    @Published private(set) var manualAwayReason: String?
     private var pendingInvite: ServerInvite?
     private var attemptObserver: AnyCancellable?
     private var observers: [Tab.ID: Set<AnyCancellable>] = [:]
@@ -58,14 +59,28 @@ final class ServerTabs: ObservableObject {
         observe(tab)
     }
 
+    func setManualAwayReason(_ reason: String?, skipsPrompt: Bool = false) {
+        guard manualAwayReason != reason else { return }
+        manualAwayReason = reason
+        if let reason {
+            UserDefaults.standard.set(reason, forKey: AwayPreferences.reasonKey)
+            if skipsPrompt { UserDefaults.standard.set(false, forKey: AwayPreferences.asksForReasonKey) }
+        }
+        for tab in entries { tab.model.setManualAwayReason(reason) }
+        connectionAttempt?.setManualAwayReason(reason)
+    }
+
     func select(_ tab: Tab) {
         guard selected.id != tab.id, entries.contains(where: { $0.id == tab.id }) else { return }
+        selected.model.audio.endTalkGroup(resume: false)
         #if os(macOS)
         selected.model.audio.handoffAudio(to: tab.model.audio)
         #endif
         selected.model.setTabSelected(false)
         tab.model.setTabSelected(true)
         selected = tab
+        // Cancel old press leases before a late confirmation can open another route.
+        for connection in entries { connection.model.cancelIntercomReturn() }
     }
 
     #if os(iOS)
@@ -141,6 +156,7 @@ final class ServerTabs: ObservableObject {
         stopConnectionAttempt()
         let model = ServerModel()
         model.setTabSelected(false)
+        model.setManualAwayReason(manualAwayReason)
         model.address = draft.address
         model.nickname = draft.nickname
         model.login = draft.login
@@ -404,16 +420,12 @@ struct ServerConnectionsSection: View {
                 let label = tabs.label(for: tab)
                 let selected = tab.id == tabs.selected.id
                 ServerConnectionRow(title: label.title, subtitle: label.subtitle ?? tab.model.currentRoom?.name,
-                                    model: tab.model, audio: tab.model.audio, selected: selected,
+                                    model: tab.model, selected: selected,
                                     showsChannelTree: showsChannelTree) {
                     tabs.select(tab)
                 }
                 .selectionDisabled()
                 .contextMenu {
-                    if tab.model.audio.voice != nil && !tab.model.reconnecting {
-                        ConnectionAudioActions(audio: tab.model.audio, inMenu: true)
-                        Divider()
-                    }
                     Button("Disconnect", systemImage: "bolt.horizontal.circle") { tabs.disconnect(tab.model) }
                         .disabled(!tab.model.active)
                 }
@@ -428,7 +440,6 @@ private struct ServerConnectionRow: View {
     let title: String
     let subtitle: String?
     @ObservedObject var model: ServerModel
-    @ObservedObject var audio: VoiceAudio
     let selected: Bool
     let showsChannelTree: Bool
     let open: () -> Void
@@ -466,9 +477,6 @@ private struct ServerConnectionRow: View {
             .help(subtitle.map { "\(title) · \($0)" } ?? title)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(status)
-            if audio.voice != nil && !model.reconnecting {
-                ConnectionAudioActions(audio: audio)
-            }
         }
         .frame(height: 36)
         // Match the channel highlight across the disclosure inset and trailing spacing.

@@ -11,6 +11,7 @@ struct TalkGroupHistoryEntry: Codable, Identifiable {
     let pcm: Data
     var senderUID: String? = nil
     var sourceServerKey: String? = nil
+    var failedTargets: [String]? = nil
 
     static let rate = 16_000
     var seconds: Int { max(1, (pcm.count / 2 + Self.rate - 1) / Self.rate) }
@@ -65,16 +66,15 @@ struct SavedTalkGroupEntry: Codable, Identifiable {
     let peaks: [Double]
     let senderUID: String?
     let sourceServerKey: String?
+    let failedTargets: [String]?
 
+    var storageBytes: Int { pcmBytes > 0 ? pcmBytes : 512 }
     var seconds: Int { max(1, (pcmBytes / 2 + TalkGroupHistoryEntry.rate - 1) / TalkGroupHistoryEntry.rate) }
 
-    func displayTargets(singleServer: (key: String, name: String)?) -> String {
+    func displaySource(singleServer: (key: String, name: String)?) -> String {
+        guard !outgoing else { return "" }
         guard let singleServer, targets.count == 1, let target = targets.first else {
             return targets.joined(separator: " · ")
-        }
-        if outgoing {
-            let prefix = singleServer.name + ": "
-            return target.hasPrefix(prefix) ? String(target.dropFirst(prefix.count)) : target
         }
         let matches = sourceServerKey.map { $0 == singleServer.key } ?? (target == singleServer.name)
         return matches ? "" : target
@@ -90,6 +90,7 @@ struct SavedTalkGroupEntry: Codable, Identifiable {
         pcmBytes = entry.pcm.count
         peaks = entry.peaks
         sourceServerKey = entry.sourceServerKey
+        failedTargets = entry.failedTargets
         senderUID = entry.senderUID
     }
 }
@@ -135,7 +136,7 @@ final class TalkGroupHistory: ObservableObject {
         stop()
     }
 
-    var usedBytes: Int { entries.reduce(0) { $0 + $1.pcmBytes } }
+    var usedBytes: Int { entries.reduce(0) { $0 + $1.storageBytes } }
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "OpenTS/TalkGroupAudio-v1"),
          preferences: UserDefaults = .standard) {
@@ -227,11 +228,14 @@ final class TalkGroupHistory: ObservableObject {
             var updated = entries
             var files: [URL] = []
             do {
-                for clip in additions where !clip.pcm.isEmpty && seen.insert(clip.id).inserted {
-                    let target = url(for: clip.id)
-                    try clip.pcm.write(to: target, options: .atomic)
-                    files.append(target)
-                    try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+                for clip in additions where (!clip.pcm.isEmpty || clip.outgoing && clip.failedTargets?.isEmpty == false)
+                    && seen.insert(clip.id).inserted {
+                    if !clip.pcm.isEmpty {
+                        let target = url(for: clip.id)
+                        try clip.pcm.write(to: target, options: .atomic)
+                        files.append(target)
+                        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+                    }
                     updated.append(SavedTalkGroupEntry(clip))
                 }
                 try update(updated, limit: limit)
@@ -252,7 +256,7 @@ final class TalkGroupHistory: ObservableObject {
         let ordered = updated.sorted { ($0.timestamp, $0.id.uuidString) < ($1.timestamp, $1.id.uuidString) }
         var bytes = 0
         let kept = Array(ordered.reversed().prefix { entry in
-            bytes += entry.pcmBytes
+            bytes += entry.storageBytes
             return bytes <= limit
         }.reversed())
         let encoder = PropertyListEncoder()
@@ -272,7 +276,7 @@ final class TalkGroupHistory: ObservableObject {
     }
 
     func play(_ entry: SavedTalkGroupEntry) {
-        guard isVisible(entry) else { return }
+        guard entry.pcmBytes > 0, isVisible(entry) else { return }
         if playing == entry.id { stop(); return }
         stop()
         guard let pcm = try? Data(contentsOf: url(for: entry.id)), pcm.count == entry.pcmBytes,
@@ -373,7 +377,7 @@ struct TalkGroupHistoryView<ChannelActions: View>: View {
                     ScrollView {
                         LazyVStack(spacing: compact ? 7 : 10) {
                             ForEach(entries) { entry in
-                                TalkHistoryRow(entry: entry, destinations: entry.displayTargets(singleServer: singleServer),
+                                TalkHistoryRow(entry: entry, destinations: entry.displaySource(singleServer: singleServer),
                                                isPlaying: history.playing == entry.id, compact: compact) {
                                     history.play(entry)
                                 }
@@ -560,30 +564,32 @@ private struct TalkHistoryRow: View {
                     .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                     .fixedSize()
             }
-            Button(action: play) {
-                HStack(spacing: 10) {
-                    Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                        .foregroundStyle(tint)
-                        .frame(width: 16)
-                    HStack(spacing: 2) {
-                        ForEach(entry.peaks.indices, id: \.self) { index in
-                            Capsule()
-                                .frame(height: 2 + sqrt(entry.peaks[index]) * (compact ? 17 : 22))
+            if entry.pcmBytes > 0 {
+                Button(action: play) {
+                    HStack(spacing: 10) {
+                        Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+                            .foregroundStyle(tint)
+                            .frame(width: 16)
+                        HStack(spacing: 2) {
+                            ForEach(entry.peaks.indices, id: \.self) { index in
+                                Capsule()
+                                    .frame(height: 2 + sqrt(entry.peaks[index]) * (compact ? 17 : 22))
+                            }
                         }
+                        .frame(height: compact ? 21 : 25)
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                        Text("\(entry.seconds)s").font(.callout.monospacedDigit())
                     }
-                    .frame(height: compact ? 21 : 25)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-                    Text("\(entry.seconds)s").font(.callout.monospacedDigit())
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "Stop playback" : "Play voice message")
+                .accessibilityValue(Text("\(entry.seconds) seconds"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isPlaying ? "Stop playback" : "Play voice message")
-            .accessibilityValue(Text("\(entry.seconds) seconds"))
             if !destinations.isEmpty {
                 if entry.targets.count > 1 {
                     destinationDisclosure
@@ -596,6 +602,20 @@ private struct TalkHistoryRow: View {
                         destinationDisclosure
                     }
                 }
+            }
+            if let failedTargets = entry.failedTargets, !failedTargets.isEmpty {
+                Label {
+                    let names = failedTargets.joined(separator: " · ")
+                    Text(entry.targets.isEmpty
+                         ? "Could not send to any target: \(names)"
+                         : "Could not send to: \(names)")
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                }
+                .font(.caption)
+                .foregroundStyle(.orange)
             }
             if entry.notPlayedLive {
                 Text("Not played live").font(.caption).foregroundStyle(.secondary)

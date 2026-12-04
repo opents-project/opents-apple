@@ -401,7 +401,7 @@ private struct SpeakerOutputSetting: View {
 
     var body: some View {
         if audio.canToggleSpeaker {
-            Button(audio.speakerOverride ? "Turn Speaker Off" : "Turn Speaker On",
+            Button(audio.speakerOverride ? "Use Default Audio Route" : "Use iPhone Loudspeaker",
                    systemImage: audio.speakerOverride ? "speaker.wave.2.fill" : "speaker.wave.2",
                    action: audio.toggleSpeaker)
         }

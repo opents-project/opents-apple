@@ -22,6 +22,26 @@ struct TalkGroupsCheck {
         let none = group.start { _ -> String? in nil }
         precondition(none.routes.isEmpty && none.unavailable.count == 3)
 
+        let solo = TalkTargetSnapshot(address: one.address, serverName: one.serverName, targets: [
+            .init(name: "M1", clients: ["m1"]),
+            .init(name: "M2", clients: ["m2"]),
+            .init(name: "Operations", channel: 3),
+            .init(name: "Night Watch", clients: ["m2", "m3"], groupMemberNames: ["m2": "M2", "m3": "M3"]),
+        ])
+        let otherIdentity = TalkTargetSnapshot(address: .init(server: one.address.server, identity: "alternate"),
+                                               serverName: one.serverName, targets: [.init(name: "Dispatch", channel: 4)])
+        let remote = TalkTargetSnapshot(address: down.address, serverName: down.serverName,
+                                        targets: [.init(name: "Ops", channel: 3)])
+        let partial = TalkDelivery([(solo, [3], ["m1", "m3"]), (otherIdentity, [], [])])
+        precondition(partial.sent == ["M1, Operations, Night Watch"] && partial.failed == ["M2, Night Watch (M2), Dispatch"])
+        let allSent = TalkDelivery([(solo, [3], ["m1", "m2", "m3"]), (otherIdentity, [4], [])])
+        precondition(allSent.failed.isEmpty)
+        let multi = TalkDelivery([(solo, [3], ["m1", "m2", "m3"]), (remote, [], [])])
+        precondition(multi.sent == ["Server 1: M1, M2, Operations, Night Watch"])
+        precondition(multi.failed == ["Server 2: Ops"])
+        let allFailed = TalkDelivery([(solo, [], []), (remote, [], [])])
+        precondition(allFailed.sent.isEmpty && allFailed.failed.count == 2)
+
         let suite = "OpenTS.TalkGroupsCheck.\(UUID())"
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }

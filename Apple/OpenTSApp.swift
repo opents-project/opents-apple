@@ -197,7 +197,6 @@ private struct MacConnectionCommands: Commands {
             BookmarkConnectionMenuItems(connect: tabs.connect(to:))
         }
         CommandMenu(Text(MacMenuPriority.me)) {
-            connectionAction(connectionMenu?.isAway == true ? "Clear Away Status" : "Away Status", .toggleAway)
             connectionAction("Change Nickname", .changeNickname)
             Button("My Identity") { performLocal(.myIdentity, fallback: .identities) }
             Divider()

@@ -110,6 +110,15 @@ final class ServerModel: ObservableObject {
 
     var unreadChatCount: Int { chat.unreadCount }
     var unreadChat: Bool { unreadChatCount > 0 }
+    @Published private(set) var presenceError: String?
+    private var manualAwayReason: String?
+    private var intercomReturn: UUID?
+    private var failedIntercomReturn: UUID?
+    private var appliedPresence: ConnectionPresence? = .active
+    private var presenceRequest: Task<Void, Never>?
+    private var presenceRequestID = UUID()
+    private var retryPresenceAt: ContinuousClock.Instant?
+    private var presenceRetrySeconds = 2
     private var tabSelected = true
     #if os(macOS)
     @Published private(set) var windowTitle = "OpenTS"
@@ -180,6 +189,7 @@ final class ServerModel: ObservableObject {
         tabSelected = selected
         if selected, let chatReading { markChatRead(chatReading) }
         audio.setTabSelected(selected)
+        reconcilePresence()
     }
 
     func savedChannelExpansion(for serverKey: String) -> Set<UInt64>? {
@@ -288,6 +298,7 @@ final class ServerModel: ObservableObject {
                     self.talkHistory.collect(from: voice, server: self.server, serverKey: self.channelTreeServerKey)
                 }
                 if !update.reconnecting, !update.server.isEmpty {
+                    self?.reconcilePresence()
                     self?.redeemInvitePrivilegeKey(on: connection, generation: update.audioGeneration)
                     self?.receivePokes(connection.takePokes(generation: update.audioGeneration))
                     if let message = connection.takeHostMessage(generation: update.audioGeneration),
@@ -337,6 +348,9 @@ final class ServerModel: ObservableObject {
     }
 
     func applySnapshot(_ update: Snapshot, previous: Snapshot?) {
+        if update.audioGeneration != generation || (update.reconnecting && !reconnecting) {
+            resetPresenceRequest()
+        }
         if update.audioGeneration != generation || update.reconnecting {
             if !pendingPokes.isEmpty { pendingPokes = [] }
             hostMessagePrompt = nil
@@ -368,6 +382,111 @@ final class ServerModel: ObservableObject {
         audio.updateTransmissionChannel(reconnecting || joining ? nil : currentChannel)
         let allowed = room?.audioSupported == true && room?.localMemberHasTalkPower == true
         audio.setChannelAllowsTransmission(!reconnecting && !joining && allowed)
+    }
+
+    var confirmedSelfMember: RoomMember? {
+        currentRoom?.memberDetails.first(where: \.isSelf)
+    }
+
+    func setManualAwayReason(_ reason: String?) {
+        guard manualAwayReason != reason else { return }
+        manualAwayReason = reason
+        presenceError = nil
+        audio.setManualAway(reason != nil)
+        reconcilePresence()
+    }
+
+    private var desiredPresence: ConnectionPresence {
+        .desired(isSelected: tabSelected, manualReason: manualAwayReason, temporarilyReturned: intercomReturn != nil)
+    }
+
+    func waitForIntercomReturn(_ hold: UUID, session: Session, generation: UInt64) async -> Bool {
+        guard connectedSession === session, self.generation == generation,
+              intercomReturn == nil || intercomReturn == hold else { return false }
+        intercomReturn = hold
+        reconcilePresence()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !Task.isCancelled, ContinuousClock.now < deadline,
+              intercomReturn == hold, failedIntercomReturn != hold,
+              connectedSession === session, self.generation == generation {
+            if presenceRequest == nil, appliedPresence == .active,
+               let member = confirmedSelfMember, member.awayMessage == nil {
+                return true
+            }
+            do { try await Task.sleep(for: .milliseconds(25)) } catch { break }
+        }
+        endIntercomReturn(hold)
+        return false
+    }
+
+    func endIntercomReturn(_ hold: UUID) {
+        guard intercomReturn == hold else { return }
+        intercomReturn = nil
+        failedIntercomReturn = nil
+        reconcilePresence()
+    }
+
+    func cancelIntercomReturn() {
+        if let intercomReturn { endIntercomReturn(intercomReturn) }
+    }
+
+    private func reconcilePresence() {
+        guard presenceRequest == nil, let session = connectedSession, confirmedSelfMember != nil,
+              retryPresenceAt.map({ ContinuousClock.now >= $0 }) ?? true else { return }
+        let intent = desiredPresence
+        guard appliedPresence != intent else { return }
+        if let intercomReturn, failedIntercomReturn == intercomReturn { return }
+        let returnHold = intercomReturn
+        let generation = self.generation
+        let requestID = UUID()
+        presenceRequestID = requestID
+        presenceRequest = Task { [weak self] in
+            let error: String?
+            switch intent {
+            case .active:
+                error = await session.setAutomaticAway(away: false, generation: generation)
+            case .automaticAway:
+                error = await session.setAutomaticAway(away: true, generation: generation)
+            case .manualAway(let reason):
+                error = await session.setAway(reason: reason, generation: generation)
+            }
+            guard let self, self.presenceRequestID == requestID else { return }
+            self.presenceRequest = nil
+            guard self.connectedSession === session, self.generation == generation else { return }
+            if let error {
+                // A timeout may have changed the server without delivering an acknowledgement.
+                self.appliedPresence = nil
+                self.retryPresenceAt = ContinuousClock.now.advanced(by: .seconds(self.presenceRetrySeconds))
+                self.presenceRetrySeconds = min(self.presenceRetrySeconds * 2, 30)
+                if intent == .active, let returnHold, self.intercomReturn == returnHold {
+                    // This press does not retry a rejected temporary return.
+                    self.failedIntercomReturn = returnHold
+                }
+                if intent == self.desiredPresence, case .manualAway = intent {
+                    self.presenceError = error == "ParameterInvalidSize"
+                        ? String(localized: "The server rejected the length of the away reason.")
+                        : NSLocalizedString(error, comment: "Away status change error")
+                }
+            } else {
+                self.appliedPresence = intent
+                self.retryPresenceAt = nil
+                self.presenceRetrySeconds = 2
+                self.presenceError = nil
+            }
+            self.reconcilePresence()
+        }
+    }
+
+    private func resetPresenceRequest() {
+        intercomReturn = nil
+        failedIntercomReturn = nil
+        presenceRequestID = UUID()
+        presenceRequest?.cancel()
+        presenceRequest = nil
+        appliedPresence = .active
+        retryPresenceAt = nil
+        presenceRetrySeconds = 2
+        presenceError = nil
     }
 
     func readChannelDescription(_ id: UInt64) async -> String? {
@@ -560,6 +679,7 @@ final class ServerModel: ObservableObject {
     }
 
     func disconnect() {
+        resetPresenceRequest()
         if let diagnosticConnection {
             ClientDiagnostics.shared.record(.disconnected, connection: diagnosticConnection)
             self.diagnosticConnection = nil

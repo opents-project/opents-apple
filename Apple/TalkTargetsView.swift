@@ -18,6 +18,25 @@ struct TalkTargetSelection {
         channelGroups = destination?.channelGroups ?? [:]
     }
 
+    func snapshot(for destination: TalkGroup.Destination,
+                  memberNames: [String: String] = [:], channelNames: [UInt64: String] = [:],
+                  serverMembers: [UInt64: Set<String>] = [:], channelMembers: [UInt64: Set<String>] = [:]) -> TalkTargetSnapshot {
+        let rooms = channels.map { id, name in
+            TalkTargetSnapshot.Target(name: channelNames[id] ?? name, channel: id)
+        }
+        let people = members.map { uid, name in
+            TalkTargetSnapshot.Target(name: memberNames[uid] ?? name, clients: [uid])
+        }
+        func group(_ name: String, clients: Set<String>) -> TalkTargetSnapshot.Target {
+            let names = Dictionary(uniqueKeysWithValues: clients.map { ($0, memberNames[$0] ?? $0) })
+            return TalkTargetSnapshot.Target(name: name, clients: clients, groupMemberNames: names)
+        }
+        let groups = serverGroups.map { group($0.value, clients: serverMembers[$0.key] ?? []) }
+            + channelGroups.map { group($0.value, clients: channelMembers[$0.key] ?? []) }
+        return TalkTargetSnapshot(address: destination.address, serverName: destination.serverName,
+                                  targets: (rooms + people + groups).sorted { $0.name < $1.name })
+    }
+
 }
 
 struct AvailableTalkTargets {
@@ -53,21 +72,17 @@ struct AvailableTalkTargets {
         visit(nodes)
     }
 
-    func resolve(_ selection: TalkTargetSelection) -> (wire: WhisperTargets, names: [String], partial: Bool)? {
+    func resolve(_ destination: TalkGroup.Destination) -> (wire: WhisperTargets, snapshot: TalkTargetSnapshot)? {
+        let selection = TalkTargetSelection(destination)
         let rooms = selection.channels.keys.filter { channels[$0] != nil }
-        let people = selection.members.keys.filter { members[$0] != nil }
-        var recipients = Set(people)
-        var partial = rooms.count != selection.channels.count || people.count != selection.members.count
-        for (groups, membership) in [(selection.serverGroups, serverMembers), (selection.channelGroups, channelMembers)] {
-            for id in groups.keys {
-                if let online = membership[id], !online.isEmpty { recipients.formUnion(online) }
-                else { partial = true }
-            }
-        }
+        var recipients = Set(selection.members.keys.filter { members[$0] != nil })
+        for id in selection.serverGroups.keys { recipients.formUnion(serverMembers[id] ?? []) }
+        for id in selection.channelGroups.keys { recipients.formUnion(channelMembers[id] ?? []) }
         let count = rooms.count + recipients.count
         guard count > 0, count <= TalkTargetSelection.maximumCount else { return nil }
-        let names = rooms.compactMap { channels[$0] } + recipients.compactMap { members[$0] }
-        return (.init(channels: rooms.sorted(), clientUids: recipients.sorted()), names.sorted(), partial)
+        let snapshot = selection.snapshot(for: destination, memberNames: members, channelNames: channels,
+                                          serverMembers: serverMembers, channelMembers: channelMembers)
+        return (.init(channels: rooms.sorted(), clientUids: recipients.sorted()), snapshot)
     }
 }
 

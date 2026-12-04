@@ -28,6 +28,15 @@ struct TalkGroupRadioIcon: Shape {
 
 struct TalkGroupPanel: View {
     @ObservedObject var tabs: ServerTabs
+
+    var body: some View {
+        TalkGroupPanelContent(tabs: tabs, source: tabs.selected.model.audio)
+    }
+}
+
+private struct TalkGroupPanelContent: View {
+    @ObservedObject var tabs: ServerTabs
+    @ObservedObject var source: VoiceAudio
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
     @Environment(\.controlActiveState) private var windowActivity
@@ -35,18 +44,25 @@ struct TalkGroupPanel: View {
     @State private var groups = TalkGroupStore().load()
     @State private var editing: TalkGroup?
     @State private var held: HeldGroup?
-    @State private var unavailable: [String] = []
     @State private var sourceFailure: LocalizedStringKey?
+
+    private var connectionsByAddress: [TalkGroup.Address: [ServerModel]] {
+        Dictionary(grouping: tabs.entries.compactMap { tab in
+            talkGroupAddress(tab.model).map { (address: $0, model: tab.model) }
+        }, by: \.address).mapValues { $0.map(\.model) }
+    }
 
     private struct HeldGroup {
         let id: UUID
+        let token: UUID
         let source: VoiceAudio
-        var routes: [Route]
+        let models: [ServerModel]
+        var routes: [Route] = []
+        var opening: [Task<Void, Never>] = []
         var transmitting = false
     }
 
     private struct Route {
-        let destination: TalkGroup.Destination
         let model: ServerModel
         let session: Session
         let generation: UInt64
@@ -54,7 +70,8 @@ struct TalkGroupPanel: View {
 
         @MainActor var isAvailable: Bool {
             model.connectedSession === session && model.generation == generation
-                && !model.joining && model.currentRoom?.localMemberHasTalkPower == true
+                && !model.joining
+                && model.currentRoom?.localMemberHasTalkPower == true
                 && model.audio.microphoneEnabledForTab && model.audio.outputEnabledForTab
                 && relay.isActive
         }
@@ -65,15 +82,17 @@ struct TalkGroupPanel: View {
             TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { channelActions }
                 .frame(minHeight: 160, maxHeight: .infinity)
             Divider()
-            if let sourceFailure {
+            if !groups.isEmpty && !source.microphone {
+                Label("Microphone Muted", systemImage: "mic.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !groups.isEmpty && !source.output {
+                Label("Speaker Muted", systemImage: "speaker.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let sourceFailure {
                 Label(sourceFailure, systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
-            } else if !unavailable.isEmpty {
-                Label {
-                    Text("Could not send to: \(unavailable.joined(separator: ", "))")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
-                }.font(.caption).foregroundStyle(.orange)
             }
             if groups.isEmpty {
                 newGroupButton
@@ -103,17 +122,28 @@ struct TalkGroupPanel: View {
                 }
             }
         }
-        .onChange(of: tabs.selected.id) { _, _ in stop() }
+        .onChange(of: tabs.selected.id) { _, _ in
+            stop()
+            sourceFailure = nil
+        }
+        .onChange(of: source.microphone) { _, microphone in
+            if !microphone { stop() }
+            sourceFailure = nil
+        }
+        .onChange(of: source.output) { _, output in
+            if !output { stop() }
+            sourceFailure = nil
+        }
         #if os(macOS)
         .onChange(of: windowActivity) { _, activity in if activity != .key { stop() } }
         #endif
         .onChange(of: phase) { _, phase in if phase != .active { stop() } }
         .onDisappear { stop() }
-        .task(id: held?.id) {
-            guard let id = held?.id else { return }
-            while !Task.isCancelled, held?.id == id {
+        .task(id: held?.token) {
+            guard let token = held?.token else { return }
+            while !Task.isCancelled, held?.token == token {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                refresh(id)
+                refresh(token)
             }
         }
     }
@@ -126,47 +156,37 @@ struct TalkGroupPanel: View {
     }
 
     @ViewBuilder private var channelActions: some View {
-        #if os(iOS)
         if !groups.isEmpty {
-            Button { editing = TalkGroup(name: "") } label: {
-                channelActionLabel("New Intercom Channel", icon: "plus")
+            #if os(iOS)
+            Menu {
+                Button {
+                    editing = TalkGroup(name: "")
+                } label: {
+                    Label("New Intercom Channel", systemImage: "plus")
+                }
+                Divider()
+                ForEach(groups) { group in
+                    Button { editing = group } label: { Text(verbatim: group.name) }
+                }
+            } label: {
+                Text("Manage")
+                    .lineLimit(1)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .disabled(held != nil)
-            if let only = groups.first, groups.count == 1 {
-                Button { editing = only } label: {
-                    channelActionLabel("Edit Intercom Channel", icon: "pencil")
-                }
-                .disabled(held != nil)
-            } else {
-                Menu {
-                    ForEach(groups) { group in
-                        Button { editing = group } label: { Text(verbatim: group.name) }
-                    }
-                } label: {
-                    channelActionLabel("Edit Intercom Channel", icon: "pencil")
-                }
-                .disabled(held != nil)
-            }
+            #else
+            newGroupButton
+            #endif
         }
-        #else
-        EmptyView()
-        #endif
     }
-
-    #if os(iOS)
-    private func channelActionLabel(_ title: LocalizedStringKey, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .labelStyle(.iconOnly)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-    }
-    #endif
 
     private var pads: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], alignment: .leading, spacing: 8) {
             ForEach(groups) { group in
                 TalkGroupPad(title: group.name, holding: held?.id == group.id && held?.transmitting == true,
-                             enabled: group.destinations.contains(where: \.hasTargets),
+                             microphoneEnabled: source.microphone, outputEnabled: source.output,
+                             hasTargets: group.destinations.contains(where: \.hasTargets),
                              begin: { begin(group) }, end: { stop(group.id) })
                     #if os(macOS)
                     .help(Text(verbatim: group.name))
@@ -178,24 +198,6 @@ struct TalkGroupPanel: View {
                         if held == nil { editing = group }
                     }
             }
-            #if os(macOS)
-            Button {
-                editing = TalkGroup(name: "")
-            } label: {
-                Label("New Intercom Channel", systemImage: "plus")
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(.separator)
-                    .allowsHitTesting(false)
-            }
-            .disabled(held != nil)
-            #endif
         }
     }
 
@@ -217,56 +219,81 @@ struct TalkGroupPanel: View {
         #if os(macOS)
         guard windowActivity == .key else { return }
         #endif
-        let source = tabs.selected.model.audio
-        unavailable = []
+        guard source.microphone, source.output else { return }
         sourceFailure = nil
-        guard source.microphone else { sourceFailure = "Turn on the microphone to use intercom"; return }
-        guard source.output else { sourceFailure = "Turn on audio output to use intercom"; return }
-        var startedRoutes: [Route] = []
         let history = TalkGroupHistory.shared
         let revision = history.revision
-        let archive: @Sendable (Data, [String], Date) -> Void = { pcm, targets, date in
+        let archive: @Sendable (Data, TalkDelivery, Date) -> Void = { pcm, delivery, date in
             Task { @MainActor in
                 history.append([TalkGroupHistoryEntry(timestamp: date, outgoing: true, title: group.name,
-                                                      targets: targets, notPlayedLive: false, pcm: pcm)], revision: revision)
+                                                      targets: delivery.sent, notPlayedLive: false, pcm: pcm,
+                                                      failedTargets: delivery.failed)], revision: revision)
             }
         }
-        let started = source.beginTalkGroup(group.id, open: {
-            let dispatch = group.start { destination -> Route? in
-                for tab in tabs.entries where talkGroupAddress(tab.model) == destination.address {
-                    let model = tab.model
-                    guard let session = model.connectedSession, !model.joining,
-                          model.currentRoom?.audioSupported == true,
-                          model.currentRoom?.localMemberHasTalkPower == true,
-                          model.audio.microphoneEnabledForTab, model.audio.outputEnabledForTab,
-                          let voice = model.audio.voice else { continue }
-                    let available = AvailableTalkTargets(model.channels)
-                    guard let resolved = available.resolve(TalkTargetSelection(destination)) else { continue }
-                    let token = voice.beginGroupWhisper(targets: resolved.wire)
-                    guard token != 0 else { continue }
-                    if resolved.partial { markUnavailable(destination.serverName) }
-                    let relay = TalkGroupRoute(voice: voice, token: token,
-                                               targetLabel: destination.serverName + ": " + resolved.names.joined(separator: ", "))
-                    return Route(destination: destination, model: model, session: session,
-                                 generation: model.generation, relay: relay)
-                }
-                return nil
-            }
-            dispatch.unavailable.forEach { markUnavailable($0.serverName) }
-            startedRoutes = dispatch.routes
-            return startedRoutes.map(\.relay)
-        }, archive: archive)
-        if started { held = HeldGroup(id: group.id, source: source, routes: startedRoutes) }
-        else { sourceFailure = "Intercom cannot use the microphone right now" }
+        let token = UUID()
+        let destinations = group.start { $0 }.routes
+        let targets = destinations.map { TalkTargetSelection($0).snapshot(for: $0) }
+        guard source.beginTalkGroup(token, targets: targets, archive: archive) else {
+            sourceFailure = "Intercom cannot use the microphone right now"
+            return
+        }
+
+        let connections = connectionsByAddress
+        let models = destinations.flatMap { connections[$0.address] ?? [] }
+        held = HeldGroup(id: group.id, token: token, source: source, models: models)
+        held?.opening = destinations.map { destination in
+            let candidates = connections[destination.address] ?? []
+            return Task { await openRoute(destination, among: candidates, hold: token) }
+        }
     }
 
-    private func refresh(_ id: UUID) {
-        guard var current = held, current.id == id else { return }
-        guard current.source.activeTalkGroup == id else { stop(id); return }
+    private func openRoute(_ destination: TalkGroup.Destination, among candidates: [ServerModel], hold: UUID) async {
+        for model in candidates {
+            guard !Task.isCancelled, let current = held, current.token == hold,
+                  current.source.activeTalkGroup == hold else { return }
+            guard let session = model.connectedSession, !model.joining,
+                  model.currentRoom?.audioSupported == true,
+                  model.currentRoom?.localMemberHasTalkPower == true,
+                  model.audio.microphoneEnabledForTab, model.audio.outputEnabledForTab,
+                  AvailableTalkTargets(model.channels).resolve(destination) != nil else { continue }
+
+            let generation = model.generation
+            guard await model.waitForIntercomReturn(hold, session: session, generation: generation) else { continue }
+            guard !Task.isCancelled, held?.token == hold, current.source.activeTalkGroup == hold else {
+                model.endIntercomReturn(hold)
+                return
+            }
+            guard model.connectedSession === session, model.generation == generation, !model.joining,
+                  model.currentRoom?.audioSupported == true, model.currentRoom?.localMemberHasTalkPower == true,
+                  model.audio.microphoneEnabledForTab, model.audio.outputEnabledForTab,
+                  let voice = model.audio.voice,
+                  let resolved = AvailableTalkTargets(model.channels).resolve(destination) else {
+                model.endIntercomReturn(hold)
+                continue
+            }
+            let token = voice.beginGroupWhisper(targets: resolved.wire)
+            guard token != 0 else {
+                model.endIntercomReturn(hold)
+                continue
+            }
+            let relay = TalkGroupRoute(voice: voice, token: token, snapshot: resolved.snapshot)
+            guard current.source.addTalkGroupRoute(relay, hold: hold) else {
+                relay.close()
+                model.endIntercomReturn(hold)
+                return
+            }
+            held?.routes.append(Route(model: model, session: session, generation: generation, relay: relay))
+            return
+        }
+    }
+
+    private func refresh(_ token: UUID) {
+        guard var current = held, current.token == token else { return }
+        guard current.source.activeTalkGroup == token else { stop(current.id); return }
         current.routes.removeAll { route in
             guard !route.isAvailable else { return false }
             route.relay.close()
-            markUnavailable(route.destination.serverName)
+            route.model.endIntercomReturn(token)
             return true
         }
         current.transmitting = current.routes.contains { $0.relay.hasSent }
@@ -275,16 +302,14 @@ struct TalkGroupPanel: View {
         }
     }
 
-    private func markUnavailable(_ name: String) {
-        if !unavailable.contains(name) { unavailable.append(name) }
-    }
-
     private func stop(_ id: UUID? = nil) {
         guard let held, id == nil || held.id == id else { return }
         self.held = nil
-        held.source.endTalkGroup(held.id)
-        held.routes.forEach { $0.relay.close() }
+        held.opening.forEach { $0.cancel() }
+        held.source.endTalkGroup(held.token)
+        held.models.forEach { $0.endIntercomReturn(held.token) }
     }
+
 }
 
 @MainActor private func talkGroupAddress(_ model: ServerModel) -> TalkGroup.Address? {
@@ -295,37 +320,62 @@ struct TalkGroupPanel: View {
 private struct TalkGroupPad: View {
     let title: String
     let holding: Bool
-    let enabled: Bool
+    let microphoneEnabled: Bool
+    let outputEnabled: Bool
+    let hasTargets: Bool
     let begin: () -> Void
     let end: () -> Void
     @GestureState private var pressed = false
     @FocusState private var focused: Bool
 
+    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets }
+    private var isTransmitting: Bool { canTransmit && holding }
+
+    private var icon: String {
+        if !microphoneEnabled { return "mic.slash" }
+        if !outputEnabled { return "speaker.slash" }
+        return isTransmitting ? "waveform" : "mic"
+    }
+
+    private var accessibilityStatus: LocalizedStringKey {
+        if !microphoneEnabled { return "Microphone Muted" }
+        if !outputEnabled { return "Speaker Muted" }
+        if !hasTargets { return "No Targets" }
+        return isTransmitting ? "Transmitting…" : "Hold to Talk"
+    }
+
     var body: some View {
         Label {
-            if holding { Text("Transmitting…") }
+            if isTransmitting { Text("Transmitting…") }
             else { Text(verbatim: title).lineLimit(1) }
         } icon: {
-            Image(systemName: holding ? "waveform" : "mic")
+            Image(systemName: icon)
         }
-            .font(.callout.weight(.semibold))
-            .padding(.horizontal, 7)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(holding ? Color.white : Color.primary)
-            .background(holding ? Color.green : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
-            .onChange(of: pressed) { _, value in if value { begin() } else { end() } }
-            .focusable().focused($focused)
-            .onChange(of: focused) { _, value in if !value { end() } }
-            .onKeyPress(.space, phases: [.down, .up]) { key in
-                if key.phase == .down { begin() } else { end() }
-                return .handled
-            }
-            .onDisappear(perform: end)
-            .accessibilityLabel(Text(verbatim: title))
-            .accessibilityValue(Text(holding ? "Transmitting…" : "Hold to Talk"))
-            .disabled(!enabled)
+        .font(.callout.weight(.semibold))
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .foregroundStyle(isTransmitting ? Color.white : canTransmit ? Color.primary : Color.secondary)
+        .background(isTransmitting ? Color.green : Color.secondary.opacity(canTransmit ? 0.12 : 0.08),
+                    in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        // Keep the enclosing view interactive so the context menu can edit a muted pad.
+        .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true },
+                 including: canTransmit ? .all : .none)
+        .onChange(of: pressed) { _, value in
+            if !value { end() }
+            else if canTransmit { begin() }
+        }
+        .onChange(of: canTransmit) { _, available in if !available { end() } }
+        .focusable(canTransmit).focused($focused)
+        .onChange(of: focused) { _, value in if !value { end() } }
+        .onKeyPress(.space, phases: [.down, .up]) { key in
+            guard canTransmit else { return .ignored }
+            if key.phase == .down { begin() } else { end() }
+            return .handled
+        }
+        .onDisappear(perform: end)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(accessibilityStatus))
     }
 }
 

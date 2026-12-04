@@ -45,7 +45,6 @@ final class VoiceAudio: ObservableObject {
     @Published private(set) var microphoneInputModeInUse: MicrophoneInputMode?
     private var sessionObservers: [NSObjectProtocol] = []
     private var audioSessionRevision: UInt64 = 0
-    private var interruptedSettings: (mic: Bool, play: Bool)?
     private static let sessionUsers = NSHashTable<VoiceAudio>(options: [.weakMemory, .objectPointerPersonality])
     static var hasActiveAudioSession: Bool { !sessionUsers.allObjects.isEmpty }
     private var usesAudioSession: Bool { Self.sessionUsers.contains(self) }
@@ -77,25 +76,29 @@ final class VoiceAudio: ObservableObject {
     private var installedTap = false
     private var gate = CaptureGate()
     private let stereo = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
-    @Published private var requestedOutput = true
-    @Published private var resumeMicrophone = false
+    private let appMute: AppAudioMute
+    private var appMuteObservation: AnyCancellable?
+    private var lastAppMute: AppAudioMuteState
+    private var requestedOutput: Bool { appMute.state.allowsOutput }
+    private var requestedMicrophone: Bool { appMute.state.allowsMicrophone && MicrophoneCapture.isAuthorized }
     private var serverKey: String?
-    private var microphonePreferenceKey: String? { serverKey.map { "connectionMicrophoneMuted.v1." + $0 } }
-    private var microphoneMuted = false
     private var microphoneRequest: UInt64 = 0
     private var tabSelected = true
 
+    init(appMute: AppAudioMute? = nil) {
+        let appMute = appMute ?? .shared
+        self.appMute = appMute
+        lastAppMute = appMute.state
+        appMuteObservation = appMute.changes.sink { [weak self] state in self?.applyAppMute(state) }
+    }
+
     func connect(_ voice: Voice, serverKey: String) {
         disconnect(preservingPreferences: true)
-        if serverKey != self.serverKey {
-            self.serverKey = serverKey
-            microphoneMuted = microphonePreferenceKey.map { UserDefaults.standard.bool(forKey: $0) } ?? false
-            requestedOutput = true
-        }
+        self.serverKey = serverKey
         threshold = UserDefaults.standard.object(forKey: "voiceActivationThreshold.v1." + serverKey) as? Double ?? -40
         applyCaptureMode(.saved(for: serverKey))
-        resumeMicrophone = !microphoneMuted && MicrophoneCapture.isAuthorized
         self.voice = voice
+        publishDeviceState()
         #if os(iOS)
         activateConnectionAudio()
         #else
@@ -122,71 +125,64 @@ final class VoiceAudio: ObservableObject {
         resetTalkControls()
     }
 
-    func setMicrophone(_ on: Bool) async {
-        guard let original = voice else { return }
+    func setAppMicrophoneEnabled(_ enabled: Bool) async {
         microphoneRequest &+= 1
         let request = microphoneRequest
-        if on && !MicrophoneCapture.isAuthorized {
+        let needsAuthorization = enabled && !MicrophoneCapture.isAuthorized
+        if needsAuthorization {
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
-            guard voice === original, request == microphoneRequest else { return }
+            guard request == microphoneRequest else { return }
             guard allowed else {
                 message = String(localized: "Allow microphone access in System Settings to talk.")
                 return
             }
         }
-        microphoneMuted = !on
-        if let microphonePreferenceKey {
-            UserDefaults.standard.set(microphoneMuted, forKey: microphonePreferenceKey)
+        let wasMuted = appMute.state.microphone
+        appMute.setMicrophoneMuted(!enabled)
+        if needsAuthorization && !wasMuted {
+            appMute.refreshMicrophoneAuthorization()
         }
-        resumeMicrophone = on
-        #if os(iOS)
-        if interruptedSettings != nil {
-            interruptedSettings?.mic = on
-            if tabSelected { microphone = on }
-            return
-        }
-        #endif
-        guard tabSelected else { return }
-        if installedTap {
-            microphone = on
-            publishDevices()
-            return
-        }
-        configure(mic: on, play: requestedOutput)
     }
 
-    func toggleOutput() {
+    private func applyAppMute(_ state: AppAudioMuteState) {
+        let old = lastAppMute
+        lastAppMute = state
         guard voice != nil else { return }
+        if !state.allowsMicrophone || !state.allowsOutput {
+            suspendManualCapture()
+        }
         #if os(iOS)
-        if interruptedSettings != nil {
-            interruptedSettings?.play.toggle()
-            output = interruptedSettings?.play ?? false
-            requestedOutput = output
-            return
-        }
-        if !tabSelected {
-            requestedOutput.toggle()
-            if let player {
-                output = requestedOutput
-                player.volume = output ? 1 : 0
-                publishDevices()
-            } else if requestedOutput {
-                activateConnectionAudio()
-            }
-            return
-        }
+        if audioInterrupted { return }
+        let hasPlaybackContext = true
         #else
-        guard tabSelected else {
-            requestedOutput.toggle()
+        let hasPlaybackContext = tabSelected
+        #endif
+        guard hasPlaybackContext else {
+            publishDeviceState()
+            objectWillChange.send()
             return
         }
-        #endif
-        guard let player else { configure(mic: microphone, play: true); return }
-        output.toggle()
-        requestedOutput = output
-        player.volume = output ? 1 : 0
-        if !output { stopRecording() }
-        publishDevices()
+
+        let wantsInput = tabSelected && requestedMicrophone
+        if let player {
+            if old.microphone != state.microphone || wantsInput != microphone {
+                if wantsInput && !installedTap {
+                    configure(mic: true, play: state.allowsOutput)
+                    return
+                }
+                microphone = wantsInput && installedTap
+            }
+            if old.output != state.output {
+                output = state.allowsOutput
+                player.volume = output ? 1 : 0
+                if !output { stopRecording() }
+            }
+            publishDevices()
+        } else if wantsInput || state.allowsOutput {
+            configure(mic: wantsInput, play: state.allowsOutput)
+        } else {
+            publishDeviceState()
+        }
     }
 
     private func publishDevices() {
@@ -208,10 +204,19 @@ final class VoiceAudio: ObservableObject {
         let captureMuted = !microphone
         #endif
         voice?.setDevices(microphone: installedTap, output: player != nil,
-                          micMuted: installedTap && captureMuted, outputMuted: player != nil && !output)
+                          micMuted: appMute.state.microphone || installedTap && captureMuted,
+                          outputMuted: appMute.state.output || player != nil && !output)
     }
 
     private var channelAllowsTransmission = true
+    @Published private(set) var manuallyAway = false
+
+    func setManualAway(_ enabled: Bool) {
+        guard manuallyAway != enabled else { return }
+        manuallyAway = enabled
+        if activeTalkGroup == nil { resetTalkControls() }
+        else { releaseViewCapture() }
+    }
 
     func setChannelAllowsTransmission(_ allowed: Bool) {
         guard channelAllowsTransmission != allowed else { return }
@@ -237,17 +242,15 @@ final class VoiceAudio: ObservableObject {
         #if os(iOS)
         guard voice != nil else { return }
         if !selected {
-            if interruptedSettings == nil { resumeMicrophone = microphone }
             suspendManualCapture()
             clearSpeakerOverride()
         }
-        if interruptedSettings == nil { activateConnectionAudio() }
+        if !audioInterrupted { activateConnectionAudio() }
         #else
         if selected {
             loadShortcutPreferences()
             if voice != nil { activateConnectionAudio() }
         } else {
-            resumeMicrophone = microphone
             deactivateConnectionAudio()
         }
         #endif
@@ -262,7 +265,7 @@ final class VoiceAudio: ObservableObject {
         #elseif os(iOS)
         observeSession()
         #endif
-        configure(mic: tabSelected && resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput)
+        configure(mic: tabSelected && requestedMicrophone, play: requestedOutput)
     }
 
     private func deactivateConnectionAudio() {
@@ -273,7 +276,6 @@ final class VoiceAudio: ObservableObject {
         audioSessionRevision &+= 1
         sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
         sessionObservers.removeAll()
-        interruptedSettings = nil
         audioInterrupted = false
         lastEngineRecovery = nil
         #endif
@@ -297,7 +299,7 @@ final class VoiceAudio: ObservableObject {
         UserDefaults.standard.set(mode.rawValue, forKey: MicrophoneInputMode.key)
         macMicrophoneInputMode = mode
         // Respect microphone mute; rebuild a live engine without enabling a muted mic.
-        if tabSelected, voice != nil { configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput) }
+        if tabSelected, voice != nil { configure(mic: requestedMicrophone, play: requestedOutput) }
     }
 
     @Published private(set) var devices = MacDeviceSelection()
@@ -315,16 +317,21 @@ final class VoiceAudio: ObservableObject {
             && !buttonHeld && !shortcutHeld && !calibrating
     }
 
-    func beginTalkGroup(_ id: UUID, open: () -> [TalkGroupRoute],
-                        archive: (@Sendable (Data, [String], Date) -> Void)? = nil) -> Bool {
+    func beginTalkGroup(_ id: UUID, targets: [TalkTargetSnapshot],
+                        archive: (@Sendable (Data, TalkDelivery, Date) -> Void)? = nil) -> Bool {
         guard activeTalkGroup == nil, canStartTalkGroup, let captureRoute, let voice else { return false }
         gate.configure(held: false, threshold: nil)
         voice.setChannelCaptureSuppressed(suppressed: true)
         talkGroupSource = voice
         talking = false
         activeTalkGroup = id
-        captureRoute.setGroup(TalkGroupCapture(routes: open(), archive: archive))
+        captureRoute.setGroup(TalkGroupCapture(targets: targets, archive: archive))
         return true
+    }
+
+    func addTalkGroupRoute(_ route: TalkGroupRoute, hold: UUID) -> Bool {
+        guard activeTalkGroup == hold, let captureRoute else { return false }
+        return captureRoute.addGroupRoute(route)
     }
 
     func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) {
@@ -343,8 +350,8 @@ final class VoiceAudio: ObservableObject {
         guard tabSelected else { return }
         let previous = devices.preferred[side]
         devices.choose(side, uid: uid)
-        if previous != devices.preferred[side], voice != nil, side == .output || resumeMicrophone {
-            configure(mic: resumeMicrophone && MicrophoneCapture.isAuthorized, play: requestedOutput)
+        if previous != devices.preferred[side], voice != nil, side == .output || requestedMicrophone {
+            configure(mic: requestedMicrophone, play: requestedOutput)
         }
     }
 
@@ -359,7 +366,7 @@ final class VoiceAudio: ObservableObject {
     func handoffAudio(to target: VoiceAudio) {
         target.macMicrophoneInputMode = MicrophoneInputMode.saved
         var targetDevices = MacDeviceSelection(serverKey: target.serverKey)
-        let targetMic = target.resumeMicrophone && MicrophoneCapture.isAuthorized
+        let targetMic = target.requestedMicrophone
         guard tabSelected, !target.tabSelected, target.engine == nil,
               let engine, engine.isRunning, let player, let targetVoice = target.voice,
               installedTap == targetMic,
@@ -368,11 +375,11 @@ final class VoiceAudio: ObservableObject {
 
         // Stop submitting or playing the old connection before changing either route.
         tabSelected = false
-        resumeMicrophone = microphone
         suspendManualCapture()
         stopRecording()
         captureRoute?.replace(nil)
-        voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
+        voice?.setDevices(microphone: false, output: false,
+                          micMuted: appMute.state.microphone, outputMuted: appMute.state.output)
         playbackVolumeObservation = nil
         playbackPump?.stop()
         player.stop()
@@ -450,8 +457,8 @@ final class VoiceAudio: ObservableObject {
 
     #endif
 
-    var microphoneEnabledForTab: Bool { tabSelected ? microphone : resumeMicrophone }
-    var outputEnabledForTab: Bool { tabSelected ? output : requestedOutput }
+    var microphoneEnabledForTab: Bool { appMute.state.allowsMicrophone && (tabSelected ? microphone : requestedMicrophone) }
+    var outputEnabledForTab: Bool { requestedOutput && (!tabSelected || output) }
 
     private func resetTalkControls() {
         suspendManualCapture()
@@ -634,7 +641,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     private var canTransmit: Bool {
-        guard tabSelected, channelAllowsTransmission, microphone, output, voice != nil else { return false }
+        guard tabSelected, !manuallyAway, channelAllowsTransmission, microphone, output, voice != nil else { return false }
         #if os(iOS)
         return !audioInterrupted && microphonePreview == nil
         #else
@@ -656,12 +663,9 @@ final class VoiceAudio: ObservableObject {
     func disconnect(preservingPreferences: Bool = false) {
         microphoneRequest &+= 1
         deactivateConnectionAudio()
-        resumeMicrophone = false
         voice = nil
         if !preservingPreferences {
-            requestedOutput = true
             serverKey = nil
-            microphoneMuted = false
             applyCaptureMode(.pushToTalk)
         }
         message = nil
@@ -789,28 +793,22 @@ final class VoiceAudio: ObservableObject {
             Task { @MainActor in
                 guard let self, self.audioSessionRevision == revision, self.voice === observedVoice else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
-                    guard self.interruptedSettings == nil else { return }
-                    self.interruptedSettings = (self.resumeMicrophone, self.requestedOutput)
+                    guard !self.audioInterrupted else { return }
                     self.interruptMicrophonePreview()
                     Self.sessionUsers.remove(self)
                     self.speakerOverride = false
                     self.lastEngineRecovery = nil
                     self.stopEngine()
                     self.audioInterrupted = true
-                    self.microphone = self.tabSelected && (self.interruptedSettings?.mic ?? false)
-                    self.output = self.interruptedSettings?.play ?? false
                     self.message = String(localized: "Audio interrupted.")
-                } else if type == AVAudioSession.InterruptionType.ended.rawValue,
-                          let settings = self.interruptedSettings {
-                    self.interruptedSettings = nil
+                } else if type == AVAudioSession.InterruptionType.ended.rawValue, self.audioInterrupted {
                     self.audioInterrupted = false
                     if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
-                        self.configure(mic: self.tabSelected && settings.mic && MicrophoneCapture.isAuthorized,
-                                       play: settings.play)
+                        self.configure(mic: self.tabSelected && self.requestedMicrophone,
+                                       play: self.requestedOutput)
                     } else {
                         self.microphone = false
                         self.output = false
-                        self.requestedOutput = false
                         self.message = String(localized: "Audio interrupted. Reconnect to resume audio.")
                     }
                 }
@@ -822,7 +820,7 @@ final class VoiceAudio: ObservableObject {
                   reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue else { return }
             Task { @MainActor in
                 guard let self, self.audioSessionRevision == revision, self.tabSelected, self.voice === observedVoice,
-                      self.interruptedSettings == nil, self.engine != nil else { return }
+                      !self.audioInterrupted, self.engine != nil else { return }
                 self.speakerOverride = false
                 self.lastEngineRecovery = nil
                 if self.microphonePreview != nil {
@@ -891,7 +889,8 @@ final class VoiceAudio: ObservableObject {
     private func stopEngine(preserveRecording: Bool = false) {
         suspendManualCapture()
         if !preserveRecording { stopRecording() }
-        voice?.setDevices(microphone: false, output: false, micMuted: false, outputMuted: false)
+        voice?.setDevices(microphone: false, output: false,
+                          micMuted: appMute.state.microphone, outputMuted: appMute.state.output)
         gate.configure(held: false, threshold: nil)
         gate = CaptureGate()
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -929,13 +928,14 @@ final class VoiceAudio: ObservableObject {
         #else
         guard tabSelected, let voice else { return }
         #endif
+        let microphoneAllowed = mic && requestedMicrophone
+        let outputAllowed = play && requestedOutput
         stopEngine(preserveRecording: preserveRecording)
         standardInput = false
         message = nil
-        requestedOutput = play
-        if mic || inputForPreview {
+        if microphoneAllowed || inputForPreview {
             do {
-                try startAudio(voice, mic: true, microphoneEnabled: mic, play: play, preferVoiceProcessing: preferVoiceProcessing,
+                try startAudio(voice, mic: true, microphoneEnabled: microphoneAllowed, play: outputAllowed, preferVoiceProcessing: preferVoiceProcessing,
                                preserveRecording: preserveRecording)
                 return
             }
@@ -944,7 +944,7 @@ final class VoiceAudio: ObservableObject {
                 message = String(localized: "Microphone unavailable: \(error.localizedDescription)")
             }
         }
-        do { try startAudio(voice, mic: false, microphoneEnabled: false, play: play, preferVoiceProcessing: false) }
+        do { try startAudio(voice, mic: false, microphoneEnabled: false, play: outputAllowed, preferVoiceProcessing: false) }
         catch {
             stopEngine()
             #if os(iOS)
@@ -1079,7 +1079,7 @@ struct TalkGroupRoute {
     let id = UUID().uuidString
     let voice: Voice
     let token: UInt64
-    let targetLabel: String
+    let snapshot: TalkTargetSnapshot
 
     var isActive: Bool { voice.groupWhisperActive(token: token) }
     var hasSent: Bool { voice.groupWhisperHasSent(token: token) }
@@ -1089,61 +1089,98 @@ struct TalkGroupRoute {
 
 private final class TalkGroupCapture: @unchecked Sendable {
     private struct PendingSegment {
+        let id: UInt64
         let pcm: Data
         let routes: [TalkGroupRoute]
         let start: Date
     }
 
-    let routes: [TalkGroupRoute]
-    let gate = CaptureGate()
-    private let archive: (@Sendable (Data, [String], Date) -> Void)?
+    private let targets: [TalkTargetSnapshot]
+    private var routes: [TalkGroupRoute] = []
+    private let gate = CaptureGate()
+    private let archive: (@Sendable (Data, TalkDelivery, Date) -> Void)?
+    private let began = Date()
     private var segment = OutgoingTalkSegment()
+    private var segmentID: UInt64 = 1
     private var pending: PendingSegment?
+    private var recordedNoActiveRoutes = false
 
-    init(routes: [TalkGroupRoute], archive: (@Sendable (Data, [String], Date) -> Void)?) {
-        self.routes = routes
+    init(targets: [TalkTargetSnapshot], archive: (@Sendable (Data, TalkDelivery, Date) -> Void)?) {
+        self.targets = targets
         self.archive = archive
-        gate.configure(held: !routes.isEmpty, threshold: nil)
+    }
+
+    func add(_ route: TalkGroupRoute) -> Bool {
+        guard !routes.contains(where: { $0.snapshot.address == route.snapshot.address }) else { return false }
+        routes.append(route)
+        recordedNoActiveRoutes = false
+        gate.configure(held: true, threshold: nil)
+        return true
     }
 
     func stop() {
         gate.configure(held: false, threshold: nil)
         routes.forEach { $0.close() }
         guard archive != nil else { return }
-        flushPending()
+        flushPending(waiting: false)
         segment.finish(save)
+        if segmentID == 1 && !recordedNoActiveRoutes {
+            publish(PendingSegment(id: segmentID, pcm: Data(), routes: [], start: began), receipts: [:])
+        }
     }
 
     func receive(_ buffer: AVAudioPCMBuffer, converter: AVAudioConverter) {
+        if pending != nil { flushPending(waiting: true) }
         gate.consume(buffer, converter: converter, epoch: 1) { samples in
             let active = routes.filter(\.isActive)
             if archive != nil {
-                if let pending, !pending.routes.contains(where: { $0.isActive && !$0.hasSent }) {
-                    flushPending()
+                if active.isEmpty {
+                    if !recordedNoActiveRoutes {
+                        segment.finish(save)
+                        publish(PendingSegment(id: segmentID, pcm: Data(), routes: [], start: Date()), receipts: [:])
+                        recordedNoActiveRoutes = true
+                    }
+                } else {
+                    segment.append(samples, targets: active.map(\.id), emit: save)
                 }
-                // Buffer from the first frame. Sending is asynchronous and may be
-                // confirmed after the capture tap has already closed this segment.
-                segment.append(samples, targets: active.map(\.id), emit: save)
             }
             for route in active {
-                route.voice.submitPcm(epoch: route.token, samples: samples)
+                route.voice.submitGroupPcm(token: route.token, segment: segmentID, samples: samples)
             }
         }
     }
 
     private func save(_ pcm: Data, _ routeIDs: [String], _ start: Date) {
-        flushPending()
-        pending = PendingSegment(pcm: pcm, routes: routes.filter { routeIDs.contains($0.id) }, start: start)
-        if pending?.routes.contains(where: { $0.isActive && !$0.hasSent }) != true {
-            flushPending()
-        }
+        flushPending(waiting: false)
+        let segmentRoutes = routes.filter { routeIDs.contains($0.id) }
+        pending = PendingSegment(id: segmentID, pcm: pcm, routes: segmentRoutes, start: start)
+        segmentID += 1
+        flushPending(waiting: true)
     }
 
-    private func flushPending() {
+    private func flushPending(waiting: Bool) {
         guard let pending else { return }
+        var receipts: [String: GroupWhisperReceipt] = [:]
+        for route in pending.routes {
+            let receipt = route.voice.groupWhisperReceipt(token: route.token, segment: pending.id)
+            if !receipt.complete && waiting { return }
+            receipts[route.id] = receipt
+        }
         self.pending = nil
-        let targets = pending.routes.filter(\.hasSent).map(\.targetLabel)
-        if !targets.isEmpty { archive?(pending.pcm, targets, pending.start) }
+        publish(pending, receipts: receipts)
+    }
+
+    private func publish(_ pending: PendingSegment, receipts: [String: GroupWhisperReceipt]) {
+        let resolved = targets.map { target in
+            guard let route = routes.first(where: { $0.snapshot.address == target.address }) else {
+                return (target, Set<UInt64>(), Set<String>())
+            }
+            let receipt = receipts[route.id]
+            return (route.snapshot, Set(receipt?.channels ?? []), Set(receipt?.clientUids ?? []))
+        }
+        let delivery = TalkDelivery(resolved)
+        guard !delivery.sent.isEmpty || !delivery.failed.isEmpty else { return }
+        archive?(delivery.sent.isEmpty ? Data() : pending.pcm, delivery, pending.start)
     }
 }
 
@@ -1167,6 +1204,10 @@ private final class VoiceCaptureRoute: @unchecked Sendable {
             group?.stop()
             group = replacement
         }
+    }
+
+    func addGroupRoute(_ route: TalkGroupRoute) -> Bool {
+        lock.withLock { group?.add(route) ?? false }
     }
 
     func replace(_ target: Target?) {

@@ -5214,6 +5214,17 @@
         }
       }
     },
+    "Manage": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理"
+          }
+        }
+      }
+    },
     "New Intercom Channel": {
       "extractionState": "manual",
       "localizations": {
@@ -5232,6 +5243,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "对讲频道名称"
+          }
+        }
+      }
+    },
+    "No Targets": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有发话目标"
           }
         }
       }
@@ -5309,6 +5331,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放语音"
+          }
+        }
+      }
+    },
+    "%@ (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$@）"
+          }
+        }
+      }
+    },
+    "Could not send to any target: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部目标未发出：%@"
           }
         }
       }
@@ -5445,24 +5489,112 @@
         }
       }
     },
-    "Turn on the microphone to use intercom": {
+    "Away Status: Cannot Talk": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "麦克风已关闭，打开后才能对讲"
+            "value": "离开状态，无法发话"
           }
         }
       }
     },
-    "Turn on audio output to use intercom": {
+    "Mute OpenTS Microphone": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "声音输出已关闭，打开后才能对讲"
+            "value": "关闭 OpenTS 麦克风"
+          }
+        }
+      }
+    },
+    "Unmute OpenTS Microphone": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启 OpenTS 麦克风"
+          }
+        }
+      }
+    },
+    "Mute OpenTS Output": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音 OpenTS 扬声器"
+          }
+        }
+      }
+    },
+    "Unmute OpenTS Output": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复 OpenTS 扬声器"
+          }
+        }
+      }
+    },
+    "Applies to all OpenTS connections on this device": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对本机所有 OpenTS 连接生效"
+          }
+        }
+      }
+    },
+    "Use Default Audio Route": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用默认音频输出"
+          }
+        }
+      }
+    },
+    "Use iPhone Loudspeaker": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 iPhone 扬声器"
+          }
+        }
+      }
+    },
+    "Microphone Muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风已静音"
+          }
+        }
+      }
+    },
+    "Speaker Muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扬声器已静音"
           }
         }
       }
@@ -8094,6 +8226,17 @@
         }
       }
     },
+    "%@, Away": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，离开状态"
+          }
+        }
+      }
+    },
     "Show current channel": {
       "extractionState": "manual",
       "localizations": {
@@ -8206,10 +8349,10 @@
         }
       }
     },
-    "Default away reason for this server": {
+    "Default away reason for OpenTS": {
       "localizations": {
         "zh-Hans": {
-          "stringUnit": { "state": "translated", "value": "此服务器的默认离开原因" }
+          "stringUnit": { "state": "translated", "value": "OpenTS 的默认离开原因" }
         }
       }
     },
@@ -8253,6 +8396,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "清除离开状态"
+          }
+        }
+      }
+    },
+    "Return from Away": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
           }
         }
       }

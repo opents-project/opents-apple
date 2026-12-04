@@ -245,6 +245,10 @@ struct MobileServerConnectionMenu: View {
                     connectionPopover
                         .presentationCompactAdaptation(.popover)
                 }
+            } else if tabs.showsConnectionSwitcher {
+                Button { showingConnections = true } label: { triggerLabel }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showingConnections) { connectionPopover }
             } else {
                 nativeMenu(selected: selected, phone: phone)
             }
@@ -255,35 +259,6 @@ struct MobileServerConnectionMenu: View {
 
     private func nativeMenu(selected: ServerTabs.Tab, phone: Bool) -> some View {
         Menu {
-            if tabs.showsConnectionSwitcher {
-                Section("Connections") {
-                    ForEach(tabs.entries) { tab in
-                        Button {
-                            tabs.select(tab)
-                        } label: {
-                            Label {
-                                let title = Text(verbatim: connectionTitle(tab))
-                                let count = tab.model.unreadChatCount
-                                count > 0 ? Text("\(title) (\(count))") : title
-                            } icon: {
-                                Image(systemName: tab.id == selected.id ? "checkmark" : "server.rack")
-                            }
-                        }
-                    }
-                }
-                let withAudio = tabs.entries.filter { $0.model.audio.voice != nil && !$0.model.reconnecting }
-                if !withAudio.isEmpty {
-                    Menu("Audio", systemImage: "slider.horizontal.3") {
-                        ForEach(withAudio) { tab in
-                            Menu {
-                                ConnectionAudioActions(audio: tab.model.audio, inMenu: true)
-                            } label: {
-                                Text(verbatim: connectionTitle(tab))
-                            }
-                        }
-                    }
-                }
-            }
             if phone && !tabs.showsConnectionSwitcher {
                 connectionActions(selected, disconnectTitle: "Disconnect")
             } else {
@@ -342,6 +317,12 @@ struct MobileServerConnectionMenu: View {
                     tabs.disconnect(tabs.selected.model)
                 }
                 .disabled(!tabs.selected.model.active)
+                if UIDevice.current.userInterfaceIdiom != .phone && tabs.showsConnectionSwitcher {
+                    connectionPopoverAction("Disconnect from All", icon: "bolt.slash", role: .destructive) {
+                        tabs.disconnectAll()
+                    }
+                    .disabled(!tabs.hasActiveConnection)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, popoverLeadingInset)
@@ -390,8 +371,6 @@ struct MobileServerConnectionMenu: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            ConnectionAudioActions(audio: tab.model.audio, connectionName: connectionTitle(tab),
-                                   reconnecting: tab.model.reconnecting)
         }
         .frame(height: connectionRowHeight, alignment: .center)
         .padding(.leading, popoverLeadingInset)
@@ -633,9 +612,6 @@ struct MobileServerConnectionsSection: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(Text(status))
-            ConnectionAudioActions(audio: model.audio,
-                                   connectionName: subtitle.map { "\(label.title) · \($0)" } ?? label.title,
-                                   reconnecting: model.reconnecting)
             Menu {
                 Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right",
                        role: .destructive) { tabs.disconnect(model) }

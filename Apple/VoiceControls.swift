@@ -2,7 +2,6 @@ import SwiftUI
 
 struct VoiceMenu: View {
     @ObservedObject var audio: VoiceAudio
-    var includesMuteControls = true
     var showActivationThreshold: (() -> Void)?
     #if os(macOS)
     @ObservedObject private var hotKey = TalkHotKey.shared
@@ -34,17 +33,12 @@ struct VoiceMenu: View {
             Button("Activation threshold · \(Int(audio.threshold)) dBFS", systemImage: "chevron.forward",
                    action: showActivationThreshold)
         }
-        Divider()
         #if os(iOS)
         if audio.canToggleSpeaker {
-            Button(audio.speakerOverride ? "Turn Speaker Off" : "Turn Speaker On",
+            Divider()
+            Button(audio.speakerOverride ? "Use Default Audio Route" : "Use iPhone Loudspeaker",
                    systemImage: audio.speakerOverride ? "speaker.wave.2.fill" : "speaker.wave.2",
                    action: audio.toggleSpeaker)
-        }
-        #endif
-        #if os(macOS)
-        if includesMuteControls {
-            ConnectionAudioActions(audio: audio, inMenu: true)
         }
         #endif
     }
@@ -100,17 +94,13 @@ private struct VoiceControlIcon: View {
     }
 }
 
-struct ConnectionAudioActions: View {
+struct AppAudioMuteActions: View {
     @ObservedObject var audio: VoiceAudio
-    var connectionName: String? = nil
-    var reconnecting = false
-    var inMenu = false
-
-    private var available: Bool { audio.voice != nil && !reconnecting }
+    @ObservedObject private var mute = AppAudioMute.shared
 
     var body: some View {
-        let microphone = audio.microphoneEnabledForTab
-        let output = audio.outputEnabledForTab
+        let microphone = mute.state.allowsMicrophone && MicrophoneCapture.isAuthorized
+        let output = mute.state.allowsOutput
         #if os(iOS)
         let micIcon = microphone ? "mic.fill" : "mic.slash.fill"
         let outputIcon = output ? "speaker.wave.2.fill" : "speaker.slash.fill"
@@ -118,40 +108,27 @@ struct ConnectionAudioActions: View {
         let micIcon = microphone ? "mic" : "mic.slash"
         let outputIcon = output ? "speaker.wave.2" : "speaker.slash"
         #endif
-        action(microphone ? "Mute Microphone" : "Enable Microphone", icon: micIcon, enabled: microphone,
-               unavailableTitle: "Microphone unavailable", unavailableIcon: "mic.badge.xmark") {
-            Task { await audio.setMicrophone(!microphone) }
+        action(microphone ? "Mute OpenTS Microphone" : "Unmute OpenTS Microphone", icon: micIcon, enabled: microphone) {
+            Task { await audio.setAppMicrophoneEnabled(!microphone) }
         }
-        action(output ? "Mute output and pause voice" : "Enable Output", icon: outputIcon, enabled: output,
-               unavailableTitle: "Output unavailable", unavailableIcon: "speaker.slash", perform: audio.toggleOutput)
+        action(output ? "Mute OpenTS Output" : "Unmute OpenTS Output", icon: outputIcon, enabled: output) {
+            mute.setOutputMuted(output)
+        }
     }
 
-    @ViewBuilder private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool,
-                                     unavailableTitle: LocalizedStringKey, unavailableIcon: String,
-                                     perform: @escaping () -> Void) -> some View {
-        if inMenu {
-            Button(title, systemImage: icon, action: perform)
-                .disabled(!available)
-        } else {
-            #if os(iOS)
-            Button(action: perform) {
-                VoiceControlIcon(title: Text(available ? title : unavailableTitle),
-                                 symbol: available ? icon : unavailableIcon,
-                                 color: available && enabled ? .accentColor : .secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(connectionName.map { Text("Connection: \($0)") } ?? Text(""))
-            .disabled(!available)
-            #else
-            Button(action: perform) {
-                VoiceControlIcon(title: Text(title), symbol: icon,
-                                 color: available && enabled ? .accentColor : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(Text(title))
-            .disabled(!available)
-            #endif
+    private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool,
+                        perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            VoiceControlIcon(title: Text(title), symbol: icon,
+                             color: enabled ? .accentColor : .secondary)
         }
+        #if os(iOS)
+        .buttonStyle(.plain)
+        #else
+        .buttonStyle(.borderless)
+        .help(Text(title))
+        #endif
+        .accessibilityHint("Applies to all OpenTS connections on this device")
     }
 }
 
@@ -184,6 +161,7 @@ struct VoiceControls: View {
         if !room.audioSupported { return short ? "Unsupported codec" : "Audio unavailable for this codec" }
         if !room.localMemberHasTalkPower { return "Talk power required" }
         if audio.voice == nil { return "Audio unavailable" }
+        if audio.manuallyAway { return "Away Status: Cannot Talk" }
         if !audio.microphone { return short ? nil : "Microphone off" }
         if !audio.output { return short ? "Output off" : "Output off · voice paused" }
         return nil
@@ -287,12 +265,31 @@ struct VoiceControls: View {
         }
     }
 
+    private var currentChannelName: String { model.currentRoom?.name ?? model.server }
+
+    private var showsAwayOnChannel: Bool {
+        audio.manuallyAway || (model.connectedSession != nil && model.confirmedSelfMember?.awayMessage != nil)
+    }
+
+    private var currentChannelIcon: String { showsAwayOnChannel ? "moon.fill" : "person.wave.2" }
+
+    private var currentChannelAccessibilityLabel: Text {
+        if showsAwayOnChannel { Text("\(currentChannelName), Away") }
+        else { Text(verbatim: currentChannelName) }
+    }
+
     private var channelStatus: some View {
         Button(action: revealChannel) {
-            Label(model.currentRoom?.name ?? model.server, systemImage: "person.wave.2")
-                .font(.headline).lineLimit(1)
+            Label {
+                Text(verbatim: currentChannelName)
+            } icon: {
+                Image(systemName: currentChannelIcon)
+            }
+            .font(.headline)
+            .lineLimit(1)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(currentChannelAccessibilityLabel)
         .accessibilityHint("Show current channel")
     }
 
@@ -344,17 +341,17 @@ struct VoiceControls: View {
 
     private var channelRevealButton: some View {
         Button(action: revealChannel) {
-            VoiceControlIcon(title: Text(verbatim: model.currentRoom?.name ?? model.server), symbol: "person.wave.2")
+            VoiceControlIcon(title: currentChannelAccessibilityLabel, symbol: currentChannelIcon)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: model.currentRoom?.name ?? model.server))
+        .accessibilityLabel(currentChannelAccessibilityLabel)
         .accessibilityHint("Show current channel")
     }
     #endif
 
     private var audioControls: some View {
         HStack(spacing: 0) {
-            ConnectionAudioActions(audio: audio, reconnecting: model.reconnecting)
+            AppAudioMuteActions(audio: audio)
             settings
         }
         .labelStyle(.iconOnly)
@@ -363,11 +360,11 @@ struct VoiceControls: View {
     private var settings: some View {
         Menu {
             #if os(macOS)
-            VoiceMenu(audio: audio, includesMuteControls: false,
+            VoiceMenu(audio: audio,
                       showActivationThreshold: { showingThreshold = true },
                       showTalkShortcut: { showingTalkShortcut = true })
             #else
-            VoiceMenu(audio: audio, includesMuteControls: false) { showingThreshold = true }
+            VoiceMenu(audio: audio) { showingThreshold = true }
             #endif
             Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Divider()

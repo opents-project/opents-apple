@@ -45,6 +45,67 @@ struct TalkGroupDispatch<Route> {
     var unavailable: [TalkGroup.Destination] = []
 }
 
+struct TalkTargetSnapshot {
+    struct Target {
+        let name: String
+        var channel: UInt64?
+        var clients: Set<String> = []
+        var groupMemberNames: [String: String]? = nil
+
+        func delivery(channels: Set<UInt64>, clients: Set<String>) -> (sent: Bool, failure: String?) {
+            if let channel {
+                return channels.contains(channel) ? (true, nil) : (false, name)
+            }
+            guard !self.clients.isDisjoint(with: clients) else { return (false, name) }
+            if let groupMemberNames {
+                let missing = self.clients.subtracting(clients).compactMap { groupMemberNames[$0] }.sorted()
+                if !missing.isEmpty {
+                    return (true, String(localized: "\(name) (\(missing.joined(separator: ", ")))"))
+                }
+            }
+            return (true, nil)
+        }
+    }
+
+    let address: TalkGroup.Address
+    let serverName: String
+    let targets: [Target]
+}
+
+struct TalkDelivery: Sendable {
+    var sent: [String] = []
+    var failed: [String] = []
+
+    init(_ attempts: [(TalkTargetSnapshot, Set<UInt64>, Set<String>)]) {
+        let multipleServers = Set(attempts.map { $0.0.address.server }).count > 1
+        var sentByServer: [String: [String]] = [:]
+        var failedByServer: [String: [String]] = [:]
+        var serverOrder: [String] = []
+        var serverNames: [String: String] = [:]
+        for (snapshot, channels, clients) in attempts {
+            let key = snapshot.address.server
+            if serverNames[key] == nil {
+                serverNames[key] = snapshot.serverName
+                serverOrder.append(key)
+            }
+            for target in snapshot.targets {
+                let result = target.delivery(channels: channels, clients: clients)
+                if result.sent { sentByServer[key, default: []].append(target.name) }
+                if let failure = result.failure { failedByServer[key, default: []].append(failure) }
+            }
+        }
+        func labels(_ byServer: [String: [String]]) -> [String] {
+            serverOrder.compactMap { key in
+                guard let names = byServer[key], !names.isEmpty else { return nil }
+                let joined = names.joined(separator: ", ")
+                return multipleServers ? (serverNames[key] ?? key) + ": " + joined : joined
+            }
+        }
+        sent = labels(sentByServer)
+        failed = labels(failedByServer)
+    }
+}
+
 struct TalkGroupStore {
     static let key = "talkGroups.v1"
     var preferences = UserDefaults.standard

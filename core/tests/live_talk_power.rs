@@ -65,10 +65,133 @@ fn id(response: &str, key: &str) -> u64 {
 }
 
 async fn sent_frames(session: &Session) -> u64 {
+    send_pcm(session, None).await
+}
+
+async fn wait_for_audio(receiver: &Session, previous: u64, context: &str) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while receiver.audio().diagnostics().rx_packets <= previous {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect(context);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable loopback TS3 server"]
+async fn away_preserves_listening_and_whisper_uses_a_confirmed_temporary_return() {
+    let address: SocketAddr = std::env::var("OPENTS_TEST_SERVER")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(address.ip().is_loopback());
+    let connect =
+        |name: &str| Session::new(address.to_string(), name.into(), generate_identity(), None);
+    let background = connect("Background QA");
+    let target = connect("Target QA");
+    let witness = connect("Witness QA");
+    for session in [&background, &target, &witness] {
+        session.audio().set_devices(true, true, false, false);
+        wait_for(session, |s| {
+            member(s, &s.identity_uid).is_some_and(|m| m.microphone_enabled && m.output_enabled)
+        })
+        .await;
+    }
+    let uid = background.snapshot().identity_uid;
+    let generation = background.snapshot().audio_generation;
+    let target_uid = target.snapshot().identity_uid;
+    wait_for(&background, |s| member(s, &target_uid).is_some()).await;
+
+    for reason in ["", "稍后回来"] {
+        // Space state changes so the test exercises routing independently of TS3 flood limits.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(
+            background
+                .set_away(Some(reason.to_owned()), generation)
+                .await,
+            None
+        );
+        wait_for(&target, |s| {
+            member(s, &uid).is_some_and(|m| m.away_message.as_deref() == Some(reason))
+        })
+        .await;
+
+        let heard_before = background.audio().diagnostics().rx_packets;
+        assert!(sent_frames(&witness).await > 0);
+        wait_for_audio(
+            &background,
+            heard_before,
+            "away listener missed ordinary channel audio",
+        )
+        .await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        let bystander_before = witness.audio().diagnostics().rx_packets;
+        assert_eq!(sent_frames(&background).await, 0);
+        let audio = background.audio();
+        audio.set_channel_capture_suppressed(true);
+        assert_eq!(background.set_away(None, generation).await, None);
+        wait_for(&target, |s| {
+            member(s, &uid).is_some_and(|m| m.away_message.is_none())
+        })
+        .await;
+        let token = audio.begin_group_whisper(WhisperTargets {
+            channels: vec![],
+            client_uids: vec![target_uid.clone()],
+        });
+        let target_before = target.audio().diagnostics().rx_packets;
+        assert!(send_pcm(&background, Some((token, 1))).await > 0);
+        wait_for_audio(
+            &target,
+            target_before,
+            "whisper after the confirmed temporary return did not reach the target",
+        )
+        .await;
+        assert!(audio.group_whisper_has_sent(token));
+        audio.end_group_whisper(token);
+        audio.submit_capture(vec![0.15; 960]);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(witness.audio().diagnostics().rx_packets, bystander_before);
+
+        assert_eq!(
+            background
+                .set_away(Some(reason.to_owned()), generation)
+                .await,
+            None
+        );
+        wait_for(&target, |s| {
+            member(s, &uid).is_some_and(|m| m.away_message.as_deref() == Some(reason))
+        })
+        .await;
+        audio.set_channel_capture_suppressed(false);
+        assert_eq!(sent_frames(&background).await, 0);
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(background.set_away(None, generation).await, None);
+    let before = witness.audio().diagnostics().rx_packets;
+    assert!(sent_frames(&background).await > 0);
+    wait_for_audio(
+        &witness,
+        before,
+        "ordinary audio did not resume after clearing away",
+    )
+    .await;
+    for session in [&background, &target, &witness] {
+        session.disconnect();
+    }
+}
+
+async fn send_pcm(session: &Session, group: Option<(u64, u64)>) -> u64 {
     let voice = session.audio();
     let before = voice.diagnostics();
     for _ in 0..4 {
-        voice.submit_capture(vec![0.15; 960]);
+        let samples = vec![0.15; 960];
+        if let Some((token, segment)) = group {
+            voice.submit_group_pcm(token, segment, samples);
+        } else {
+            voice.submit_capture(samples);
+        }
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     let after = voice.diagnostics();
@@ -461,17 +584,20 @@ async fn whisper_priority_and_recording_interoperate() {
         (Vec::new(), vec![recipient_initial.identity_uid.clone()]),
         (vec![remote_room], Vec::new()),
     ] {
+        let expected_channels = channels.clone();
+        let expected_uids = client_uids.clone();
         let voice = speaker.audio();
         voice.set_channel_capture_suppressed(true);
+        let unavailable_uid = "AAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned();
         let token = voice.begin_group_whisper(WhisperTargets {
             channels,
-            client_uids,
+            client_uids: client_uids.into_iter().chain([unavailable_uid]).collect(),
         });
         assert_ne!(token, 0);
         assert!(!voice.group_whisper_has_sent(token));
         let expected_before = recipient.audio().diagnostics().rx_packets;
         let wrong_before = witness.audio().diagnostics().rx_packets;
-        assert!(sent_frames(&speaker).await > 0);
+        assert!(send_pcm(&speaker, Some((token, 1))).await > 0);
         tokio::time::timeout(Duration::from_secs(2), async {
             while recipient.audio().diagnostics().rx_packets <= expected_before {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -481,9 +607,18 @@ async fn whisper_priority_and_recording_interoperate() {
         .expect("whisper did not reach the target");
         assert_eq!(witness.audio().diagnostics().rx_packets, wrong_before);
         assert!(voice.group_whisper_has_sent(token));
+        assert!(!voice.group_whisper_receipt(token, 1).complete);
+        assert!(send_pcm(&speaker, Some((token, 2))).await > 0);
+        let first = voice.group_whisper_receipt(token, 1);
+        assert!(first.complete);
+        assert_eq!(first.channels, expected_channels);
+        assert_eq!(first.client_uids, expected_uids);
         voice.end_group_whisper(token);
+        let second = voice.group_whisper_receipt(token, 2);
+        assert!(second.complete);
+        assert_eq!(second.channels, expected_channels);
+        assert_eq!(second.client_uids, expected_uids);
         assert!(voice.group_whisper_has_sent(token));
-        voice.set_channel_capture_suppressed(false);
     }
     let incoming = recipient.audio().take_talk_history(true);
     assert!(!incoming.is_empty());
@@ -502,11 +637,15 @@ async fn whisper_priority_and_recording_interoperate() {
     });
     assert_ne!(token, 0);
     // An unavailable member drops capture while ordinary channel audio is fenced.
-    assert_eq!(sent_frames(&speaker).await, 0);
+    assert_eq!(send_pcm(&speaker, Some((token, 1))).await, 0);
     assert!(!voice.group_whisper_has_sent(token));
     let witness_before = witness.audio().diagnostics().rx_packets;
     let recipient_before = recipient.audio().diagnostics().rx_packets;
     voice.end_group_whisper(token);
+    let no_targets = voice.group_whisper_receipt(token, 1);
+    assert!(
+        no_targets.complete && no_targets.channels.is_empty() && no_targets.client_uids.is_empty()
+    );
     voice.set_channel_capture_suppressed(false);
     assert!(sent_frames(&speaker).await > 0);
     tokio::time::timeout(Duration::from_secs(2), async {

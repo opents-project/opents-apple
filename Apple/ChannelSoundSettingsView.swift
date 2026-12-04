@@ -36,15 +36,14 @@ struct AppSettingsView: View {
         #endif
     }
 
+    @AppStorage(AwayPreferences.reasonKey) private var defaultAwayReason = ""
+
     private var settingsForm: some View {
         Form {
             Button("Audio Settings", systemImage: "slider.horizontal.3") { showingAudioSettings = true }
             Section("Away Status") {
                 Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
-                if model.connectedSession != nil, !model.server.isEmpty {
-                    let key = AwayPreferences.reasonKey(for: model)
-                    ServerAwayReasonSetting(server: model.server, key: key).id(key)
-                }
+                TextField("Default away reason for OpenTS", text: $defaultAwayReason)
             }
             Section("Host Message") {
                 Text("Show previously ignored host messages the next time you connect.")
@@ -122,24 +121,7 @@ struct AppSettingsView: View {
 enum AwayPreferences {
     static let asksForReasonKey = "asksForAwayReason.v1"
 
-    @MainActor static func reasonKey(for model: ServerModel) -> String {
-        "awayReason.v1." + (model.channelTreeServerKey ?? "address:" + model.address)
-    }
-}
-
-private struct ServerAwayReasonSetting: View {
-    let server: String
-    @AppStorage private var reason: String
-
-    init(server: String, key: String) {
-        self.server = server
-        _reason = AppStorage(wrappedValue: "", key)
-    }
-
-    var body: some View {
-        LabeledContent("Server", value: server)
-        TextField("Default away reason for this server", text: $reason)
-    }
+    static let reasonKey = "appAwayReason.v1"
 }
 
 #if os(macOS)
