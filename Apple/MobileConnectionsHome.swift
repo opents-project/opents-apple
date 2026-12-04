@@ -11,7 +11,7 @@ struct MobileConnectionsHome: View {
     @State private var bookmarkEdit: BookmarkEdit?
 
     private enum Utility: String, Identifiable {
-        case microphone, identities, contacts, diagnostics, bookmarks, settings
+        case audioSettings, identities, contacts, diagnostics, bookmarks, settings
         #if DEBUG
         case offlineFiles, offlineLog
         #endif
@@ -95,13 +95,13 @@ struct MobileConnectionsHome: View {
             }
             Section {
                 Button {
-                    utility = .microphone
+                    utility = .audioSettings
                 } label: {
                     HStack(spacing: MobileBookmarkRowLayout.iconSpacing) {
-                        Image(systemName: "mic")
+                        Image(systemName: "slider.horizontal.3")
                             .frame(width: MobileBookmarkRowLayout.iconWidth)
                             .accessibilityHidden(true)
-                        Text("Microphone test")
+                        Text("Audio Settings")
                     }
                 }
             }
@@ -145,15 +145,15 @@ struct MobileConnectionsHome: View {
         Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }
         #if DEBUG
         Divider()
-        Button("Offline files") { utility = .offlineFiles }
-        Button("Offline server log") { utility = .offlineLog }
+        Button("Offline files", systemImage: "folder") { utility = .offlineFiles }
+        Button("Offline server log", systemImage: "doc.text") { utility = .offlineLog }
         #endif
     }
 
     @ViewBuilder
     private func utilitySheet(_ utility: Utility) -> some View {
         switch utility {
-        case .microphone: MicrophoneTestView()
+        case .audioSettings: MicrophoneTestView(showsAudioSettings: true)
         case .identities: IdentityImportView(selectedUID: $model.selectedIdentityUID)
         case .contacts: LocalContactsView()
         case .diagnostics: ClientDiagnosticsView()
