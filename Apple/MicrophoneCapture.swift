@@ -87,6 +87,9 @@ enum MicrophoneCapture {
         if configurationChanged {
             try session.setCategory(category, mode: mode, options: options)
         }
+        if microphone && !session.allowHapticsAndSystemSoundsDuringRecording {
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        }
         if !alreadyActive || configurationChanged { try session.setActive(true) }
         if microphone { applyPreferredInput(to: session) }
     }

@@ -72,6 +72,9 @@ struct TalkGroupsCheck {
         precondition(press.token == token)
         precondition(press.keepsSending(at: started.advanced(by: .milliseconds(120)),
                                        allowsContinuousTalk: true, completed: true))
+        precondition(TalkGroupPress.activationDelay == .milliseconds(150))
+        precondition(press.keepsSending(at: started.advanced(by: .milliseconds(250)),
+                                       allowsContinuousTalk: true, completed: true))
         precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
                                         allowsContinuousTalk: false, completed: true))
         precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),

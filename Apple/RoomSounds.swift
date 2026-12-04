@@ -1,4 +1,24 @@
 import AVFoundation
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+enum IntercomCue: String {
+    case start = "intercom_start"
+    case end = "intercom_end"
+
+    static let soundPreference = "intercom.feedback.sound"
+
+    @MainActor func playHaptic() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: self == .start ? .light : .soft).impactOccurred()
+        #else
+        NSHapticFeedbackManager.defaultPerformer.perform(self == .start ? .alignment : .levelChange, performanceTime: .now)
+        #endif
+    }
+}
 
 enum RoomSound: String, CaseIterable {
     case connected, disconnected, roomChanged, memberJoined, memberLeft
@@ -25,14 +45,24 @@ enum RoomSound: String, CaseIterable {
 
 @MainActor
 final class RoomSounds {
-    private var players: [RoomSound: AVAudioPlayer] = [:]
+    private var players: [String: AVAudioPlayer] = [:]
 
     func play(_ cue: RoomSound, outputDeviceUID: String? = nil) {
         guard cue.isEnabled() else { return }
-        if players[cue] == nil, let url = Bundle.main.url(forResource: cue.rawValue, withExtension: "wav") {
-            players[cue] = try? AVAudioPlayer(contentsOf: url)
+        playResource(cue.rawValue, outputDeviceUID: outputDeviceUID)
+    }
+
+    func playIntercom(_ cue: IntercomCue, audible: Bool, outputDeviceUID: String? = nil) {
+        cue.playHaptic()
+        guard audible, UserDefaults.standard.object(forKey: IntercomCue.soundPreference) as? Bool ?? true else { return }
+        playResource(cue.rawValue, outputDeviceUID: outputDeviceUID)
+    }
+
+    private func playResource(_ name: String, outputDeviceUID: String?) {
+        if players[name] == nil, let url = Bundle.main.url(forResource: name, withExtension: "wav") {
+            players[name] = try? AVAudioPlayer(contentsOf: url)
         }
-        guard let player = players[cue] else { return }
+        guard let player = players[name] else { return }
         #if os(macOS)
         if player.currentDevice != outputDeviceUID { player.currentDevice = outputDeviceUID }
         #endif

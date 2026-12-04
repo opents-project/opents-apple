@@ -65,6 +65,7 @@ private struct TalkGroupPanelContent: View {
         var routes: [Route] = []
         var opening: [Task<Void, Never>] = []
         var pendingRoutes: Int
+        var didSignalStart = false
         var transmitting = false
         var continuous = false
     }
@@ -133,8 +134,9 @@ private struct TalkGroupPanelContent: View {
         .onDisappear { stop() }
         .task(id: held?.token) {
             guard let token = held?.token else { return }
-            while !Task.isCancelled, held?.token == token {
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            while !Task.isCancelled, let current = held, current.token == token {
+                let waitingForFirstPacket = !current.didSignalStart && (current.pendingRoutes > 0 || !current.routes.isEmpty)
+                do { try await Task.sleep(for: .milliseconds(waitingForFirstPacket ? 20 : 100)) } catch { return }
                 refresh(token)
             }
         }
@@ -385,7 +387,7 @@ private struct TalkGroupPanelContent: View {
             startRouting()
         } else {
             held?.opening = [Task {
-                do { try await Task.sleep(for: TalkGroupPress.holdDuration) } catch { return }
+                do { try await Task.sleep(for: TalkGroupPress.activationDelay) } catch { return }
                 startRouting()
             }]
         }
@@ -454,7 +456,15 @@ private struct TalkGroupPanelContent: View {
             return
         }
         current.transmitting = current.routes.contains { $0.relay.hasSent }
-        if current.routes.count != held?.routes.count || current.transmitting != held?.transmitting {
+        if current.transmitting && !current.didSignalStart {
+            current.didSignalStart = true
+            current.source.signalIntercom(.start)
+        } else if current.didSignalStart && current.routes.isEmpty && current.pendingRoutes == 0 {
+            current.didSignalStart = false
+            current.source.signalIntercom(.end)
+        }
+        if current.routes.count != held?.routes.count || current.transmitting != held?.transmitting
+            || current.didSignalStart != held?.didSignalStart {
             held = current
         }
     }
@@ -465,6 +475,7 @@ private struct TalkGroupPanelContent: View {
         held.opening.forEach { $0.cancel() }
         held.source.endTalkGroup(held.token)
         held.models.forEach { $0.endIntercomReturn(held.token) }
+        if held.didSignalStart { held.source.signalIntercom(.end) }
     }
 
 }

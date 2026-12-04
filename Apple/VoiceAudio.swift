@@ -317,6 +317,16 @@ final class VoiceAudio: ObservableObject {
             && !buttonHeld && !shortcutHeld && !calibrating
     }
 
+    private let intercomSounds = RoomSounds()
+
+    func signalIntercom(_ cue: IntercomCue) {
+        #if os(macOS)
+        intercomSounds.playIntercom(cue, audible: output, outputDeviceUID: devices.actual[.output]?.uid)
+        #else
+        intercomSounds.playIntercom(cue, audible: output)
+        #endif
+    }
+
     func reserveTalkGroup(_ id: UUID) -> Bool {
         guard activeTalkGroup == nil, canStartTalkGroup, let captureRoute, let voice else { return false }
         gate.configure(held: false, threshold: nil)
