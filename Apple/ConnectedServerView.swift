@@ -21,6 +21,11 @@ struct ConnectedServerView: View {
         let message: String
     }
     @State private var expansionServerKey: String?
+    @State private var roomQuery = ""
+    @State private var findingRoom = false
+    #if os(iOS)
+    @FocusState private var sidebarSearchFocused: Bool
+    #endif
     @State private var savedExpansion: Set<UInt64> = []
     @State private var revealedAncestors: Set<UInt64> = []
     @State private var confirmedRoom: UInt64?
@@ -171,13 +176,32 @@ struct ConnectedServerView: View {
     private func mobileSidebar(tiled: Bool, availableWidth: CGFloat) -> some View {
         Group {
             if tiled {
-                sidebar(tiled: true)
+                VStack(spacing: 0) {
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Find rooms or members", text: $roomQuery)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($sidebarSearchFocused)
+                        if !roomQuery.isEmpty {
+                            Button("Clear search", systemImage: "xmark.circle.fill") { roomQuery = "" }
+                                .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(10)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    sidebar(tiled: true)
+                }
             } else {
                 let auxiliaryVisible = mobilePage != .overview && compactColumn == .sidebar
                 VStack(spacing: 0) {
                     if !fullScreenIntercom { mobileSections(tiled: false) }
                     ZStack {
                         sidebar()
+                            .searchable(text: $roomQuery, isPresented: $findingRoom,
+                                        placement: .navigationBarDrawer(displayMode: .automatic),
+                                        prompt: "Find rooms or members")
                             .opacity(auxiliaryVisible ? 0 : 1)
                             .allowsHitTesting(!auxiliaryVisible)
                             .accessibilityHidden(auxiliaryVisible)
@@ -281,6 +305,8 @@ struct ConnectedServerView: View {
 
     private var splitSidebar: some View {
         sidebar()
+            .searchable(text: $roomQuery, isPresented: $findingRoom,
+                        placement: .sidebar, prompt: "Find rooms or members")
             .toolbar(removing: .sidebarToggle)
             .navigationSplitViewColumnWidth(min: 170, ideal: 245, max: 440)
     }
@@ -350,7 +376,10 @@ struct ConnectedServerView: View {
             .sheet(item: $mobileGroupAssignment) { assignment in
                 MemberGroupAssignmentView(model: model, target: assignment.target, kind: assignment.kind)
             }
-            .onChange(of: mobilePage) { _, page in if page != .talk { intercomExpanded = false } }
+            .onChange(of: mobilePage) { _, page in
+                if page != .talk { intercomExpanded = false }
+                if page != .overview && usesCompactNavigation { dismissRoomSearch() }
+            }
             .onChange(of: model.connectedSession == nil) { _, disconnected in if disconnected { intercomExpanded = false } }
             .onChange(of: isSelectedConnection) { _, selected in
                 if !selected {
@@ -489,6 +518,21 @@ struct ConnectedServerView: View {
             mobileSidebar(tiled: layout.isTiled, availableWidth: layout.width)
         } detail: {
             mobileDetail(tiled: layout.isTiled, availableWidth: layout.width)
+        }
+        .background {
+            if tabSelected && !fullScreenIntercom {
+                Button("Find rooms or members") {
+                    if layout.isTiled {
+                        sidebarSearchFocused = true
+                    } else {
+                        mobilePage = .overview
+                        compactColumn = .sidebar
+                        findingRoom = true
+                    }
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+            }
         }
         .onChange(of: compactColumn) { _, column in
             if !layout.isTiled && column == .sidebar && pageOpenedFromCompactDetail {
@@ -937,11 +981,65 @@ struct ConnectedServerView: View {
 
     #endif
 
+    private var hasRoomQuery: Bool {
+        !roomQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @ViewBuilder private var searchableRoomRows: some View {
+        if hasRoomQuery {
+            let results = RoomSearchMatch.find(roomQuery, in: model.rooms, generation: model.generation)
+            if results.isEmpty {
+                Text("No matching rooms or members").foregroundStyle(.secondary)
+            }
+            ForEach(results) { result in
+                Button {
+                    guard isSelectedConnection, result.generation == model.generation, !model.reconnecting else { return }
+                    var id = result.roomID
+                    if case .member(let member) = result.id {
+                        guard let current = findMember(member) else { return }
+                        id = current.room.id
+                    }
+                    guard model.room(id) != nil else { return }
+                    dismissRoomSearch()
+                    locate(id, select: false)
+                    openSidebarDetails(result.id)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: result.name).lineLimit(1)
+                            if !result.context.isEmpty {
+                                Text(verbatim: result.context).font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.head)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: result.id == .room(result.roomID) ? "bubble.left" : "person")
+                            .foregroundStyle(.tint)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.reconnecting)
+            }
+        } else {
+            roomRows
+        }
+    }
+
+    private func dismissRoomSearch() {
+        roomQuery = ""
+        findingRoom = false
+        #if os(iOS)
+        sidebarSearchFocused = false
+        #endif
+    }
+
     private func sidebar(tiled: Bool = false) -> some View {
         ScrollViewReader { proxy in
             List(selection: sidebarSelection(tiled: tiled)) {
                 #if os(macOS)
-                if let connections { connections }
+                if !hasRoomQuery, let connections { connections }
                 Section {
                     if model.reconnecting {
                         Label("Reconnecting…", systemImage: "arrow.clockwise")
@@ -950,7 +1048,7 @@ struct ConnectedServerView: View {
                         Label("Reconnected", systemImage: "checkmark.circle")
                             .foregroundStyle(.secondary)
                     }
-                    roomRows
+                    searchableRoomRows
                 } header: {
                     HStack {
                         Text("Rooms")
@@ -959,11 +1057,11 @@ struct ConnectedServerView: View {
                     }
                 }
                 #else
-                if tiled, let mobileTabs, mobileTabs.showsConnectionSwitcher {
+                if !hasRoomQuery, tiled, let mobileTabs, mobileTabs.showsConnectionSwitcher {
                     MobileServerConnectionsSection(tabs: mobileTabs)
                 }
                 Section {
-                    roomRows
+                    searchableRoomRows
                 } header: {
                     if tiled {
                         HStack {
@@ -986,7 +1084,7 @@ struct ConnectedServerView: View {
             #else
             .environment(\.mobileRoomViewport, roomViewport)
             #endif
-            .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: sidebarPrimaryAction)
+            .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: hasRoomQuery ? nil : sidebarPrimaryAction)
             #if os(macOS)
             .task(id: sidebarPrioritySpeakerPermission) {
                 guard let target = sidebarPrioritySpeakerTarget else { return }
@@ -1025,6 +1123,7 @@ struct ConnectedServerView: View {
     }
 
     private func sidebarSelection(tiled: Bool) -> Binding<SidebarSelection?> {
+        if hasRoomQuery { return .constant(nil) }
         #if os(iOS)
         let presentsAuxiliaryPage = !tiled && mobilePage != .overview && !pageOpenedFromCompactDetail
         return Binding(get: { presentsAuxiliaryPage ? nil : selection }, set: { target in
@@ -1033,7 +1132,7 @@ struct ConnectedServerView: View {
             if tiled && target != nil { mobilePage = .overview }
         })
         #else
-        $selection
+        return $selection
         #endif
     }
 
@@ -1799,6 +1898,7 @@ struct ConnectedServerView: View {
     private func canPerformMacMenuAction(_ action: MacConnectionMenu.Action) -> Bool {
         guard isSelectedConnection else { return false }
         switch action {
+        case .findRoom: return true
         case .showCurrentRoom: return model.currentRoomID != nil
         case .changeNickname: return canEditSelf
         case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
@@ -1817,6 +1917,9 @@ struct ConnectedServerView: View {
         guard canPerformMacMenuAction(action) else { return }
         let session = model.connectedSession
         switch action {
+        case .findRoom:
+            columns = .all
+            findingRoom = true
         case .showCurrentRoom: revealCurrent()
         case .changeNickname: editNickname()
         case .talkPower: toggleSelfTalkPowerRequest()
@@ -2073,6 +2176,7 @@ struct ConnectedServerView: View {
     private func updateLocation(_ location: Location, followingReconnect: Bool) {
         guard !location.retrying else { return }
         if expansionServerKey != location.serverKey {
+            dismissRoomSearch()
             expansionServerKey = location.serverKey
             savedExpansion = location.serverKey.flatMap { model.savedRoomExpansion(for: $0) } ?? []
             revealedAncestors = []
@@ -2103,6 +2207,7 @@ struct ConnectedServerView: View {
 
     private func revealCurrent() {
         guard let id = model.currentRoomID else { return }
+        dismissRoomSearch()
         #if os(macOS)
         showingChat = false
         showingTalkGroups = false
@@ -2418,7 +2523,7 @@ struct ConnectedServerView: View {
 #if os(macOS)
 struct MacConnectionMenu {
     enum Action: CaseIterable {
-        case showCurrentRoom, changeNickname, talkPower
+        case findRoom, showCurrentRoom, changeNickname, talkPower
         case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
         case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
         case toggleChat, toggleTalkGroupPanel, toggleSidebar

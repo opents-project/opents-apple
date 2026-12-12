@@ -97,6 +97,38 @@ enum RoomTreeDensity: String {
 }
 #endif
 
+struct RoomSearchMatch: Identifiable {
+    let id: SidebarSelection
+    let roomID: UInt64
+    let name: String
+    let context: String
+    let generation: UInt64
+
+    static func find(_ query: String, in nodes: [RoomNode], generation: UInt64) -> [Self] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        var matches: [Self] = []
+        func append(_ nodes: [RoomNode], path: String) {
+            for node in nodes {
+                let title = node.room.name
+                if title.localizedStandardContains(term) {
+                    matches.append(Self(id: .room(node.id), roomID: node.id, name: title,
+                                        context: path, generation: generation))
+                }
+                let location = path.isEmpty ? title : "\(path) / \(title)"
+                for member in node.room.memberDetails where member.name.localizedStandardContains(term) {
+                    let target = MemberSelection(member, generation: generation)
+                    matches.append(Self(id: .member(target), roomID: node.id, name: member.name,
+                                        context: location, generation: generation))
+                }
+                if let children = node.children { append(children, path: location) }
+            }
+        }
+        append(nodes, path: "")
+        return matches
+    }
+}
+
 extension RoomNode {
     var isExpandable: Bool { children?.isEmpty == false || !room.memberDetails.isEmpty }
 }

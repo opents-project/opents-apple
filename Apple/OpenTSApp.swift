@@ -225,9 +225,14 @@ private struct MacConnectionCommands: Commands {
             Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }
         }
         CommandGroup(after: .sidebar) {
+            connectionAction("Find rooms or members", .findRoom)
+                .keyboardShortcut("f", modifiers: .command)
             connectionAction("Show current room", .showCurrentRoom)
+                .keyboardShortcut("l", modifiers: .command)
             connectionAction("Text chat", .toggleChat)
+                .keyboardShortcut("2", modifiers: .command)
             connectionAction("Intercom", .toggleTalkGroupPanel)
+                .keyboardShortcut("3", modifiers: .command)
             Divider()
             Toggle("Standard Room Spacing", isOn: roomSpacingChoice(.standard))
                 .keyboardShortcut("=", modifiers: .command)
