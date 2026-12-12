@@ -1,6 +1,276 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Close": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "Find rooms or members": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索房间或成员"
+          }
+        }
+      }
+    },
+    "No matching rooms or members": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到匹配的房间或成员"
+          }
+        }
+      }
+    },
+    "Clear search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除搜索"
+          }
+        }
+      }
+    },
+    "Copy room invite · %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制房间邀请链接 · %@"
+          }
+        }
+      }
+    },
+    "Invite copied for %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制「%@」的邀请链接"
+          }
+        }
+      }
+    },
+    "Server invite copied": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制服务器邀请链接"
+          }
+        }
+      }
+    },
+    "Muted intercom senders: %lld": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将 %lld 人的实时对讲静音"
+          }
+        }
+      }
+    },
+    "All %lld saved intercom messages on this device, including hidden ones, will be permanently deleted.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将永久删除本机的全部 %lld 条对讲记录，包括筛选隐藏的记录。"
+          }
+        }
+      }
+    },
+    "Checkmarks show messages in history. Speaker buttons control live intercom audio. Hidden and muted messages are still saved.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选后显示该发话人的历史记录。扬声器按钮单独控制实时收听。隐藏或静音后，语音仍会保存。"
+          }
+        }
+      }
+    },
+    "Unmute All Intercom Senders": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消所有发话人的对讲静音"
+          }
+        }
+      }
+    },
+    "New Intercom Messages": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有新对讲"
+          }
+        }
+      }
+    },
+    "Unmute Live Intercom": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消实时对讲静音"
+          }
+        }
+      }
+    },
+    "Mute Live Intercom": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音实时对讲"
+          }
+        }
+      }
+    },
+    "Room microphone paused": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "房间发言已暂停"
+          }
+        }
+      }
+    },
+    "Voice activation resumes when you leave": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出后恢复语音激活"
+          }
+        }
+      }
+    },
+    "Restart continuous room audio manually after leaving": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出后需手动开启持续发言"
+          }
+        }
+      }
+    },
+    "Cancel request": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消申请"
+          }
+        }
+      }
+    },
+    "Request to speak": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "申请发言"
+          }
+        }
+      }
+    },
+    "View room": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看房间"
+          }
+        }
+      }
+    },
+    "You’re not in this room.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你不在该房间。"
+          }
+        }
+      }
+    },
+    "This member is offline.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对方已离线。"
+          }
+        }
+      }
+    },
+    "Built-in microphone": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置麦克风"
+          }
+        }
+      }
+    },
+    "Built-in speaker": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置扬声器"
+          }
+        }
+      }
+    },
+    "Earpiece": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "听筒"
+          }
+        }
+      }
+    },
+    "Discard unsaved bookmark changes?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放弃未保存的书签更改？"
+          }
+        }
+      }
+    },
+    "Keep Editing": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续编辑"
+          }
+        }
+      }
+    },
     "Intercom tones": {
       "localizations": {
         "zh-Hans": {
@@ -17,26 +287,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索目标"
-          }
-        }
-      }
-    },
-    "This removes all saved voice messages from this device and cannot be undone.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将永久删除此设备保存的所有对讲语音。"
-          }
-        }
-      }
-    },
-    "Excluded senders are hidden from live playback and history. Their saved voice messages return when included again.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消勾选后，将静音此人的实时对讲并隐藏其历史记录。重新勾选即可回听。"
           }
         }
       }
@@ -67,16 +317,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "自己"
-          }
-        }
-      }
-    },
-    "Your sent voice messages remain saved when hidden.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "隐藏后仍会保存你发出的对讲语音。"
           }
         }
       }
