@@ -14,6 +14,12 @@ struct ConnectedServerView: View {
     var mobileTabs: ServerTabs? = nil
     #endif
     @State private var selection: SidebarSelection?
+    @State private var copiedInvite: InviteReceipt?
+
+    private struct InviteReceipt: Identifiable {
+        let id = UUID()
+        let message: String
+    }
     @State private var expansionServerKey: String?
     @State private var savedExpansion: Set<UInt64> = []
     @State private var revealedAncestors: Set<UInt64> = []
@@ -306,6 +312,7 @@ struct ConnectedServerView: View {
 
     var body: some View {
         connectionContent.environment(\.serverArtwork, artworkContext)
+            .overlay(alignment: .top) { inviteFeedback }
             #if os(iOS)
             .allowsHitTesting(visibleHostMessage == nil)
             .accessibilityHidden(visibleHostMessage != nil)
@@ -1169,18 +1176,8 @@ struct ConnectedServerView: View {
     #if os(iOS)
     @ViewBuilder private func mobileRoomRowMenu(_ room: Room) -> some View {
         Button("Details", systemImage: "info.circle") { openSidebarDetails(.room(room.id)) }
-        if room.id == model.currentRoomID {
-            if !model.reconnecting, let invite = ServerInvite.shareURL(address: model.address, roomID: room.id) {
-                let generation = model.generation
-                Button("Copy room invite link", systemImage: "link") {
-                    guard isSelectedConnection, model.currentRoomID == room.id,
-                          liveRoom(room.id, generation: generation) != nil else { return }
-                    ServerInviteCopyButton.copy(invite)
-                }
-            }
-        } else {
-            roomJoinAction(room)
-        }
+        if room.id != model.currentRoomID { roomJoinAction(room) }
+        if !model.reconnecting { roomInvite(room) }
     }
     #endif
 
@@ -1571,7 +1568,7 @@ struct ConnectedServerView: View {
         roomJoinAction(room)
         roomSubscriptionMenu(room)
         roomManagementActions(room, includesDeletion: false)
-        if !model.reconnecting { ServerInviteCopyButton(address: model.address, roomID: room.id) }
+        if !model.reconnecting { roomInvite(room) }
         roomFilesAction(room)
         Button("Room Permissions", systemImage: "checklist") {
             guard isSelectedConnection, let current = liveRoom(room.id, generation: generation),
@@ -1584,12 +1581,42 @@ struct ConnectedServerView: View {
     }
     #endif
 
-    #if os(iOS)
-    private var inviteRoom: Room? {
-        if case .room(let id)? = selection, let room = model.room(id) { return room }
-        return model.currentRoom
+    @ViewBuilder private var inviteFeedback: some View {
+        if let receipt = copiedInvite, isSelectedConnection {
+            Label(receipt.message, systemImage: "checkmark.circle.fill")
+                .font(.callout.weight(.medium))
+                .lineLimit(2)
+                .padding(.vertical, 9).padding(.horizontal, 14)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding()
+                .allowsHitTesting(false)
+                .task(id: receipt.id) {
+                    AccessibilityNotification.Announcement(receipt.message).post()
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    if copiedInvite?.id == receipt.id { copiedInvite = nil }
+                }
+        }
     }
 
+    private func roomInvite(_ room: Room, currentOnly: Bool = false) -> some View {
+        let generation = model.generation
+        return ServerInviteCopyButton(address: model.address, room: room) { url in
+            guard isSelectedConnection, model.connectedSession != nil,
+                  !currentOnly || model.currentRoomID == room.id,
+                  let target = liveRoom(room.id, generation: generation) else { return }
+            ServerInviteCopyButton.copy(url)
+            copiedInvite = InviteReceipt(message: String(localized: "Invite copied for \(target.name)"))
+        }
+    }
+
+    private func copyServerInvite(_ url: URL) {
+        guard isSelectedConnection, model.connectedSession != nil,
+              url == ServerInvite.shareURL(address: model.address) else { return }
+        ServerInviteCopyButton.copy(url)
+        copiedInvite = InviteReceipt(message: String(localized: "Server invite copied"))
+    }
+
+    #if os(iOS)
     private var phoneActionsPlacement: ToolbarItemPlacement {
         if #available(iOS 27.0, *) { .topBarPinnedTrailing }
         else { .topBarTrailing }
@@ -1746,10 +1773,8 @@ struct ConnectedServerView: View {
             if model.connectedSession != nil {
                 Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
                 Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
-                ServerInviteCopyButton(address: model.address)
-                if let room = inviteRoom {
-                    ServerInviteCopyButton(address: model.address, roomID: room.id)
-                }
+                ServerInviteCopyButton(address: model.address, perform: copyServerInvite)
+                if let room = model.currentRoom { roomInvite(room, currentOnly: true) }
             }
             Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                 if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
@@ -1813,7 +1838,7 @@ struct ConnectedServerView: View {
             }
         case .saveBookmark: saveCurrentBookmark()
         case .copyServerInvite:
-            if let url = ServerInvite.shareURL(address: model.address) { ServerInviteCopyButton.copy(url) }
+            if let url = ServerInvite.shareURL(address: model.address) { copyServerInvite(url) }
         case .offlineMessages: showOfflineMessages()
         case .toggleChat: setPanel(!showingChat, isShowing: $showingChat, otherPanel: $showingTalkGroups)
         case .toggleTalkGroupPanel:
@@ -1905,7 +1930,7 @@ struct ConnectedServerView: View {
                         roomJoinAction(room)
                     }
                     roomFilesAction(room)
-                    if !model.reconnecting { ServerInviteCopyButton(address: model.address, roomID: room.id) }
+                    if !model.reconnecting { roomInvite(room) }
                 }
                 roomSubscriptionMenu(room)
                 Section("Room Management") { roomManagementActions(room) }
@@ -1922,6 +1947,7 @@ struct ConnectedServerView: View {
                 }
                 RoomDescription(model: model, room: room).id(room.id)
                 #if os(macOS)
+                if !model.reconnecting { roomInvite(room) }
                 Button("Room files", systemImage: "folder") { openRoomFiles(room) }
                     .disabled(model.reconnecting || model.fileSession == nil)
                 #endif

@@ -215,9 +215,14 @@ struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
     var iconOnly = false
     var body: some View {
-        let title = tabs.label(for: tabs.selected).title
-        ConnectionMenuButton(title: title, iconOnly: iconOnly, menu: connectionMenu)
-            .frame(width: iconOnly ? 44 : ConnectionMenuButton.width(for: title), height: 44)
+        let label = tabs.label(for: tabs.selected)
+        let model = tabs.selected.model
+        let room = model.currentRoom?.name
+        let subtitle = tabs.showsConnectionSwitcher
+            ? (label.subtitle ?? [room, model.nickname].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            : nil
+        ConnectionMenuButton(title: label.title, subtitle: subtitle, iconOnly: iconOnly, menu: connectionMenu)
+            .frame(width: iconOnly ? 44 : ConnectionMenuButton.width(for: label.title, subtitle: subtitle), height: 44)
             .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -267,6 +272,7 @@ struct MobileServerConnectionMenu: View {
 
 private struct ConnectionMenuButton: UIViewRepresentable {
     let title: String
+    let subtitle: String?
     let iconOnly: Bool
     let menu: UIMenu
 
@@ -283,11 +289,23 @@ private struct ConnectionMenuButton: UIViewRepresentable {
         if iconOnly {
             configuration.image = UIImage(systemName: "server.rack")
         } else {
+            if let subtitle {
+                configuration.subtitle = subtitle
+                configuration.subtitleLineBreakMode = .byTruncatingMiddle
+                configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                    var attributes = incoming
+                    attributes.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+                        for: .systemFont(ofSize: 12), maximumPointSize: 15)
+                    attributes.foregroundColor = .secondaryLabel
+                    return attributes
+                }
+            }
             configuration.title = title
             configuration.titleLineBreakMode = .byTruncatingTail
             configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var attributes = incoming
-                attributes.font = .preferredFont(forTextStyle: .headline)
+                attributes.font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+                    for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 21)
                 return attributes
             }
             configuration.image = UIImage(systemName: "chevron.down",
@@ -299,15 +317,16 @@ private struct ConnectionMenuButton: UIViewRepresentable {
         button.contentHorizontalAlignment = iconOnly ? .center : .leading
         button.configuration = configuration
         button.accessibilityLabel = iconOnly ? String(localized: "Connections") : title
-        button.accessibilityValue = iconOnly ? title : nil
+        button.accessibilityValue = iconOnly ? [title, subtitle].compactMap { $0 }.joined(separator: ", ") : subtitle
         button.accessibilityHint = iconOnly ? nil : String(localized: "Connections")
         button.menu = menu
     }
 
-    static func width(for title: String) -> CGFloat {
+    static func width(for title: String, subtitle: String?) -> CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .headline)
         let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
-        return min(176, max(88, ceil(textWidth) + 20))
+        let subtitleWidth = ((subtitle ?? "") as NSString).size(withAttributes: [.font: UIFont.preferredFont(forTextStyle: .caption1)]).width
+        return min(176, max(88, ceil(max(textWidth, subtitleWidth)) + 20))
     }
 }
 
