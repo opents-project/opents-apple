@@ -111,6 +111,7 @@ final class TalkGroupHistory: ObservableObject {
     static let shared = TalkGroupHistory()
     private static let limitKey = "talkGroupHistory.maximumBytes.v1"
     private static let filteredSendersKey = "talkGroupHistory.filteredSenders.v1"
+    private static let mutedLiveSendersKey = "intercom.mutedLiveSenders.v1"
     private static let hideOwnTransmissionsKey = "talkGroupHistory.hideOwnTransmissions.v1"
     @Published private(set) var entries: [SavedTalkGroupEntry] = []
     @Published private(set) var usedStorageBytes = 0
@@ -119,6 +120,7 @@ final class TalkGroupHistory: ObservableObject {
     @Published private(set) var limit: TalkGroupHistoryLimit
     @Published private(set) var revision = UUID()
     @Published private(set) var filteredSenders: [String: String]
+    @Published private(set) var mutedLiveSenders: [String: String]
     @Published private(set) var showsOwnTransmissions: Bool
     private let directory: URL
     private let preferences: UserDefaults
@@ -160,6 +162,8 @@ final class TalkGroupHistory: ObservableObject {
         showsOwnTransmissions = !preferences.bool(forKey: Self.hideOwnTransmissionsKey)
         filteredSenders = (preferences.dictionary(forKey: Self.filteredSendersKey) as? [String: String] ?? [:])
             .filter { !$0.key.isEmpty }
+        mutedLiveSenders = (preferences.dictionary(forKey: Self.mutedLiveSendersKey) as? [String: String] ?? [:])
+            .filter { !$0.key.isEmpty }
         let saved = preferences.object(forKey: Self.limitKey) as? Int
         limit = saved.flatMap(TalkGroupHistoryLimit.init(rawValue:)) ?? .gb1
         do {
@@ -183,6 +187,18 @@ final class TalkGroupHistory: ObservableObject {
         filteredSenders = updated
         stopIfHidden()
         preferences.set(updated, forKey: Self.filteredSendersKey)
+    }
+
+    // Live playback is independent of the list filter and survives clearing history.
+    func setLiveMuted(_ muted: Bool, uid: String, name: String) {
+        guard !uid.isEmpty, (mutedLiveSenders[uid] != nil) != muted else { return }
+        mutedLiveSenders[uid] = muted ? name : nil
+        preferences.set(mutedLiveSenders, forKey: Self.mutedLiveSendersKey)
+    }
+
+    func unmuteAll() {
+        mutedLiveSenders = [:]
+        preferences.removeObject(forKey: Self.mutedLiveSendersKey)
     }
 
     func setShowsOwnTransmissions(_ visible: Bool) {
@@ -346,11 +362,19 @@ final class TalkGroupHistory: ObservableObject {
     }
 }
 
+private struct TalkHistoryEnd: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
     @ObservedObject var tabs: ServerTabs
     let onPresentFilters: () -> Void
     let intercomChannelActions: IntercomChannelActions
     @ObservedObject private var history = TalkGroupHistory.shared
+    @State private var nearEnd = true
+    @State private var hasNewTalks = false
+    @Namespace private var viewport
     @State private var confirmingClear = false
     @State private var showingSenders = false
     @State private var senderSearch = ""
@@ -383,9 +407,7 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                 Spacer(minLength: compact ? 2 : nil)
                 intercomChannelActions
                 Button {
-                    onPresentFilters()
-                    senderSearch = ""
-                    showingSenders = true
+                    presentSenders()
                 } label: {
                     headerActionLabel("Filter Talk Senders", icon: history.isFiltered
                                       ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -393,47 +415,40 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                 }
                 .accessibilityAddTraits(history.isFiltered ? .isSelected : [])
                 Button {
+                    onPresentFilters()
                     confirmingClear = true
                 } label: {
                     headerActionLabel("Clear History", icon: "trash")
                 }
                 .disabled(history.entries.isEmpty)
             }
+            if !history.mutedLiveSenders.isEmpty {
+                Button(action: presentSenders) {
+                    Label("Muted intercom senders: \(history.mutedLiveSenders.count)", systemImage: "speaker.slash")
+                }
+                .buttonStyle(.borderless)
+                .font(.callout)
+            }
             if history.saveFailed { Text("Could not save local talk history").foregroundStyle(.orange) }
-            let singleServer = onlyConnectedServer
             let entries = history.visibleEntries
             if entries.isEmpty {
-                Text(history.entries.isEmpty ? "No Talk History" : "No Talks Match the Sender Filter")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 6)
-            } else {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        LazyVStack(spacing: compact ? 7 : 10) {
-                            ForEach(entries) { entry in
-                                TalkHistoryRow(entry: entry, destinations: entry.displaySource(singleServer: singleServer),
-                                               isPlaying: history.playing == entry.id, compact: compact) {
-                                    history.play(entry)
-                                }
-                            }
-                            Color.clear.frame(height: 1).id("talk-history-bottom")
-                        }
-                        .padding(.horizontal, 4)
-                    }
-                    .onAppear { scroll.scrollTo("talk-history-bottom", anchor: .bottom) }
-                    .onChange(of: entries.last?.id) { _, _ in
-                        scroll.scrollTo("talk-history-bottom", anchor: .bottom)
-                    }
+                VStack(spacing: 8) {
+                    Text(history.entries.isEmpty ? "No Talk History" : "No Talks Match the Sender Filter")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    if history.isFiltered { Button("Clear Filters", action: history.clearFilters) }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 6)
+            } else {
+                timeline(entries)
             }
         }
         .confirmationDialog("Clear local talk history?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Clear History", role: .destructive) { history.clear() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes all saved voice messages from this device and cannot be undone.")
+            Text("All \(history.entries.count) saved intercom messages on this device, including hidden ones, will be permanently deleted.")
         }
         .sheet(isPresented: $showingSenders) {
             NavigationStack {
@@ -445,7 +460,10 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                             Text("Yourself")
                         }
                     } footer: {
-                        Text("Your sent voice messages remain saved when hidden.")
+                        Text("Checkmarks show messages in history. Speaker buttons control live intercom audio. Hidden and muted messages are still saved.")
+                    }
+                    if !history.mutedLiveSenders.isEmpty {
+                        Button("Unmute All Intercom Senders", action: history.unmuteAll)
                     }
                     let query = senderSearch.trimmingCharacters(in: .whitespacesAndNewlines)
                     let candidates = senders.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
@@ -455,22 +473,8 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                     } else {
                         Section {
                             ForEach(candidates) { sender in
-                                let included = history.filteredSenders[sender.id] == nil
-                                filterRow(included: included, action: {
-                                    history.setSender(sender.id, name: sender.name, included: !included)
-                                }) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(verbatim: sender.name)
-                                        if !sender.servers.isEmpty {
-                                            Text(verbatim: sender.servers.joined(separator: " · "))
-                                                .font(.caption).foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                }
+                                senderRow(sender)
                             }
-                        } footer: {
-                            Text("Excluded senders are hidden from live playback and history. Their saved voice messages return when included again.")
                         }
                     }
                 }
@@ -498,6 +502,94 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
             }
         }
         .onDisappear { history.stop() }
+    }
+
+    private func presentSenders() {
+        onPresentFilters()
+        senderSearch = ""
+        showingSenders = true
+    }
+
+    private func timeline(_ entries: [SavedTalkGroupEntry]) -> some View {
+        let singleServer = onlyConnectedServer
+        return GeometryReader { available in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(spacing: compact ? 7 : 10) {
+                        ForEach(entries) { entry in
+                            TalkHistoryRow(entry: entry, destinations: entry.displaySource(singleServer: singleServer),
+                                           isPlaying: history.playing == entry.id, compact: compact) {
+                                history.play(entry)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                    Color.clear.frame(height: 1).id("talk-history-bottom")
+                        .background(GeometryReader { marker in
+                            Color.clear.preference(key: TalkHistoryEnd.self, value: marker.frame(in: .named(viewport)).maxY)
+                        })
+                }
+                .coordinateSpace(name: viewport)
+                .onPreferenceChange(TalkHistoryEnd.self) { end in
+                    nearEnd = end <= available.size.height + 24
+                    if nearEnd { hasNewTalks = false }
+                }
+                .onAppear {
+                    hasNewTalks = false
+                    scroll.scrollTo("talk-history-bottom", anchor: .bottom)
+                }
+                // Observe the unfiltered tail so editing a filter never counts as a new message.
+                .onChange(of: history.entries.last?.id) { _, latest in
+                    guard let latest, latest == entries.last?.id else { return }
+                    if nearEnd {
+                        scroll.scrollTo("talk-history-bottom", anchor: .bottom)
+                    } else {
+                        hasNewTalks = true
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if hasNewTalks && !nearEnd {
+                        Button("New Intercom Messages", systemImage: "arrow.down") {
+                            scroll.scrollTo("talk-history-bottom", anchor: .bottom)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func senderRow(_ sender: Sender) -> some View {
+        let included = history.filteredSenders[sender.id] == nil
+        let muted = history.mutedLiveSenders[sender.id] != nil
+        return HStack(spacing: 12) {
+            filterRow(included: included, action: {
+                history.setSender(sender.id, name: sender.name, included: !included)
+            }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: sender.name)
+                    if !sender.servers.isEmpty {
+                        Text(verbatim: sender.servers.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Button {
+                history.setLiveMuted(!muted, uid: sender.id, name: sender.name)
+            } label: {
+                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2")
+                    .foregroundStyle(muted ? Color.orange : Color.secondary)
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help(muted ? Text("Unmute Live Intercom") : Text("Mute Live Intercom"))
+            .accessibilityLabel(muted ? Text("Unmute Live Intercom") : Text("Mute Live Intercom"))
+            .accessibilityValue(Text(verbatim: sender.name))
+        }
     }
 
     private func headerActionLabel(_ title: LocalizedStringKey, icon: String) -> some View {
@@ -534,7 +626,8 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
     }
 
     private var senders: [Sender] {
-        var matches = history.filteredSenders.mapValues { (name: $0, servers: Set<String>()) }
+        var matches = history.filteredSenders.merging(history.mutedLiveSenders) { _, live in live }
+            .mapValues { (name: $0, servers: Set<String>()) }
         for entry in history.entries where !entry.outgoing {
             guard let uid = entry.senderUID else { continue }
             matches[uid, default: (entry.title, [])].name = entry.title

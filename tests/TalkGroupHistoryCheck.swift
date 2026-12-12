@@ -47,7 +47,7 @@ struct TalkGroupHistoryCheck {
         precondition(unlimited.usedStorageBytes == originalIndexSize + 2)
         let recent = TalkGroupHistoryEntry(timestamp: oldDate.addingTimeInterval(1), outgoing: false,
                                            title: "Recent clip", targets: ["Test"], notPlayedLive: false,
-                                           pcm: Data(repeating: 0, count: 64))
+                                           pcm: Data(repeating: 0, count: 64), senderUID: "alice")
         unlimited.append([recent])
         precondition(unlimited.entries.map(\.id) == [oldID, recent.id])
         precondition(unlimited.usedBytes == oldBytes + 64)
@@ -73,8 +73,26 @@ struct TalkGroupHistoryCheck {
         precondition(restored.usedBytes == 64 + 512)
         let failureIndexSize = try indexSize()
         precondition(restored.usedStorageBytes == failureIndexSize + 64)
-        restored.clear()
-        precondition(restored.usedBytes == 0 && restored.usedStorageBytes == 0 && !restored.saveFailed)
-        print("PASS: default and legacy limits, persisted unlimited retention, downgrade cleanup, and live usage")
+        // List filtering cannot silence a live stream. Live muting never removes the recording.
+        restored.setSender("alice", name: "Alice", included: false)
+        restored.setShowsOwnTransmissions(false)
+        let hidden = TalkGroupHistory(directory: directory, preferences: preferences)
+        precondition(hidden.visibleEntries.isEmpty && hidden.mutedLiveSenders.isEmpty)
+        hidden.setLiveMuted(true, uid: "alice", name: "Alice")
+        hidden.clearFilters()
+        let muted = TalkGroupHistory(directory: directory, preferences: preferences)
+        precondition(!muted.isFiltered && muted.visibleEntries.map(\.id) == [recent.id, failure.id])
+        precondition(muted.mutedLiveSenders == ["alice": "Alice"])
+        muted.setSender("alice", name: "Alice", included: false)
+        muted.setLiveMuted(false, uid: "alice", name: "Alice")
+        precondition(muted.isFiltered && muted.visibleEntries.map(\.id) == [failure.id])
+        muted.setLiveMuted(true, uid: "alice", name: "Alice")
+        muted.clear()
+        let cleared = TalkGroupHistory(directory: directory, preferences: preferences)
+        precondition(cleared.entries.isEmpty && cleared.mutedLiveSenders == ["alice": "Alice"])
+        cleared.unmuteAll()
+        precondition(TalkGroupHistory(directory: directory, preferences: preferences).mutedLiveSenders.isEmpty)
+        precondition(cleared.usedBytes == 0 && cleared.usedStorageBytes == 0 && !cleared.saveFailed)
+        print("PASS: default and legacy limits, persisted unlimited retention, downgrade cleanup, live usage, independent history and audio controls")
     }
 }

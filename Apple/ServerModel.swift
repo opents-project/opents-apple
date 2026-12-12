@@ -100,7 +100,7 @@ final class ServerModel: ObservableObject {
     private let chatHistory = ChatHistoryStore.shared
     private let contacts = LocalContacts.shared
     private let talkHistory = TalkGroupHistory.shared
-    private var talkFilterObservation: AnyCancellable?
+    private var liveIntercomMuteObservation: AnyCancellable?
     private var talkHistoryObservation: AnyCancellable?
     private var contactsObservation: AnyCancellable?
     private(set) var chatAccount: ChatAccount?
@@ -157,7 +157,7 @@ final class ServerModel: ObservableObject {
 
     init(roomTreeDefaults: UserDefaults = .standard) {
         self.roomTreeDefaults = roomTreeDefaults
-        talkFilterObservation = talkHistory.$filteredSenders.sink { [weak self] senders in
+        liveIntercomMuteObservation = talkHistory.$mutedLiveSenders.sink { [weak self] senders in
             self?.session?.audio().setFilteredTalkSenders(uids: Array(senders.keys))
         }
         talkHistoryObservation = talkHistory.$revision.dropFirst().sink { [weak self] _ in
@@ -242,7 +242,7 @@ final class ServerModel: ObservableObject {
             appVersion: appVersion, login: login.coreOptions,
             blockedSenders: LocalContacts.blockedUIDs(in: contacts.entries)
         )
-        connection.audio().setFilteredTalkSenders(uids: Array(talkHistory.filteredSenders.keys))
+        connection.audio().setFilteredTalkSenders(uids: Array(talkHistory.mutedLiveSenders.keys))
         session = connection
         active = true
         observer = Task { [weak self] in
@@ -284,7 +284,7 @@ final class ServerModel: ObservableObject {
                             ClientDiagnostics.shared.record(reconnected ? .reconnected : .connected, connection: diagnostic)
                             if let self {
                                 let voice = connection.audio()
-                                voice.setFilteredTalkSenders(uids: Array(self.talkHistory.filteredSenders.keys))
+                                voice.setFilteredTalkSenders(uids: Array(self.talkHistory.mutedLiveSenders.keys))
                                 voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
                                 self.audio.connect(voice, serverKey: update.serverKey ?? "address:\(destination)")
                             }
