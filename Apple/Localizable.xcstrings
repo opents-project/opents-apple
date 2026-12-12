@@ -121,12 +121,12 @@
         }
       }
     },
-    "New Intercom Messages": {
+    "New Intercom Messages (%lld)": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "有新对讲"
+            "value": "有 %lld 条新对讲"
           }
         }
       }

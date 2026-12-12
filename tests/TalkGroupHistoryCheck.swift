@@ -70,12 +70,17 @@ struct TalkGroupHistoryCheck {
                                             title: "Failed clip", targets: ["Test"], notPlayedLive: false,
                                             pcm: Data(), failedTargets: ["Test"])
         restored.append([failure])
+        precondition(restored.visibleCount(after: oldID) == 2)
+        precondition(restored.visibleCount(after: recent.id) == 1)
+        precondition(restored.visibleCount(after: failure.id) == 0)
         precondition(restored.usedBytes == 64 + 512)
         let failureIndexSize = try indexSize()
         precondition(restored.usedStorageBytes == failureIndexSize + 64)
         // List filtering cannot silence a live stream. Live muting never removes the recording.
         restored.setSender("alice", name: "Alice", included: false)
+        precondition(restored.visibleCount(after: recent.id) == 1)
         restored.setShowsOwnTransmissions(false)
+        precondition(restored.visibleCount(after: recent.id) == 0)
         let hidden = TalkGroupHistory(directory: directory, preferences: preferences)
         precondition(hidden.visibleEntries.isEmpty && hidden.mutedLiveSenders.isEmpty)
         hidden.setLiveMuted(true, uid: "alice", name: "Alice")

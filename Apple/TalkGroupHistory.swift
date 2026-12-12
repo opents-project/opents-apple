@@ -137,6 +137,17 @@ final class TalkGroupHistory: ObservableObject {
         isFiltered ? entries.filter(isVisible) : entries
     }
 
+    // The anchor belongs to the unfiltered history. It can be hidden by
+    // a filter or removed by retention without invalidating newer entries.
+    func visibleCount(after anchor: UUID) -> Int {
+        var count = 0
+        for entry in entries.reversed() {
+            if entry.id == anchor { break }
+            if isVisible(entry) { count += 1 }
+        }
+        return count
+    }
+
     private func isVisible(_ entry: SavedTalkGroupEntry) -> Bool {
         if entry.outgoing { return showsOwnTransmissions }
         guard let uid = entry.senderUID else { return true }
@@ -373,7 +384,7 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
     let intercomChannelActions: IntercomChannelActions
     @ObservedObject private var history = TalkGroupHistory.shared
     @State private var nearEnd = true
-    @State private var hasNewTalks = false
+    @State private var lastSeenTail: UUID?
     @Namespace private var viewport
     @State private var confirmingClear = false
     @State private var showingSenders = false
@@ -532,27 +543,29 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                 .coordinateSpace(name: viewport)
                 .onPreferenceChange(TalkHistoryEnd.self) { end in
                     nearEnd = end <= available.size.height + 24
-                    if nearEnd { hasNewTalks = false }
+                    if nearEnd { lastSeenTail = history.entries.last?.id }
                 }
                 .onAppear {
-                    hasNewTalks = false
+                    lastSeenTail = history.entries.last?.id
                     scroll.scrollTo("talk-history-bottom", anchor: .bottom)
                 }
                 // Observe the unfiltered tail so editing a filter never counts as a new message.
-                .onChange(of: history.entries.last?.id) { _, latest in
-                    guard let latest, latest == entries.last?.id else { return }
-                    if nearEnd {
+                .onChange(of: history.entries.last?.id) { previous, latest in
+                    guard nearEnd else { return }
+                    lastSeenTail = latest
+                    if let previous, history.visibleCount(after: previous) > 0 {
                         scroll.scrollTo("talk-history-bottom", anchor: .bottom)
-                    } else {
-                        hasNewTalks = true
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if hasNewTalks && !nearEnd {
-                        Button("New Intercom Messages", systemImage: "arrow.down") {
-                            scroll.scrollTo("talk-history-bottom", anchor: .bottom)
+                    if !nearEnd, let lastSeenTail {
+                        let count = history.visibleCount(after: lastSeenTail)
+                        if count > 0 {
+                            Button("New Intercom Messages (\(count))", systemImage: "arrow.down") {
+                                scroll.scrollTo("talk-history-bottom", anchor: .bottom)
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
