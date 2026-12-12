@@ -1,12 +1,12 @@
 import SwiftUI
 
-struct ConnectionLogin {
+struct ConnectionLogin: Equatable {
     var serverPassword: String
     var defaultRoom: String
     var roomPassword: String
     private(set) var invitePrivilegeKey: InvitePrivilegeKey?
 
-    struct InvitePrivilegeKey {
+    struct InvitePrivilegeKey: Equatable {
         let address: String
         let value: String
     }

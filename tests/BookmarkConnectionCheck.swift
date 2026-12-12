@@ -31,6 +31,7 @@ enum BookmarkConnectionCheck {
                                               "identity", "hasPasswords"])
 
         try checkWriteFailure(bookmark: bookmark, original: legacy, existing: metadata)
+        checkUnsavedChanges(bookmark: bookmark)
         checkConnectionRouting()
         checkInviteRouting()
         print("PASS: bookmark identity fallback, password failure, and staged/canceled/stale draft isolation")
@@ -52,6 +53,25 @@ enum BookmarkConnectionCheck {
     }
 
     private enum WriteFailure: Error { case denied }
+
+    private static func checkUnsavedChanges(bookmark: ServerBookmark) {
+        let login = ConnectionLogin(serverPassword: "server", defaultRoom: "Lobby", roomPassword: "room")
+        let original = BookmarkEdit(bookmark: bookmark, login: login)
+        var draft = bookmark
+        var options = login
+        func changed() -> Bool { BookmarkEdit(bookmark: draft, login: options) != original }
+        precondition(!changed())
+        draft.identity = .init(uid: nil)
+        precondition(changed())
+        draft = bookmark
+        options.serverPassword = ""
+        precondition(changed())
+        options = login
+        options.roomPassword = "changed"
+        precondition(changed())
+        options = login
+        precondition(!changed())
+    }
 
     private static func checkWriteFailure(bookmark: ServerBookmark, original: Data, existing: Data) throws {
         for (previous, login) in [(original, ConnectionLogin(serverPassword: "new", defaultRoom: "Room")),

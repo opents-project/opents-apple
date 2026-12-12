@@ -134,7 +134,7 @@ struct BookmarkRowLabel: View {
     }
 }
 
-struct BookmarkEdit: Identifiable {
+struct BookmarkEdit: Identifiable, Equatable {
     let bookmark: ServerBookmark
     let login: ConnectionLogin
     var id: UUID { bookmark.id }
@@ -928,14 +928,41 @@ struct BookmarkSection: View {
 }
 
 struct BookmarkEditor: View {
-    @State var draft: ServerBookmark
-    @State var login: ConnectionLogin
+    private let original: BookmarkEdit
+    @State private var draft: ServerBookmark
+    @State private var login: ConnectionLogin
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @State private var managingIdentities = false
     @State private var failure: String?
+    @State private var confirmingDiscard = false
     @Environment(\.dismiss) private var dismiss
 
+    init(draft: ServerBookmark, login: ConnectionLogin) {
+        original = BookmarkEdit(bookmark: draft, login: login)
+        _draft = State(initialValue: draft)
+        _login = State(initialValue: login)
+    }
+
+    private var hasChanges: Bool {
+        BookmarkEdit(bookmark: draft, login: login) != original
+    }
+
     var body: some View {
+        if #available(iOS 27, macOS 15, *) {
+            editor.dismissalConfirmationDialog("Discard unsaved bookmark changes?", shouldPresent: hasChanges) {
+                discardActions
+            }
+        } else {
+            editor.interactiveDismissDisabled(hasChanges)
+        }
+    }
+
+    @ViewBuilder private var discardActions: some View {
+        Button("Discard", role: .destructive) { dismiss() }
+        Button("Keep Editing", role: .cancel) {}
+    }
+
+    private var editor: some View {
         Form {
             TextField("Bookmark name", text: $draft.name)
             ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $login,
@@ -956,7 +983,14 @@ struct BookmarkEditor: View {
             ))
         }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    if hasChanges { confirmingDiscard = true } else { dismiss() }
+                }
+                .keyboardShortcut(.cancelAction)
+                .confirmationDialog("Discard unsaved bookmark changes?", isPresented: $confirmingDiscard,
+                                    titleVisibility: .visible) { discardActions }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
                     .disabled(draft.normalized.address.isEmpty || draft.normalized.nickname.isEmpty
