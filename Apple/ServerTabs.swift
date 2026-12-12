@@ -374,13 +374,17 @@ extension View {
 
 struct NewConnectionToolbarButton: View {
     @ObservedObject var tabs: ServerTabs
+    var showsTitle = false
 
     var body: some View {
-        Button("New Connection", systemImage: "plus", action: tabs.requestConnection)
-            .labelStyle(.iconOnly)
-            .help("New Connection")
-            .disabled(tabs.connection != nil)
-            .accessibilityIdentifier("connected-toolbar-new-connection")
+        Button(action: tabs.requestConnection) {
+            let label = Label("New Connection", systemImage: "plus")
+            if showsTitle { label.labelStyle(.titleAndIcon) }
+            else { label.labelStyle(.iconOnly) }
+        }
+        .help("New Connection")
+        .disabled(tabs.connection != nil)
+        .accessibilityIdentifier("connected-toolbar-new-connection")
     }
 }
 

@@ -9,6 +9,7 @@ struct MacConnectionsHome: View {
     @AppStorage(RoomTreeDensity.storageKey) private var density = RoomTreeDensity.standard
     @State private var selectedID: ServerBookmark.ID?
     @State private var utility: Utility?
+    @State private var showsToolbarTitle = false
 
     private enum Utility: String, Identifiable {
         case microphone, diagnostics
@@ -25,26 +26,31 @@ struct MacConnectionsHome: View {
         NavigationSplitView {
             sidebar
         } detail: {
-            VStack(alignment: .leading, spacing: 0) {
-                detail
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-                Divider()
-                Button("Audio Settings", systemImage: "slider.horizontal.3") { utility = .microphone }
-                    .buttonStyle(.borderless)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
+            GeometryReader { geometry in
+                ScrollView {
+                    detail
+                        .frame(maxWidth: 416)
+                        .padding(.horizontal, 26)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, min(160, max(24, (geometry.size.height - 280) / 3)))
+                        .padding(.bottom, 24)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 490 } action: { showsToolbarTitle = $0 }
             .toolbar {
                 if tabSelected {
                     ToolbarItemGroup(placement: .primaryAction) {
-                        NewConnectionToolbarButton(tabs: tabs)
+                        NewConnectionToolbarButton(tabs: tabs, showsTitle: showsToolbarTitle)
                         more
                     }
                 }
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .onAppear { selectedID = bookmarks.first?.id }
+        .onChange(of: bookmarkData, initial: true) {
+            if selectedBookmark == nil { selectedID = bookmarks.first?.id }
+        }
         .sheet(item: $utility, content: utilitySheet)
     }
 
@@ -62,50 +68,80 @@ struct MacConnectionsHome: View {
         .navigationSplitViewColumnWidth(min: 170, ideal: 220, max: 380)
     }
 
-    @ViewBuilder private var detail: some View {
-        if let bookmark = selectedBookmark {
-            let summary = MacBookmarkSummary(bookmark)
-            VStack(alignment: .leading, spacing: 12) {
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if let bookmark = selectedBookmark {
+                let summary = MacBookmarkSummary(bookmark)
                 Label {
                     if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
                 } icon: {
                     Image(systemName: "server.rack").foregroundStyle(.tint)
                 }
-                .font(.title2.weight(.semibold))
-                if summary.address != nil || !summary.nickname.isEmpty {
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-                        if let address = summary.address {
-                            GridRow {
-                                Text("Server address").foregroundStyle(.secondary)
-                                Text(verbatim: address).textSelection(.enabled)
-                            }
-                        }
-                        if !summary.nickname.isEmpty {
-                            GridRow {
-                                Text("Nickname").foregroundStyle(.secondary)
-                                Text(verbatim: summary.nickname).textSelection(.enabled)
-                            }
+                .font(.title.weight(.semibold))
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
+                    if let address = summary.address {
+                        GridRow {
+                            Text("Server address").foregroundStyle(.secondary)
+                            Text(verbatim: address)
                         }
                     }
+                    if !summary.nickname.isEmpty {
+                        GridRow {
+                            Text("Nickname").foregroundStyle(.secondary)
+                            Text(verbatim: summary.nickname)
+                        }
+                    }
+                    GridRow {
+                        Text("Default room").foregroundStyle(.secondary)
+                        if let room = bookmark.defaultRoom, !room.isEmpty {
+                            Text(verbatim: room)
+                        } else {
+                            Text("Server default")
+                        }
+                    }
+                    GridRow {
+                        Text("Connection identity").foregroundStyle(.secondary)
+                        ConnectionIdentityName(uid: bookmark.connectionIdentity(fallingBackTo: model.selectedIdentityUID))
+                    }
                 }
-                Button("Connect") { tabs.connect(to: bookmark) }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                if let error = model.error { Text(verbatim: error).foregroundStyle(.red) }
+                .textSelection(.enabled)
+            } else {
+                Label("No connections yet", systemImage: "server.rack")
+                    .font(.title.weight(.semibold))
+                Text("Enter a server address or paste an invite link to connect.")
+                    .foregroundStyle(.secondary)
             }
-            .padding(22)
-        } else {
-            VStack(spacing: 12) {
-                Text("No connections yet").font(.title2.weight(.semibold))
-                Button("New Connection") { tabs.requestConnection() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                if let error = model.error { Text(verbatim: error).foregroundStyle(.red) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) { connectionActions }
+                VStack(alignment: .leading, spacing: 12) { connectionActions }
             }
-            .multilineTextAlignment(.center)
-            .padding(22)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let error = model.error {
+                let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(summary.title).font(.headline)
+                    if let message = summary.message { Text(message).foregroundStyle(.secondary) }
+                    ConnectionFailureDetails(failure: error)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var connectionActions: some View {
+        Button {
+            if let bookmark = selectedBookmark { tabs.connect(to: bookmark) }
+            else { tabs.requestConnection() }
+        } label: {
+            Text(selectedBookmark == nil ? LocalizedStringKey("New Connection") : "Connect")
+                .frame(minWidth: 78)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .keyboardShortcut(.defaultAction)
+        Button("Audio Settings", systemImage: "slider.horizontal.3") { utility = .microphone }
+            .buttonStyle(.borderless)
     }
 
     private var bookmarkSection: some View {
