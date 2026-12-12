@@ -113,7 +113,10 @@ private struct TiledConnectionSplit<Sidebar: View, Detail: View>: View {
                     sidebar()
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
-                        .toolbar(.hidden, for: .navigationBar)
+                        // Keep iPad window controls in the system navigation bar,
+                        // above the first interactive row in each sidebar.
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(layout.isWidePhone ? .hidden : .visible, for: .navigationBar)
                 }
                 .frame(width: width)
                 .background(.background)

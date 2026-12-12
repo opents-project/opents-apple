@@ -217,7 +217,7 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: model.server)
+                                       navigationTitle: tiled ? String(localized: "Rooms") : model.server)
         .mobileAxisToolbar { vertical in
             if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth) }
         }
@@ -1139,17 +1139,10 @@ struct ConnectedServerView: View {
                 Section {
                     searchableRoomRows
                 } header: {
-                    if tiled {
-                        HStack {
-                            if model.reconnecting {
-                                Label("Reconnecting…", systemImage: "arrow.clockwise")
-                            } else {
-                                Text("Rooms")
-                            }
-
-                        }
-                    } else if model.reconnecting {
+                    if model.reconnecting {
                         Label("Reconnecting…", systemImage: "arrow.clockwise")
+                    } else if tiled && (widePhoneSplit || mobileTabs?.showsConnectionSwitcher == true) {
+                        Text("Rooms")
                     }
                 }
                 #endif

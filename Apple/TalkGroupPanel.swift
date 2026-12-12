@@ -282,6 +282,9 @@ private struct TalkGroupPanelContent: View {
         }
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
+                // The iPad window controls remain at the leading edge even
+                // when the full-screen pads hide the navigation bar.
+                if UIDevice.current.userInterfaceIdiom == .pad { Spacer(minLength: 64) }
                 Button(action: leave) {
                     Label("Back to Talk History", systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)

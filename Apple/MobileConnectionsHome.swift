@@ -36,6 +36,7 @@ struct MobileConnectionsHome: View {
                     List { bookmarks(inSidebar: true) }
                         .listStyle(.insetGrouped)
                         .scrollContentBackground(.visible)
+                        .navigationTitle("Bookmarks")
                 } detail: {
                     ServerConnectionForm(draft: $inlineDraft, tabs: tabs,
                                          homeAudioSettings: { utility = .audioSettings })
