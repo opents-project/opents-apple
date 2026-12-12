@@ -32,8 +32,9 @@ struct MacConnectionsHome: View {
                         .frame(maxWidth: 416)
                         .padding(.horizontal, 26)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, min(160, max(24, (geometry.size.height - 280) / 3)))
-                        .padding(.bottom, 24)
+                        .padding(.vertical, 24)
+                        // Center at 41% of the viewport, allowing tall content to scroll.
+                        .frame(minHeight: geometry.size.height * 0.82)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -69,18 +70,11 @@ struct MacConnectionsHome: View {
     }
 
     private var detail: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(spacing: 24) {
             if let bookmark = selectedBookmark {
                 let summary = MacBookmarkSummary(bookmark)
-                Label {
-                    if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
-                } icon: {
-                    Image(systemName: "server.rack").foregroundStyle(.tint)
-                }
-                .font(.title.weight(.semibold))
-                .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
-                Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
+                connectionHeading(summary.name.map { Text(verbatim: $0) } ?? Text("Bookmark"))
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     if let address = summary.address {
                         GridRow {
                             Text("Server address").foregroundStyle(.secondary)
@@ -94,7 +88,9 @@ struct MacConnectionsHome: View {
                         }
                     }
                     GridRow {
-                        Text("Default room").foregroundStyle(.secondary)
+                        Text("Default room")
+                            .foregroundStyle(.secondary)
+                            .gridColumnAlignment(.trailing)
                         if let room = bookmark.defaultRoom, !room.isEmpty {
                             Text(verbatim: room)
                         } else {
@@ -102,20 +98,20 @@ struct MacConnectionsHome: View {
                         }
                     }
                     GridRow {
-                        Text("Connection identity").foregroundStyle(.secondary)
+                        Text("Identity").foregroundStyle(.secondary)
                         ConnectionIdentityName(uid: bookmark.connectionIdentity(fallingBackTo: model.selectedIdentityUID))
                     }
                 }
                 .textSelection(.enabled)
             } else {
-                Label("No connections yet", systemImage: "server.rack")
-                    .font(.title.weight(.semibold))
+                connectionHeading(Text("No connections yet"))
                 Text("Enter a server address or paste an invite link to connect.")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 18) { connectionActions }
-                VStack(alignment: .leading, spacing: 12) { connectionActions }
+                VStack(spacing: 12) { connectionActions }
             }
             if let error = model.error {
                 let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
@@ -126,7 +122,21 @@ struct MacConnectionsHome: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func connectionHeading(_ title: Text) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 48))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            title
+                .font(.system(size: 25, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+        }
     }
 
     @ViewBuilder private var connectionActions: some View {
@@ -164,6 +174,7 @@ struct MacConnectionsHome: View {
         } label: {
             Label("More", systemImage: "ellipsis")
         }
+        .menuIndicator(.hidden)
     }
 
     @ViewBuilder

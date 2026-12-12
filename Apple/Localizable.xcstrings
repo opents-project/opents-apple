@@ -580,6 +580,16 @@
         }
       }
     },
+    "Identity": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份"
+          }
+        }
+      }
+    },
     "Identity alias": {
       "extractionState": "manual",
       "localizations": {
