@@ -540,6 +540,8 @@ struct ConnectedServerView: View {
                     if layout.isTiled {
                         sidebarSearchFocused = true
                     } else {
+                        returnToChat = false
+                        pageOpenedFromCompactDetail = false
                         mobilePage = .overview
                         compactColumn = .sidebar
                         findingRoom = true
@@ -987,7 +989,11 @@ struct ConnectedServerView: View {
                                 showingTalkGroups = previousPanel == .intercom
                                 self.previousPanel = nil
                             } label: {
-                                Label(previousPanel == .chat ? "Text chat" : "Intercom", systemImage: "chevron.backward")
+                                Label {
+                                    if previousPanel == .chat { Text("Text chat") } else { Text("Intercom") }
+                                } icon: {
+                                    Image(systemName: "chevron.backward")
+                                }
                             }
                             .buttonStyle(.borderless).padding(10)
                         }
@@ -2268,6 +2274,7 @@ struct ConnectedServerView: View {
         guard let id = model.currentRoomID else { return }
         dismissRoomSearch()
         #if os(macOS)
+        columns = .all
         previousPanel = nil
         showingChat = false
         showingTalkGroups = false
