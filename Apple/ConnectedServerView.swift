@@ -202,15 +202,15 @@ struct ConnectedServerView: View {
                 let auxiliaryVisible = mobilePage != .overview && compactColumn == .sidebar
                 VStack(spacing: 0) {
                     if !fullScreenIntercom { mobileSections(tiled: false) }
-                    ZStack {
+                    // A hidden searchable list still installs its navigation bar search field.
+                    // The room viewport restores the list anchor when returning to Rooms.
+                    if auxiliaryVisible {
+                        mobileAuxiliaryPage
+                    } else {
                         sidebar()
                             .searchable(text: $roomQuery, isPresented: $findingRoom,
                                         placement: .navigationBarDrawer(displayMode: .automatic),
                                         prompt: "Find rooms or members")
-                            .opacity(auxiliaryVisible ? 0 : 1)
-                            .allowsHitTesting(!auxiliaryVisible)
-                            .accessibilityHidden(auxiliaryVisible)
-                        if auxiliaryVisible { mobileAuxiliaryPage }
                     }
                 }
             }
@@ -269,6 +269,9 @@ struct ConnectedServerView: View {
     private func mobileSections(tiled: Bool) -> some View {
         let count = model.unreadChatCount
         let page = Binding(get: { mobilePage }, set: { selected in
+            if selected != mobilePage && selected != .overview {
+                detailsVisible = selected == .chat
+            }
             mobilePage = selected
             if !tiled && selected == .overview {
                 pageOpenedFromCompactDetail = false
@@ -1011,7 +1014,14 @@ struct ConnectedServerView: View {
             Divider()
             VStack(spacing: 0) {
                 HStack {
-                    Text(verbatim: selectedDetailTitle).font(.headline).lineLimit(1)
+                    Group {
+                        if case .member? = selection {
+                            Text("Member details")
+                        } else {
+                            Text(verbatim: selectedDetailTitle)
+                        }
+                    }
+                    .font(.headline).lineLimit(1)
                     Spacer()
                     Button("Close", systemImage: "xmark.circle.fill") { detailsVisible = false }
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
@@ -2014,9 +2024,9 @@ struct ConnectedServerView: View {
 
     private func setPanel(_ value: Bool, isShowing: Binding<Bool>, otherPanel: Binding<Bool>) {
         previousPanel = nil
-        if value { detailsVisible = true }
         otherPanel.wrappedValue = false
         isShowing.wrappedValue = value
+        if value { detailsVisible = showingChat }
         compactColumn = .detail
     }
     #endif
