@@ -1,5 +1,20 @@
 # OpenTS 功能验收
 
+## 2026-12-12 界面与发言状态回归
+
+从仓库根目录执行以下两步。检查脚本复用本机架构的 macOS Debug 模块，修改源文件后请先重新构建。
+
+```sh
+xcodebuild -project OpenTS.xcodeproj -scheme OpenTS-macOS -configuration Debug -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/Xcode build
+scripts/check-ui-regressions.sh
+```
+
+八项检查覆盖房间与成员搜索、对讲记录和静音、对讲目标、聊天跨进程恢复、书签草稿、邀请解析、合成音频的房间采集状态及快捷键。书签检查跳过系统钥匙串。脚本不连接服务器，不能验证对端实际收到的语音。
+
+手动回归时，在普通房间分别启用语音激活和持续发言，进入移动端全屏对讲。由第二台设备确认待机和松手后均听不到普通房间发言，退出后语音激活恢复，持续发言需要重新开启。另用接收端分别清除历史筛选、恢复实时收听，检查两项互不影响。
+
+## 既有验收记录
+
 2026-11-26。Apple 构建覆盖 Apple Silicon macOS 和 arm64 iOS 模拟器。构建成功、客户端自身测试、与官方 TS3 客户端互通分别记录。缺少双端观察或涉及真实音频设备时，保留待验状态。
 
 | 功能 | 实现 | Apple 构建 | 已完成的测试 | 与官方 TS3 客户端对照或互通 |
