@@ -8,6 +8,8 @@ struct ChatView: View {
 
     @ObservedObject var model: ServerModel
     @Binding var selection: ChatConversation?
+    let viewRoom: (UInt64) -> Void
+    let writeOffline: (String, String) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var composing: Bool
     @FocusState private var searchFocused: Bool
@@ -57,6 +59,29 @@ struct ChatView: View {
         case .room: return "To room: \(destination)"
         case .direct: return "Private message to \(destination)"
         }
+    }
+
+    @ViewBuilder
+    private func unavailableActions(_ scope: ChatConversation) -> some View {
+        HStack {
+            switch scope {
+            case .room(let id) where id != model.currentRoomID:
+                Text("You’re not in this room.")
+                if model.room(id) != nil {
+                    Button("View room") { viewRoom(id) }
+                }
+            case .direct(let uid) where model.connectedSession != nil:
+                Text("This member is offline.")
+                if LocalContact.validUID(uid) != nil {
+                    Button("Write Offline Message") { writeOffline(uid, name(scope)) }
+                }
+            default:
+                Text("This conversation is unavailable for sending.")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .buttonStyle(.borderless)
     }
 
     private var destinations: some View {
@@ -242,7 +267,7 @@ struct ChatView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .focused($composing)
-                    .onSubmit { model.sendChat(scope, account: account) }
+                    .onSubmit { if canSend { model.sendChat(scope, account: account) } }
                     .id(scope)
                     #if os(iOS)
                     if composing {
@@ -259,8 +284,7 @@ struct ChatView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(Text("Message to \(destination)"))
                 if !canSend && !model.reconnecting {
-                    Text("This conversation is unavailable for sending.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    unavailableActions(scope)
                 }
             }
         }

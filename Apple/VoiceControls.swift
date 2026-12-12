@@ -138,6 +138,9 @@ struct VoiceControls: View {
     let compact: Bool
     let revealRoom: () -> Void
     var shown = true
+    let requestTalkPower: (() -> Void)?
+    let requestPending: Bool
+    let changingRequest: Bool
     @Environment(\.scenePhase) private var phase
     @State private var showingDiagnostics = false
     @State private var showingThreshold = false
@@ -397,7 +400,19 @@ struct VoiceControls: View {
     }
 
     @ViewBuilder private var talk: some View {
-        if audio.captureMode == .continuous {
+        if let requestTalkPower, model.currentRoom?.audioSupported == true,
+           model.currentRoom?.localMemberHasTalkPower == false, !audio.continuousArmed {
+            Button(action: requestTalkPower) {
+                talkLabel(requestPending ? "Cancel request" : "Request to speak", expanding: compact)
+                    .foregroundStyle(.tint)
+                    .background(.tint.opacity(0.12), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(requestPending ? "Cancel Talk Power Request" : "Request Talk Power")
+            .accessibilityValue(requestPending ? Text("Talk Power Requested") : Text("Talk power required"))
+            .disabled(changingRequest || model.joining || model.reconnecting)
+        } else if audio.captureMode == .continuous {
             let armed = audio.continuousArmed
             let unavailable = reason != nil && !armed
             Button {

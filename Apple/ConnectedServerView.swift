@@ -251,7 +251,7 @@ struct ConnectedServerView: View {
         case .overview:
             EmptyView()
         case .chat:
-            ChatView(model: model, selection: $chatSelection)
+            ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
                 .id(model.chatAccount)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .talk:
@@ -466,7 +466,9 @@ struct ConnectedServerView: View {
         VStack(spacing: 0) {
             Divider()
             VoiceControls(model: model, audio: model.audio, compact: compact,
-                          revealRoom: revealCurrent, shown: shown)
+                          revealRoom: revealCurrent, shown: shown,
+                          requestTalkPower: canRequestSelfTalkPower ? toggleSelfTalkPowerRequest : nil,
+                          requestPending: selfMember?.talkPowerRequest != nil, changingRequest: talkPowerChanging)
         }
         .frame(height: shown ? nil : 0)
         .clipped()
@@ -919,7 +921,7 @@ struct ConnectedServerView: View {
             }
             if showingChat {
                 if alongside { Divider() }
-                ChatView(model: model, selection: $chatSelection)
+                ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
                     .id(model.chatAccount)
                     .frame(maxWidth: alongside ? 370 : .infinity, maxHeight: .infinity)
             }
@@ -1690,6 +1692,22 @@ struct ConnectedServerView: View {
     private func showTemporaryPasswords() {
         guard isSelectedConnection, let session = model.connectedSession else { return }
         temporaryPasswordsTarget = .init(session: session, generation: model.generation, server: model.server)
+    }
+
+    private func viewChatRoom(_ id: UInt64) {
+        guard isSelectedConnection, model.room(id) != nil else { return }
+        #if os(macOS)
+        if !chatFitsAlongside { showingChat = false }
+        #endif
+        locate(id, select: false)
+        openSidebarDetails(.room(id))
+    }
+
+    private func writeOffline(uid: String, name: String) {
+        guard isSelectedConnection, let session = model.connectedSession,
+              LocalContact.validUID(uid) != nil, !model.canSendChat(.direct(uid: uid)) else { return }
+        offlineMessagesTarget = .init(session: session, generation: model.generation, account: model.chatAccount,
+                                      recipient: .init(uid: uid, name: name))
     }
 
     private func showOfflineMessages() {
