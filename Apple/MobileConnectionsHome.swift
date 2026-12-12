@@ -9,6 +9,14 @@ struct MobileConnectionsHome: View {
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @State private var utility: Utility?
     @State private var bookmarkEdit: BookmarkEdit?
+    // Keep the inline form alive when resizing an iPad window or folding the phone.
+    @State private var inlineDraft: ServerTabs.Connection
+
+    init(model: ServerModel, tabs: ServerTabs) {
+        self.model = model
+        self.tabs = tabs
+        _inlineDraft = State(initialValue: tabs.newConnection())
+    }
 
     private enum Utility: String, Identifiable {
         case audioSettings, identities, contacts, diagnostics, bookmarks, settings
@@ -24,24 +32,25 @@ struct MobileConnectionsHome: View {
         GeometryReader { geometry in
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             if layout.isTiled {
-                MobileConnectionSplit(layout: layout) {
-                    List {
-                        if hasBookmarks {
-                            bookmarks(inSidebar: true)
-                        } else {
-                            Text("No Bookmarks").font(.subheadline).foregroundStyle(.secondary)
-                                .listRowSeparator(.hidden)
-                        }
-                    }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.visible)
+                MobileConnectionSplit(layout: layout, detailOnly: !hasBookmarks) {
+                    List { bookmarks(inSidebar: true) }
+                        .listStyle(.insetGrouped)
+                        .scrollContentBackground(.visible)
                 } detail: {
-                    homeList(showsBookmarks: false)
+                    ServerConnectionForm(draft: $inlineDraft, tabs: tabs,
+                                         homeAudioSettings: { utility = .audioSettings })
+                        .frame(maxWidth: 480)
+                        .frame(maxWidth: .infinity)
+                        .background(Color(uiColor: .systemGroupedBackground))
+                        .navigationTitle("New Connection")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { more } }
                 }
             } else {
-                NavigationStack { homeList(showsBookmarks: true) }
+                NavigationStack { homeList }
             }
         }
+        .onChange(of: model.selectedIdentityUID) { _, uid in inlineDraft.identityUID = uid }
         .sheet(item: $utility, content: utilitySheet)
         .sheet(item: $bookmarkEdit) { edit in
             NavigationStack { BookmarkEditor(draft: edit.bookmark, login: edit.login) }
@@ -55,19 +64,10 @@ struct MobileConnectionsHome: View {
                         openEditor: { bookmarkEdit = $0 })
     }
 
-    private func homeList(showsBookmarks: Bool) -> some View {
+    private var homeList: some View {
         List {
-            if let error = model.error {
-                Section {
-                    let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(summary.title).font(.headline)
-                        if let message = summary.message { Text(message).foregroundStyle(.secondary) }
-                    }
-                    ConnectionFailureDetails(failure: error)
-                }
-            }
-            if showsBookmarks && hasBookmarks {
+            MobileConnectionFailureSection(model: model)
+            if hasBookmarks {
                 bookmarks()
             } else {
                 VStack(spacing: 12) {
@@ -77,13 +77,10 @@ struct MobileConnectionsHome: View {
                         Text("Enter a server address or paste an invite link to connect.")
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    if showsBookmarks {
-                        Button("New Connection", action: tabs.requestConnection)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .fixedSize()
-                            .accessibilityIdentifier("mobile-home-new-connection")
-                    }
+                    Button("New Connection", action: tabs.requestConnection)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("mobile-home-new-connection")
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
@@ -105,10 +102,10 @@ struct MobileConnectionsHome: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Connections")
-        .navigationBarTitleDisplayMode(showsBookmarks ? .large : .inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                NewConnectionToolbarButton(tabs: tabs)
+                if hasBookmarks { NewConnectionToolbarButton(tabs: tabs) }
                 more
             }
         }
@@ -147,6 +144,23 @@ struct MobileConnectionsHome: View {
         case .diagnostics: ClientDiagnosticsView()
         case .bookmarks: BookmarkManager(model: model)
         case .settings: AppSettingsView(model: model)
+        }
+    }
+}
+
+struct MobileConnectionFailureSection: View {
+    @ObservedObject var model: ServerModel
+
+    var body: some View {
+        if let error = model.error {
+            Section {
+                let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(summary.title).font(.headline)
+                    if let message = summary.message { Text(message).foregroundStyle(.secondary) }
+                }
+                ConnectionFailureDetails(failure: error)
+            }
         }
     }
 }

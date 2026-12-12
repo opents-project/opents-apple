@@ -63,20 +63,23 @@ struct ConnectionAddressField: View {
     @Binding var login: ConnectionLogin
     private let title: LocalizedStringKey
     private let label: LocalizedStringKey?
+    private let focusesEmptyAddress: Bool
     @FocusState private var editingAddress: Bool
+    @State private var didFocusAddress = false
     @State private var invalidInvite = false
     var usesPrivilegeKey = true
     @State private var skippedBookmarkPrivilegeKey = false
 
     init(address: Binding<String>, nickname: Binding<String>, login: Binding<ConnectionLogin>,
          usesPrivilegeKey: Bool = true, title: LocalizedStringKey = "Address or server nickname",
-         label: LocalizedStringKey? = nil) {
+         label: LocalizedStringKey? = nil, focusesEmptyAddress: Bool = false) {
         _address = address
         _nickname = nickname
         _login = login
         self.usesPrivilegeKey = usesPrivilegeKey
         self.title = title
         self.label = label
+        self.focusesEmptyAddress = focusesEmptyAddress
     }
 
     var body: some View {
@@ -105,6 +108,11 @@ struct ConnectionAddressField: View {
                   prompt: label.map { _ in Text(title) })
             .autocorrectionDisabled()
             .focused($editingAddress)
+            .onAppear {
+                guard focusesEmptyAddress, !didFocusAddress else { return }
+                didFocusAddress = true
+                if address.isEmpty { editingAddress = true }
+            }
             .onSubmit {
                 if ServerInvite.matches(address) { loadInvite() }
             }

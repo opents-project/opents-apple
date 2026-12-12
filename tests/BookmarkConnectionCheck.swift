@@ -124,8 +124,14 @@ enum BookmarkConnectionCheck {
         let source = tabs.selected
         source.model.address = "127.0.0.1:20311"
         source.model.login = ConnectionLogin(serverPassword: "original", defaultRoom: "Room", roomPassword: "one")
+        let fresh = tabs.newConnection()
+        precondition(fresh.sourceID == source.id && !fresh.choosesSource)
+        precondition(fresh.nickname == source.model.nickname && fresh.identityUID == source.model.selectedIdentityUID)
+        precondition(fresh.address.isEmpty && fresh.login == ConnectionLogin())
         tabs.requestConnection()
         var draft = tabs.connection!
+        precondition(draft.address.isEmpty && draft.login == ConnectionLogin())
+        draft.address = "127.0.0.1:20310"
         draft.login.roomPassword = "replacement"
         tabs.connect(draft, replacingCurrent: true)
         let staged = tabs.connectionAttempt!

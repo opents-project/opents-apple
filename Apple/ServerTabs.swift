@@ -18,6 +18,8 @@ final class ServerTabs: ObservableObject {
         var login: ConnectionLogin
         var choosesSource = false
         var replacesSource = false
+        var savesBookmark = false
+        var bookmarkName = ""
     }
 
     @Published private(set) var entries: [Tab]
@@ -106,10 +108,27 @@ final class ServerTabs: ObservableObject {
 
     func requestConnection() {
         guard connection == nil else { return }
-        var draft = makeConnection()
-        draft.choosesSource = true
+        var draft = newConnection()
+        let data = UserDefaults.standard.data(forKey: ServerBookmark.storageKey) ?? Data()
+        draft.choosesSource = !ServerBookmark.saved(from: data).isEmpty
         connection = draft
     }
+
+    func newConnection() -> Connection {
+        // Reuse the chosen identity and nickname, never another server’s credentials.
+        let model = selected.model
+        return Connection(sourceID: selected.id, canReplace: model.active,
+                          address: "", nickname: model.nickname,
+                          identityUID: model.selectedIdentityUID, login: ConnectionLogin())
+    }
+
+    #if os(iOS)
+    func connectFromHome(_ draft: Connection) {
+        guard connection == nil, selected.id == draft.sourceID, !selected.model.active else { return }
+        connection = draft
+        connect(draft)
+    }
+    #endif
 
     func openInvite(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), ServerInvite.schemes.contains(scheme) else { return }
@@ -132,7 +151,7 @@ final class ServerTabs: ObservableObject {
 
     func connect(to bookmark: ServerBookmark) {
         guard connection == nil else { return }
-        var draft = makeConnection()
+        var draft = newConnection()
         do { try draft.load(bookmark) }
         catch { connectionError = error.localizedDescription; return }
         connection = draft
@@ -273,13 +292,6 @@ final class ServerTabs: ObservableObject {
         if !model.server.isEmpty { return model.server }
         let address = model.address.trimmingCharacters(in: .whitespacesAndNewlines)
         return address.isEmpty ? String(localized: "Connect…") : address
-    }
-
-    private func makeConnection() -> Connection {
-        let model = selected.model
-        return Connection(sourceID: selected.id, canReplace: model.active,
-                          address: model.address, nickname: model.nickname, identityUID: model.selectedIdentityUID,
-                          login: model.login.withoutInvitePrivilegeKey)
     }
 
     private func observe(_ tab: Tab) {
@@ -520,15 +532,25 @@ private struct ServerConnectionRow: View {
 }
 #endif
 
-struct ServerConnectionSheet: View {
+private struct ServerConnectionSheet: View {
     @State var draft: ServerTabs.Connection
     @ObservedObject var tabs: ServerTabs
+
+    var body: some View {
+        ServerConnectionForm(draft: $draft, tabs: tabs)
+    }
+}
+
+struct ServerConnectionForm: View {
+    @Binding var draft: ServerTabs.Connection
+    @ObservedObject var tabs: ServerTabs
+    #if os(iOS)
+    var homeAudioSettings: (() -> Void)?
+    #endif
     @State private var managingIdentities = false
     @AppStorage(ServerBookmark.storageKey) private var bookmarkData = Data()
     @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
     @State private var manualAddress = ""
-    @State private var savesBookmark = false
-    @State private var bookmarkName = ""
     @State private var formError: String?
 
     private var canConnect: Bool {
@@ -548,7 +570,11 @@ struct ServerConnectionSheet: View {
                 draftForm
             }
             #else
-            draftForm
+            if let homeAudioSettings {
+                mobileForm(homeAudioSettings: homeAudioSettings)
+            } else {
+                draftForm
+            }
             #endif
         }
         .sheet(isPresented: $managingIdentities) { IdentityImportView(selectedUID: $draft.identityUID) }
@@ -585,7 +611,7 @@ struct ServerConnectionSheet: View {
                     #if os(macOS)
                     cancelButton
                     #endif
-                    TextField("Enter Server Address", text: $manualAddress)
+                    TextField("Address or invite link", text: $manualAddress)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         #if os(iOS)
@@ -666,7 +692,12 @@ struct ServerConnectionSheet: View {
 
     @ViewBuilder private var form: some View {
         #if os(iOS)
-        NavigationStack { mobileForm }
+        NavigationStack {
+            mobileForm()
+                .navigationTitle("New Connection")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { cancelButton } }
+        }
         #else
         VStack(spacing: 0) {
             Form { connectionFields }.formStyle(.grouped)
@@ -688,33 +719,40 @@ struct ServerConnectionSheet: View {
     }
 
     #if os(iOS)
-    private var mobileForm: some View {
+    private func mobileForm(homeAudioSettings: (() -> Void)? = nil) -> some View {
         Form {
+            if homeAudioSettings != nil { MobileConnectionFailureSection(model: tabs.selected.model) }
             connectionFields
             Section {
-                Button("Connect") { submit() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .frame(maxWidth: .infinity)
-                    .disabled(!canConnect)
-                    .keyboardShortcut(.defaultAction)
-                    .listRowBackground(Color.clear)
+                Button { submit() } label: {
+                    Text("Connect").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!canConnect || tabs.connectionAttempt != nil)
+                .keyboardShortcut(.defaultAction)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
                 if draft.canReplace {
                     Button("Replace Current Connection") { submit(replacingCurrent: true) }
                         .disabled(!canConnect)
                 }
             }
+            if let homeAudioSettings {
+                Section {
+                    Button("Audio Settings", systemImage: "slider.horizontal.3", action: homeAudioSettings)
+                }
+            }
         }
-        .navigationTitle("New Connection")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { cancelButton } }
+        .scrollDismissesKeyboard(.interactively)
     }
     #endif
 
     @ViewBuilder private var connectionFields: some View {
         Section {
             ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $draft.login,
-                                   title: "Address or invite link", label: "Server address")
+                                   title: "Address or invite link", label: "Server address",
+                                   focusesEmptyAddress: true)
                 .accessibilityIdentifier("phone-connection-address")
             LabeledContent {
                 TextField("Nickname", text: $draft.nickname, prompt: Text("Your nickname"))
@@ -738,10 +776,10 @@ struct ServerConnectionSheet: View {
             }
         }
         Section {
-            Toggle("Save as bookmark", isOn: $savesBookmark)
-            if savesBookmark {
+            Toggle("Save as bookmark", isOn: $draft.savesBookmark)
+            if draft.savesBookmark {
                 LabeledContent("Bookmark name") {
-                    TextField("Bookmark name", text: $bookmarkName, prompt: Text(verbatim: draft.address))
+                    TextField("Bookmark name", text: $draft.bookmarkName, prompt: Text(verbatim: draft.address))
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                 }
@@ -753,19 +791,25 @@ struct ServerConnectionSheet: View {
     private func submit(replacingCurrent: Bool = false) {
         guard canConnect else { return }
         formError = nil
-        if savesBookmark {
+        if draft.savesBookmark {
             do {
-                bookmarkData = try ServerBookmark.addingConnection(name: bookmarkName, address: draft.address,
+                bookmarkData = try ServerBookmark.addingConnection(name: draft.bookmarkName, address: draft.address,
                                                                    nickname: draft.nickname, identityUID: draft.identityUID,
                                                                    login: draft.login,
                                                                    to: bookmarkData)
-                savesBookmark = false
-                bookmarkName = ""
+                draft.savesBookmark = false
+                draft.bookmarkName = ""
             } catch {
                 formError = error.localizedDescription
                 return
             }
         }
+        #if os(iOS)
+        if homeAudioSettings != nil {
+            tabs.connectFromHome(draft)
+            return
+        }
+        #endif
         tabs.connect(draft, replacingCurrent: replacingCurrent)
     }
 
