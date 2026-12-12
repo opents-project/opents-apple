@@ -97,7 +97,8 @@ private struct TiledConnectionSplit<Sidebar: View, Detail: View>: View {
     @GestureState private var dragOffset: CGFloat = 0
 
     private var naturalWidth: CGFloat {
-        layout.isWidePhone ? layout.width * 0.565 : min(440, max(245, layout.width * 0.45))
+        // Leave space for a 390 pt conversation and a 328 pt inspector when possible.
+        layout.isWidePhone ? layout.width * 0.565 : min(340, max(245, layout.width * 0.29))
     }
 
     private var preferred: CGFloat {

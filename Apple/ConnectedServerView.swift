@@ -41,12 +41,17 @@ struct ConnectedServerView: View {
         intercomExpanded && mobilePage == .talk && isSelectedConnection && model.connectedSession != nil
     }
     @State private var pageOpenedFromCompactDetail = false
+    @State private var returnToChat = false
+    private var showsInspector: Bool { !usesCompactNavigation && detailFitsAlongside && !fullScreenIntercom }
     #else
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var columns = NavigationSplitViewVisibility.all
-    @State private var chatFitsAlongside = false
+    private enum PreviousPanel { case chat, intercom }
+    @State private var previousPanel: PreviousPanel?
     @State private var showingChat = false
     #endif
+    @State private var detailFitsAlongside = false
+    @State private var detailsVisible = true
     @State private var chatSelection: ChatConversation?
     @State private var editorTarget: RoomEditorTarget?
     @State private var roomPlacement: RoomActionTarget?
@@ -221,12 +226,19 @@ struct ConnectedServerView: View {
 
     private func mobileDetail(tiled: Bool, availableWidth: CGFloat) -> some View {
         let auxiliaryVisible = mobilePage != .overview && (tiled || compactColumn == .detail)
-        let title = auxiliaryVisible && !tiled ? model.server : selectedDetailTitle
+        let title = auxiliaryVisible ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
             if !fullScreenIntercom && (tiled || auxiliaryVisible) { mobileSections(tiled: tiled) }
-            if auxiliaryVisible { mobileAuxiliaryPage }
-            else { roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if auxiliaryVisible {
+                HStack(spacing: 0) {
+                    mobileAuxiliaryPage
+                    if tiled && showsInspector && detailsVisible && selection != nil { detailInspector }
+                }
+            } else {
+                roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .onGeometryChange(for: Bool.self, of: { $0.size.width >= 720 }) { detailFitsAlongside = $0 }
         .navigationBarTitleDisplayMode(.inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
                                        navigationTitle: title)
@@ -298,9 +310,9 @@ struct ConnectedServerView: View {
         }
     }
     #else
-    private func detailTitle(chatAlongside: Bool) -> String {
+    private var detailTitle: String {
         if showingTalkGroups { return String(localized: "Intercom") }
-        return showingChat && !chatAlongside ? String(localized: "Text chat") : selectedDetailTitle
+        return showingChat ? String(localized: "Text chat") : selectedDetailTitle
     }
 
     private var splitSidebar: some View {
@@ -313,7 +325,7 @@ struct ConnectedServerView: View {
 
     private func splitDetail(alongside: Bool) -> some View {
         detailContent(chatAlongside: alongside)
-            .onGeometryChange(for: Bool.self, of: { $0.size.width >= 740 }) { chatFitsAlongside = $0 }
+            .onGeometryChange(for: Bool.self, of: { $0.size.width >= 740 }) { detailFitsAlongside = $0 }
             .toolbar {
                 if tabSelected { regularActions }
             }
@@ -494,7 +506,7 @@ struct ConnectedServerView: View {
                 serverSplit(layout: layout)
                 voiceFooter(compact: narrow, shown: !fullScreenIntercom)
                 #else
-                serverSplit(alongside: chatFitsAlongside)
+                serverSplit(alongside: detailFitsAlongside)
                 voiceFooter(compact: narrow)
                 #endif
             }
@@ -538,13 +550,17 @@ struct ConnectedServerView: View {
             }
         }
         .onChange(of: compactColumn) { _, column in
-            if !layout.isTiled && column == .sidebar && pageOpenedFromCompactDetail {
+            if !layout.isTiled && column == .sidebar && returnToChat {
+                returnToChat = false
+                mobilePage = .chat
+            } else if !layout.isTiled && column == .sidebar && pageOpenedFromCompactDetail {
                 mobilePage = .overview
                 pageOpenedFromCompactDetail = false
             }
         }
         .onChange(of: layout.isTiled, initial: true) { _, tiled in
             if tiled {
+                returnToChat = false
                 pageOpenedFromCompactDetail = false
                 if mobilePage == .overview, selection == nil, let current = model.currentRoomID {
                     selection = .room(current)
@@ -569,7 +585,7 @@ struct ConnectedServerView: View {
         .toolbar {
             if tabSelected { ToolbarItem(placement: .navigation) { sidebarVisibilityButton } }
         }
-        .onChange(of: detailTitle(chatAlongside: alongside), initial: true) { _, title in
+        .onChange(of: detailTitle, initial: true) { _, title in
             model.updateWindowTitle(title)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -610,14 +626,7 @@ struct ConnectedServerView: View {
             verifiedPrioritySpeakerPermission = nil
             #endif
             if case .member? = target {
-                #if os(macOS)
-                showingChat = false
-                showingTalkGroups = false
-                #else
-                mobilePage = .overview
-                pageOpenedFromCompactDetail = false
-                #endif
-                compactColumn = .detail
+                presentSelection()
             }
         }
         .onChange(of: selection != nil && selectedRoom == nil && selectedMember == nil && !model.reconnecting) { _, missing in
@@ -960,29 +969,77 @@ struct ConnectedServerView: View {
     #endif
 
     #if os(macOS)
-    @ViewBuilder private func detailContent(chatAlongside: Bool) -> some View {
-        if let tabs, showingTalkGroups {
-            TalkGroupPanel(tabs: tabs)
-        } else {
-            roomAndChat(alongside: chatAlongside)
-        }
-    }
-
-    private func roomAndChat(alongside: Bool) -> some View {
+    private func detailContent(chatAlongside: Bool) -> some View {
         HStack(spacing: 0) {
-            if !showingChat || alongside {
-                roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if showingChat {
-                if alongside { Divider() }
+            if let tabs, showingTalkGroups {
+                TalkGroupPanel(tabs: tabs)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if showingChat {
                 ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
                     .id(model.chatAccount)
-                    .frame(maxWidth: alongside ? 370 : .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, alignment: .leading) {
+                        if let previousPanel {
+                            Button {
+                                showingChat = previousPanel == .chat
+                                showingTalkGroups = previousPanel == .intercom
+                                self.previousPanel = nil
+                            } label: {
+                                Label(previousPanel == .chat ? "Text chat" : "Intercom", systemImage: "chevron.backward")
+                            }
+                            .buttonStyle(.borderless).padding(10)
+                        }
+                    }
+            }
+            if chatAlongside && (showingChat || showingTalkGroups) && detailsVisible && selection != nil {
+                detailInspector
             }
         }
     }
-
     #endif
+
+    private var detailInspector: some View {
+        Group {
+            Divider()
+            VStack(spacing: 0) {
+                HStack {
+                    Text(verbatim: selectedDetailTitle).font(.headline).lineLimit(1)
+                    Spacer()
+                    Button("Close", systemImage: "xmark.circle.fill") { detailsVisible = false }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                        #if os(iOS)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        #endif
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                Divider()
+                roomDetail
+            }
+            .frame(width: 328)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func presentSelection() {
+        detailsVisible = true
+        #if os(iOS)
+        if !showsInspector {
+            returnToChat = usesCompactNavigation && mobilePage == .chat && compactColumn == .sidebar
+            mobilePage = .overview
+            pageOpenedFromCompactDetail = false
+        }
+        #else
+        if !detailFitsAlongside && (showingChat || showingTalkGroups) {
+            previousPanel = showingChat ? .chat : .intercom
+            showingChat = false
+            showingTalkGroups = false
+        }
+        #endif
+        compactColumn = .detail
+    }
 
     private var hasRoomQuery: Bool {
         !roomQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1130,12 +1187,15 @@ struct ConnectedServerView: View {
         #if os(iOS)
         let presentsAuxiliaryPage = !tiled && mobilePage != .overview && !pageOpenedFromCompactDetail
         return Binding(get: { presentsAuxiliaryPage ? nil : selection }, set: { target in
-            guard !presentsAuxiliaryPage, selection != target else { return }
+            guard !presentsAuxiliaryPage else { return }
             selection = target
-            if tiled && target != nil { mobilePage = .overview }
+            if tiled && target != nil { presentSelection() }
         })
         #else
-        return $selection
+        return Binding(get: { selection }, set: { target in
+            selection = target
+            if target != nil { presentSelection() }
+        })
         #endif
     }
 
@@ -1291,12 +1351,8 @@ struct ConnectedServerView: View {
         case .member(let member):
             guard findMember(member) != nil else { return }
         }
-        #if os(iOS)
-        mobilePage = .overview
-        pageOpenedFromCompactDetail = false
-        #endif
         selection = target
-        compactColumn = .detail
+        presentSelection()
     }
 
     private func privateMessageButton(_ target: MemberSelection) -> some View {
@@ -1825,9 +1881,6 @@ struct ConnectedServerView: View {
 
     private func viewChatRoom(_ id: UInt64) {
         guard isSelectedConnection, model.room(id) != nil else { return }
-        #if os(macOS)
-        if !chatFitsAlongside { showingChat = false }
-        #endif
         locate(id, select: false)
         openSidebarDetails(.room(id))
     }
@@ -1954,6 +2007,8 @@ struct ConnectedServerView: View {
     }
 
     private func setPanel(_ value: Bool, isShowing: Binding<Bool>, otherPanel: Binding<Bool>) {
+        previousPanel = nil
+        if value { detailsVisible = true }
         otherPanel.wrappedValue = false
         isShowing.wrappedValue = value
         compactColumn = .detail
@@ -2113,6 +2168,7 @@ struct ConnectedServerView: View {
     private func showChat(_ conversation: ChatConversation) {
         chatSelection = conversation
         #if os(macOS)
+        previousPanel = nil
         showingChat = true
         showingTalkGroups = false
         compactColumn = .detail
@@ -2212,9 +2268,11 @@ struct ConnectedServerView: View {
         guard let id = model.currentRoomID else { return }
         dismissRoomSearch()
         #if os(macOS)
+        previousPanel = nil
         showingChat = false
         showingTalkGroups = false
         #else
+        returnToChat = false
         mobilePage = .overview
         pageOpenedFromCompactDetail = false
         if usesCompactNavigation {
