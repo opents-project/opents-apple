@@ -674,11 +674,22 @@ private struct MemberConnectionQuality: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let quality = member.connectionQuality(using: voice)
             Button { showingDetails = true } label: {
+                #if os(macOS)
+                let lineSpacing: CGFloat = 0
+                #else
+                let lineSpacing: CGFloat = 1
+                #endif
                 ZStack(alignment: .trailing) {
                     Text(verbatim: "\(9_999.formatted()) ms").hidden().accessibilityHidden(true)
-                    VStack(alignment: .trailing, spacing: 1) {
+                    VStack(alignment: .trailing, spacing: lineSpacing) {
                         Text(verbatim: ping(quality, includeVariation: false))
-                        if let loss = treePacketLoss(quality) { Text(verbatim: loss) }
+                        if let loss = treePacketLoss(quality) {
+                            Text(verbatim: loss)
+                                #if os(macOS)
+                                // Fit both metrics within the 24-point member row.
+                                .font(.system(size: 9))
+                                #endif
+                        }
                     }
                 }
                 .font(.caption2)
