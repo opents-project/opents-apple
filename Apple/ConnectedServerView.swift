@@ -380,6 +380,9 @@ struct ConnectedServerView: View {
                 if page != .talk { intercomExpanded = false }
                 if page != .overview && usesCompactNavigation { dismissRoomSearch() }
             }
+            .onChange(of: fullScreenIntercom, initial: true) { _, active in
+                model.audio.setIntercomOnly(active)
+            }
             .onChange(of: model.connectedSession == nil) { _, disconnected in if disconnected { intercomExpanded = false } }
             .onChange(of: isSelectedConnection) { _, selected in
                 if !selected {

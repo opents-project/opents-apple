@@ -104,6 +104,7 @@ final class VoiceAudio: ObservableObject {
         applyCaptureMode(.saved(for: serverKey))
         intercomReceiveToneEnabled = IntercomCue.soundEnabled
         voice.setIntercomReceiveToneEnabled(enabled: intercomReceiveToneEnabled)
+        if intercomOnly { voice.setRoomCaptureSuppressed(suppressed: true) }
         self.voice = voice
         publishDeviceState()
         #if os(iOS)
@@ -167,15 +168,13 @@ final class VoiceAudio: ObservableObject {
         }
         #if os(iOS)
         if audioInterrupted { return }
-        let hasPlaybackContext = true
         #else
-        let hasPlaybackContext = tabSelected
-        #endif
-        guard hasPlaybackContext else {
+        guard tabSelected else {
             publishDeviceState()
             objectWillChange.send()
             return
         }
+        #endif
 
         let wantsInput = tabSelected && requestedMicrophone
         if let player {
@@ -254,6 +253,7 @@ final class VoiceAudio: ObservableObject {
         guard tabSelected != selected else { return }
         tabSelected = selected
         #if os(iOS)
+        if !selected { setIntercomOnly(false) }
         guard voice != nil else { return }
         if !selected {
             suspendManualCapture()
@@ -322,6 +322,26 @@ final class VoiceAudio: ObservableObject {
     private var captureRoute: VoiceCaptureRoute?
     @Published private(set) var activeTalkGroup: UUID?
     private var talkGroupSource: Voice?
+    private var intercomOnly = false
+
+    #if os(iOS)
+    /// A full-screen pad replaces the room controls. Keep the input available for
+    /// intercom, but fence room packets until the controls are visible again.
+    func setIntercomOnly(_ enabled: Bool) {
+        guard enabled != intercomOnly else { return }
+        if enabled {
+            intercomOnly = true
+            voice?.setRoomCaptureSuppressed(suppressed: true)
+            suspendManualCapture()
+        } else {
+            // End any in-flight route while suppression still covers its release.
+            suspendManualCapture()
+            intercomOnly = false
+            voice?.setRoomCaptureSuppressed(suppressed: false)
+            updateTransmission()
+        }
+    }
+    #endif
 
     var canStartTalkGroup: Bool {
         #if os(iOS)
@@ -368,7 +388,7 @@ final class VoiceAudio: ObservableObject {
     func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) {
         guard let activeTalkGroup, id == nil || id == activeTalkGroup else { return }
         captureRoute?.setGroup(nil)
-        talkGroupSource?.setRoomCaptureSuppressed(suppressed: false)
+        talkGroupSource?.setRoomCaptureSuppressed(suppressed: intercomOnly)
         talkGroupSource = nil
         self.activeTalkGroup = nil
         if resume { updateTransmission() }
@@ -506,7 +526,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func press(_ held: Bool) {
-        guard tabSelected || !held else { return }
+        guard (tabSelected && !intercomOnly) || !held else { return }
         guard activeTalkGroup == nil || !held else { return }
         buttonHeld = held
         updateTransmission()
@@ -672,7 +692,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     private var canTransmit: Bool {
-        guard tabSelected, !manuallyAway, roomAllowsTransmission, microphone, output, voice != nil else { return false }
+        guard tabSelected, !intercomOnly, !manuallyAway, roomAllowsTransmission, microphone, output, voice != nil else { return false }
         #if os(iOS)
         return !audioInterrupted && microphonePreview == nil
         #else
@@ -696,6 +716,7 @@ final class VoiceAudio: ObservableObject {
         deactivateConnectionAudio()
         voice = nil
         if !preservingPreferences {
+            intercomOnly = false
             serverKey = nil
             applyCaptureMode(.pushToTalk)
         }
@@ -755,7 +776,7 @@ final class VoiceAudio: ObservableObject {
             publishDeviceState()
             continuousArmed = wasTransmittingContinuously
         }
-        return AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName
+        return AVAudioSession.sharedInstance().currentRoute.inputs.first?.localizedPortName
     }
 
     func endMicrophonePreview(meter: LocalInputMeter) {

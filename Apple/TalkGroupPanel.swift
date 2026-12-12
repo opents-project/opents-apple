@@ -91,7 +91,7 @@ private struct TalkGroupPanelContent: View {
             #if os(iOS)
             GeometryReader { geometry in
                 if let expanded, expanded.wrappedValue {
-                    fullScreenPads(size: geometry.size, expanded: expanded)
+                    fullScreenPads(expanded: expanded)
                 } else {
                     panel(size: geometry.size)
                 }
@@ -226,6 +226,8 @@ private struct TalkGroupPanelContent: View {
             }
             if let expanded {
                 Button {
+                    // Fence room audio before releasing a held pad, including VAD.
+                    source.setIntercomOnly(true)
                     stop()
                     expanded.wrappedValue = true
                 } label: {
@@ -273,12 +275,41 @@ private struct TalkGroupPanelContent: View {
     }
 
     #if os(iOS)
-    private func fullScreenPads(size: CGSize, expanded: Binding<Bool>) -> some View {
+    private func fullScreenPads(expanded: Binding<Bool>) -> some View {
         func leave() {
             stop()
             expanded.wrappedValue = false
         }
-        return largePads(size: size, minimumHeight: mobilePadHeight)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: leave) {
+                    Label("Back to Talk History", systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(Color.accentColor)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("intercom.backToHistory")
+                if let sourceFailure {
+                    Label(sourceFailure, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else if !source.microphone {
+                    Label("Microphone Muted", systemImage: "mic.slash")
+                } else if !source.output {
+                    Label("Speaker Muted", systemImage: "speaker.slash")
+                } else {
+                    roomStatus
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            .padding(.trailing, 16)
+            GeometryReader { available in
+                largePads(size: available.size, minimumHeight: mobilePadHeight)
+            }
             // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
             .overlay(alignment: .leading) {
                 Color.clear.frame(width: 16).contentShape(Rectangle())
@@ -287,9 +318,21 @@ private struct TalkGroupPanelContent: View {
                     })
                     .accessibilityHidden(true)
             }
-            .accessibilityAction(.escape, leave)
-            .onAppear { if groups.isEmpty { leave() } }
-            .onChange(of: groups.isEmpty) { _, empty in if empty { leave() } }
+        }
+        .accessibilityAction(.escape, leave)
+        .onAppear { if groups.isEmpty { leave() } }
+        .onChange(of: groups.isEmpty) { _, empty in if empty { leave() } }
+    }
+
+    private var roomStatus: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Room microphone paused")
+            if source.voiceActivated {
+                Text("Voice activation resumes when you leave").font(.caption)
+            } else if source.captureMode == .continuous {
+                Text("Restart continuous room audio manually after leaving").font(.caption)
+            }
+        }
     }
     #else
     private var largeButtonPanel: some View {
@@ -575,12 +618,11 @@ private struct TalkGroupPad: View {
 
     var body: some View {
         Group {
-            if fullScreen {
+            if fullScreen && height >= 112 {
                 VStack(spacing: 6) {
-                    Image(systemName: icon)
+                    actionIcon.font(.title2)
                     Text(verbatim: title).font(.headline).lineLimit(2)
-                    if continuous { Text("Tap to Stop").font(.caption) }
-                    else if isTransmitting { Text("Transmitting…").font(.caption) }
+                    Text(continuous ? "Tap to Stop" : accessibilityStatus).font(.caption).lineLimit(1)
                 }
                 .multilineTextAlignment(.center)
             } else { compactLabel }
@@ -626,6 +668,7 @@ private struct TalkGroupPad: View {
             return .handled
         }
         .onDisappear(perform: cancelInput)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(accessibilityStatus))
         .accessibilityActions {
@@ -637,13 +680,30 @@ private struct TalkGroupPad: View {
         }
     }
 
-    private var compactLabel: some View {
-        Label {
-            if continuous { Text("Tap to Stop") }
-            else if isTransmitting { Text("Transmitting…") }
-            else { Text(verbatim: title).lineLimit(1) }
-        } icon: {
+    private var actionIcon: some View {
+        HStack(spacing: 3) {
             Image(systemName: icon)
+            if allowsContinuousTalk && !continuous && !isTransmitting {
+                Image(systemName: "infinity")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var compactLabel: some View {
+        HStack(spacing: 6) {
+            actionIcon
+            VStack(spacing: 1) {
+                Text(verbatim: title).lineLimit(1)
+                if continuous || isTransmitting {
+                    Text(continuous ? "Tap to Stop" : "Transmitting…")
+                        .font(.caption)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
         }
     }
 

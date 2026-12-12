@@ -36,6 +36,17 @@ struct RoomCaptureCheck {
         precondition(feed(480, left: 0, right: 0.5, epoch: 3).isEmpty)
         precondition(feed(960, left: 0, right: 0, epoch: 5).isEmpty)
         precondition(!gate.reading.active && gate.reading.level == -90)
-        print("Stereo capture, partial frames and voice activation across room changes passed")
+        // Entering intercom-only mode closes the room gate even if it was
+        // holding a partial frame and VAD hangover. A release must not reopen it.
+        precondition(feed(960, left: 1, right: 1, epoch: 5).count == 1)
+        precondition(feed(480, left: 1, right: 1, epoch: 5).isEmpty)
+        gate.configure(held: false, threshold: nil)
+        precondition(feed(960, left: 1, right: 1, epoch: 0).isEmpty)
+        precondition(feed(960, left: 1, right: 1, epoch: 7).isEmpty)
+        precondition(!gate.reading.active)
+        gate.configure(held: false, threshold: -20)
+        precondition(feed(960, left: 0, right: 0, epoch: 9).isEmpty)
+        precondition(feed(960, left: 1, right: 1, epoch: 9).count == 1)
+        print("Stereo capture, partial frames, voice activation and intercom-only transitions passed")
     }
 }
