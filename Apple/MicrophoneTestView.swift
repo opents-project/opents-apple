@@ -74,8 +74,8 @@ struct MicrophoneTestView: View {
     private func refreshMobileRoutes() {
         let session = AVAudioSession.sharedInstance()
         mobileInputDevices = session.availableInputs ?? []
-        currentMobileInput = session.currentRoute.inputs.first?.portName
-        currentMobileOutput = session.currentRoute.outputs.first?.portName
+        currentMobileInput = session.currentRoute.inputs.first?.localizedPortName
+        currentMobileOutput = session.currentRoute.outputs.first?.localizedPortName
     }
 
     private var mobileRouteChanges: AnyPublisher<Notification, Never> {
@@ -252,7 +252,7 @@ struct MicrophoneTestView: View {
                                 Text("Preferred input unavailable").tag(preferredInputUID)
                             }
                             ForEach(mobileInputDevices, id: \.uid) { device in
-                                Text(verbatim: device.portName).tag(device.uid)
+                                Text(verbatim: device.localizedPortName).tag(device.uid)
                             }
                         }
                         .disabled(mobileInputDevices.isEmpty)

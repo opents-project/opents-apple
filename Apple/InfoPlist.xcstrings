@@ -24,13 +24,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use your microphone to test the input level or speak in a TeamSpeak channel."
+            "value": "Use your microphone for audio tests, voice chat in rooms, and intercom calls."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 OpenTS 使用麦克风，以便测试输入电平或在 TeamSpeak 频道中讲话。"
+            "value": "OpenTS 需要麦克风权限，以便你测试音频、在房间内发言和使用对讲。"
           }
         }
       }

@@ -385,7 +385,7 @@ private final class LocalMicrophoneInput: MicrophoneTestSource {
             return MacAudioHardware.device(id)?.name
         })
         #else
-        return try attempt(bind: { _ in }, name: { _ in AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName })
+        return try attempt(bind: { _ in }, name: { _ in AVAudioSession.sharedInstance().currentRoute.inputs.first?.localizedPortName })
         #endif
     }
 

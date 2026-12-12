@@ -1,6 +1,17 @@
 import AVFoundation
 #if os(iOS)
 import OSLog
+
+extension AVAudioSessionPortDescription {
+    var localizedPortName: String {
+        switch portType {
+        case .builtInMic: String(localized: "Built-in microphone")
+        case .builtInSpeaker: String(localized: "Built-in speaker")
+        case .builtInReceiver: String(localized: "Earpiece")
+        default: portName
+        }
+    }
+}
 #endif
 
 enum MicrophoneInputMode: String {
