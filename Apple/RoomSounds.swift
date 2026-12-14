@@ -25,7 +25,7 @@ enum IntercomCue: String {
 }
 
 enum RoomSound: String, CaseIterable {
-    case connected, disconnected, roomChanged, memberJoined, memberLeft
+    case connected, disconnected, roomChanged, memberJoined, memberLeft, poke
 
     var preferenceKey: String { "roomSound.v1." + rawValue }
 

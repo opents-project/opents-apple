@@ -138,36 +138,234 @@ struct MemberPokeView: View {
 }
 #endif
 
-struct ClientPokeBanner: View {
-    let poke: ClientPoke
-    let dismiss: () -> Void
+struct PokeOverlay: View {
+    @ObservedObject var inbox: PokeInbox
+    let wide: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        ZStack {
+            if let poke = inbox.current {
+                card(poke)
+                    .id(poke.id)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .task(id: poke.id) {
+                        do { try await Task.sleep(for: .seconds(5)) }
+                        catch { return }
+                        guard !Task.isCancelled, inbox.current?.id == poke.id else { return }
+                        inbox.collapse(poke.id)
+                    }
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: inbox.current?.id)
+    }
+
+    private func card(_ poke: PokeReminder) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                inbox.present(poke.id)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "hand.tap.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                    PokeText(poke: poke, preview: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Show all pokes")
+            .accessibilityIdentifier("poke-preview")
+            if poke.canReply {
+                Button { inbox.reply(poke.id) } label: {
+                    Label("Reply privately", systemImage: "arrowshape.turn.up.left").pokeIcon()
+                }
+                .buttonStyle(.borderless)
+                .help("Reply privately")
+                .accessibilityIdentifier("poke-reply")
+            }
+            PokeDismissButton(inbox: inbox, poke: poke)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, wide ? 10 : 6)
+        .frame(maxWidth: wide ? 320 : .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        #if os(iOS)
+        .highPriorityGesture(DragGesture(minimumDistance: 12).onEnded { value in
+            if -value.translation.height > max(24, abs(value.translation.width)) {
+                inbox.collapseAll()
+            }
+        })
+        #endif
+        .accessibilityAction(named: "Minimize poke") { inbox.collapseAll() }
+        .padding(.horizontal, wide ? 16 : 12)
+        .padding(.top, 10)
+    }
+}
+
+struct PokeToolbarButton: View {
+    @ObservedObject var inbox: PokeInbox
+    let wide: Bool
+
+    private var presented: Binding<Bool> {
+        Binding(get: { inbox.presentedID != nil }, set: { if !$0 { inbox.presentedID = nil } })
+    }
+
+    var body: some View {
+        #if os(iOS)
+        if !wide {
+            button.sheet(isPresented: presented) {
+                PokeList(inbox: inbox, wide: false)
+                    .presentationDetents([.medium, .large])
+            }
+        } else {
+            popoverButton
+        }
+        #else
+        popoverButton
+        #endif
+    }
+
+    private var popoverButton: some View {
+        button.popover(isPresented: presented) {
+            PokeList(inbox: inbox, wide: true)
+                .frame(width: 352)
+        }
+    }
+
+    private var button: some View {
+        Button {
+            if let latest = inbox.items.last { inbox.present(latest.id) }
+        } label: {
             Image(systemName: "hand.tap")
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Poke from \(poke.sender)").font(.headline)
-                if !poke.message.isEmpty {
-                    ViewThatFits(in: .vertical) {
-                        Text(verbatim: poke.message)
-                            .fixedSize(horizontal: false, vertical: true)
-                        ScrollView {
-                            Text(verbatim: poke.message)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topTrailing) {
+                    Text(verbatim: inbox.items.count > 99 ? "99+" : inbox.items.count.formatted())
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .frame(minWidth: 15, minHeight: 15)
+                        .background(.red, in: Capsule())
+                        .fixedSize()
+                        .offset(x: 9, y: -5)
+                }
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                #else
+                .frame(width: 30, height: 24)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .help("Show all pokes")
+        .accessibilityLabel("Pokes")
+        .accessibilityValue(Text(inbox.items.count.formatted()))
+        .accessibilityIdentifier("poke-inbox")
+    }
+}
+
+private struct PokeList: View {
+    @ObservedObject var inbox: PokeInbox
+    let wide: Bool
+    @Environment(\.dismiss) private var close
+    @State private var contentHeight: CGFloat = 300
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Pokes").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Clear All") { inbox.clear() }
+                    .accessibilityIdentifier("poke-clear")
+                if !wide { Button("Done") { close() }.fontWeight(.semibold) }
+            }
+            .padding()
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(inbox.items.reversed()) { poke in
+                            row(poke)
+                            if poke.id != inbox.items.first?.id { Divider() }
                         }
                     }
-                    .frame(maxHeight: 82, alignment: .topLeading)
-                    .textSelection(.enabled)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: wide ? min(contentHeight, 400) : nil)
+                .onChange(of: inbox.presentedID, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .top) }
                 }
             }
-            Spacer(minLength: 0)
-            Button("Dismiss Poke", systemImage: "xmark", action: dismiss)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial)
+    }
+
+    private func row(_ poke: PokeReminder) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                PokeText(poke: poke, preview: false)
+                    .textSelection(.enabled)
+                if poke.canReply {
+                    Button("Reply privately", systemImage: "arrowshape.turn.up.left") {
+                        inbox.reply(poke.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("poke-reply")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            PokeDismissButton(inbox: inbox, poke: poke)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+        .id(poke.id)
+    }
+}
+
+private struct PokeText: View {
+    let poke: PokeReminder
+    let preview: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Poke from \(poke.sender)").font(.headline)
+                .lineLimit(preview ? 1 : nil)
+            if let server = poke.server {
+                Text(verbatim: server).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(preview ? 1 : nil)
+            }
+            if !poke.message.isEmpty {
+                Text(verbatim: poke.message)
+                    .lineLimit(preview ? 2 : nil)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PokeDismissButton: View {
+    let inbox: PokeInbox
+    let poke: PokeReminder
+
+    var body: some View {
+        Button { inbox.dismiss(poke.id) } label: {
+            Label("Dismiss Poke", systemImage: "xmark").pokeIcon()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help("Dismiss Poke")
+        .accessibilityIdentifier("poke-dismiss")
+    }
+}
+
+private extension View {
+    func pokeIcon() -> some View {
+        labelStyle(.iconOnly)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #else
+            .frame(minWidth: 24, minHeight: 24)
+            #endif
+            .contentShape(Rectangle())
     }
 }

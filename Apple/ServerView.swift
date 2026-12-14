@@ -30,9 +30,9 @@ struct ServerView: View {
         } else {
             Group {
                 #if os(macOS)
-                ConnectedServerView(model: model, tabSelected: tabSelected, tabs: tabs, connections: connections)
+                ConnectedServerView(model: model, pokeInbox: tabs?.pokeInbox ?? PokeInbox(), tabSelected: tabSelected, tabs: tabs, connections: connections)
                 #else
-                ConnectedServerView(model: model, tabSelected: tabSelected, mobileTabs: mobileTabs)
+                ConnectedServerView(model: model, pokeInbox: mobileTabs.pokeInbox, tabSelected: tabSelected, mobileTabs: mobileTabs)
                 #endif
             }
             .alert("Invite Privilege Key", isPresented: Binding(

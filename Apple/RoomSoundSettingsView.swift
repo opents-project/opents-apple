@@ -163,6 +163,7 @@ private struct RoomSoundToggle: View {
         case .roomChanged: "Room switch sound"
         case .memberJoined: "Member joins current room"
         case .memberLeft: "Member leaves current room"
+        case .poke: "Pokes"
         }
     }
 }

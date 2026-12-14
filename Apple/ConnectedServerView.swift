@@ -5,6 +5,7 @@ import UIKit
 
 struct ConnectedServerView: View {
     @ObservedObject var model: ServerModel
+    @ObservedObject var pokeInbox: PokeInbox
     @ObservedObject private var contacts = LocalContacts.shared
     var tabSelected = true
     #if os(macOS)
@@ -204,13 +205,20 @@ struct ConnectedServerView: View {
                     if !fullScreenIntercom { mobileSections(tiled: false) }
                     // A hidden searchable list still installs its navigation bar search field.
                     // The room viewport restores the list anchor when returning to Rooms.
-                    if auxiliaryVisible {
-                        mobileAuxiliaryPage
-                    } else {
-                        sidebar()
-                            .searchable(text: $roomQuery, isPresented: $findingRoom,
-                                        placement: .navigationBarDrawer(displayMode: .automatic),
-                                        prompt: "Find rooms or members")
+                    Group {
+                        if auxiliaryVisible {
+                            mobileAuxiliaryPage
+                        } else {
+                            sidebar()
+                                .searchable(text: $roomQuery, isPresented: $findingRoom,
+                                            placement: .navigationBarDrawer(displayMode: .automatic),
+                                            prompt: "Find rooms or members")
+                        }
+                    }
+                    .overlay(alignment: .top) {
+                        if compactColumn == .sidebar && !fullScreenIntercom, let inbox = pendingPokes {
+                            PokeOverlay(inbox: inbox, wide: false)
+                        }
                     }
                 }
             }
@@ -219,7 +227,7 @@ struct ConnectedServerView: View {
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
                                        navigationTitle: tiled ? String(localized: "Rooms") : model.server)
         .mobileAxisToolbar { vertical in
-            if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth) }
+            if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth, column: .sidebar) }
         }
         .toolbar(fullScreenIntercom ? .hidden : .automatic, for: .navigationBar)
     }
@@ -229,13 +237,20 @@ struct ConnectedServerView: View {
         let title = auxiliaryVisible ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
             if !fullScreenIntercom && (tiled || auxiliaryVisible) { mobileSections(tiled: tiled) }
-            if auxiliaryVisible {
-                HStack(spacing: 0) {
-                    mobileAuxiliaryPage
-                    if tiled && showsInspector && detailsVisible && selection != nil { detailInspector }
+            Group {
+                if auxiliaryVisible {
+                    HStack(spacing: 0) {
+                        mobileAuxiliaryPage
+                        if tiled && showsInspector && detailsVisible && selection != nil { detailInspector }
+                    }
+                } else {
+                    roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
-                roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .overlay(alignment: tiled ? .topTrailing : .top) {
+                if (tiled || compactColumn == .detail) && !fullScreenIntercom, let inbox = pendingPokes {
+                    PokeOverlay(inbox: inbox, wide: tiled)
+                }
             }
         }
         .onGeometryChange(for: Bool.self, of: { $0.size.width >= 720 }) { detailFitsAlongside = $0 }
@@ -252,6 +267,7 @@ struct ConnectedServerView: View {
                         ToolbarItem(placement: .topBarTrailing) { mobileDetailRoomActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
                         GlobalAwayButton(tabs: mobileTabs)
                         NewConnectionToolbarButton(tabs: mobileTabs)
                         Menu { moreActions() } label: {
@@ -259,7 +275,7 @@ struct ConnectedServerView: View {
                         }
                     }
                 } else {
-                    mobileActions(vertical: vertical, availableWidth: availableWidth)
+                    mobileActions(vertical: vertical, availableWidth: availableWidth, column: .detail)
                 }
             }
         }
@@ -494,6 +510,11 @@ struct ConnectedServerView: View {
         roomDeletionError = error
     }
 
+    private var pendingPokes: PokeInbox? {
+        guard isSelectedConnection, !pokeInbox.items.isEmpty else { return nil }
+        return pokeInbox
+    }
+
     private var connectionLayout: some View {
         GeometryReader { geometry in
             let narrow = geometry.size.width < 600
@@ -501,10 +522,6 @@ struct ConnectedServerView: View {
             let layout = MobileConnectionLayout(width: geometry.size.width, horizontal: widthClass, vertical: heightClass)
             #endif
             VStack(spacing: 0) {
-                if tabSelected, let poke = model.pendingPokes.first {
-                    ClientPokeBanner(poke: poke, dismiss: model.dismissPoke)
-                    Divider()
-                }
                 #if os(iOS)
                 serverSplit(layout: layout)
                 voiceFooter(compact: narrow, shown: !fullScreenIntercom)
@@ -513,6 +530,11 @@ struct ConnectedServerView: View {
                 voiceFooter(compact: narrow)
                 #endif
             }
+            #if os(macOS)
+            .overlay(alignment: .topTrailing) {
+                if let inbox = pendingPokes { PokeOverlay(inbox: inbox, wide: true) }
+            }
+            #endif
         }
     }
 
@@ -600,13 +622,11 @@ struct ConnectedServerView: View {
     private var connectionLifecycle: some View {
         connectionLayout
         .onChange(of: model.chatAccount) { chatSelection = nil }
-        #if os(iOS)
         .onChange(of: model.pendingChatNavigation, initial: true) { _, target in
             guard let target else { return }
             model.pendingChatNavigation = nil
             showChat(target)
         }
-        #endif
         .onChange(of: location, initial: true) { old, new in
             updateLocation(new, followingReconnect: old.retrying)
         }
@@ -1789,11 +1809,13 @@ struct ConnectedServerView: View {
         else { .topBarTrailing }
     }
 
-    @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat) -> some ToolbarContent {
+    @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat, column: NavigationSplitViewColumn) -> some ToolbarContent {
+        let inbox = column == compactColumn ? pendingPokes : nil
         if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
-            let showsRoomActions = availableWidth >= phoneToolbarMinimumWidth
+            let showsRoomActions = availableWidth >= phoneToolbarMinimumWidth + (inbox == nil ? 0 : 44)
             ToolbarItem(placement: phoneActionsPlacement) {
                 HStack(spacing: 0) {
+                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                     if showsRoomActions {
                         Menu { roomTreeActions } label: {
                             Image(systemName: "list.bullet").frame(width: 44, height: 44)
@@ -1814,7 +1836,8 @@ struct ConnectedServerView: View {
             }
         } else if #available(iOS 27.0, *) {
             if let mobileTabs {
-                ToolbarItem(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
+                ToolbarItemGroup(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
+                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                     GlobalAwayButton(tabs: mobileTabs)
                 }
             }
@@ -1827,6 +1850,7 @@ struct ConnectedServerView: View {
             ToolbarOverflowMenu { moreActions() }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
+                if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                 if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
                 mobileDetailRoomActions
                 Menu {
@@ -1851,6 +1875,7 @@ struct ConnectedServerView: View {
                 }
             }
             .labelStyle(.iconOnly)
+            if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
             if let tabs {
                 GlobalAwayButton(tabs: tabs)
                 NewConnectionToolbarButton(tabs: tabs)
@@ -2324,12 +2349,15 @@ struct ConnectedServerView: View {
         model.currentRoom?.memberDetails.first(where: \.isSelf)
     }
 
-    private var isSelectedConnection: Bool {
+    private var serverTabs: ServerTabs? {
         #if os(macOS)
-        let serverTabs = tabs
+        tabs
         #else
-        let serverTabs = mobileTabs
+        mobileTabs
         #endif
+    }
+
+    private var isSelectedConnection: Bool {
         return tabSelected && (serverTabs == nil || serverTabs?.selected.model === model)
     }
 

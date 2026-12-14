@@ -1,6 +1,7 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+import UserNotifications
 #endif
 
 @main
@@ -99,12 +100,20 @@ enum TerminationDisconnects {
 
 #if os(macOS)
 @MainActor
-private final class MacApplicationDelegate: NSObject, NSApplicationDelegate {
+private final class MacApplicationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var tabs: ServerTabs?
     private var waitingForConnections = false
     private var menuUpdateScheduled = false
 
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let value = response.notification.request.content.userInfo[ClientNotifications.pokeKey] as? String,
+              let id = UUID(uuidString: value) else { return }
+        await MainActor.run { tabs?.pokeInbox.present(id) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
         for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(menuItemsChanged(_:)),
                                                    name: name, object: nil)

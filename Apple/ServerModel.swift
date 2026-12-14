@@ -95,7 +95,7 @@ final class ServerModel: ObservableObject {
     @Published private(set) var chat = ChatState()
     @Published private(set) var chatSending: ChatConversation?
     @Published private(set) var chatErrors: [ChatConversation: String] = [:]
-    @Published private(set) var pendingPokes: [ClientPoke] = []
+    weak var pokeInbox: PokeInbox?
     @Published private(set) var hostMessagePrompt: HostMessagePrompt?
     private let chatHistory = ChatHistoryStore.shared
     private let contacts = LocalContacts.shared
@@ -127,6 +127,7 @@ final class ServerModel: ObservableObject {
     private(set) var generation: UInt64 = 0
     let audio = VoiceAudio()
     private let cues = RoomSounds()
+    private var lastPokeCue: ContinuousClock.Instant?
     private let roomTreeDefaults: UserDefaults
     private static let roomExpansionKeyPrefix = "roomTreeExpansion.v1."
     var fileSession: Session? { session }
@@ -170,11 +171,7 @@ final class ServerModel: ObservableObject {
             let blockedUIDs = LocalContacts.blockedUIDs(in: entries)
             self.session?.setBlockedSenders(uids: blockedUIDs)
             self.session?.audio().setBlockedSpeakerUids(uids: blockedUIDs)
-            let allowed = self.pendingPokes.filter { poke in
-                guard let uid = poke.senderUid else { return true }
-                return entries[uid]?.kind != .blocked
-            }
-            if allowed.count != self.pendingPokes.count { self.pendingPokes = allowed }
+            self.pokeInbox?.removeBlocked(Set(blockedUIDs))
         }
     }
 
@@ -205,9 +202,7 @@ final class ServerModel: ObservableObject {
 
     private var diagnosticConnection: Int?
     private(set) var notificationConnectionID = UUID()
-    #if os(iOS)
     @Published var pendingChatNavigation: ChatConversation?
-    #endif
     private(set) var submittedNickname = ""
     private(set) var submittedIdentityUID: String?
 
@@ -353,9 +348,10 @@ final class ServerModel: ObservableObject {
     func applySnapshot(_ update: Snapshot, previous: Snapshot?) {
         if update.audioGeneration != generation || (update.reconnecting && !reconnecting) {
             resetPresenceRequest()
+            pokeInbox?.remove(connectionID: notificationConnectionID)
+            pendingChatNavigation = nil
         }
         if update.audioGeneration != generation || update.reconnecting {
-            if !pendingPokes.isEmpty { pendingPokes = [] }
             hostMessagePrompt = nil
         }
         generation = update.audioGeneration
@@ -375,6 +371,9 @@ final class ServerModel: ObservableObject {
             currentRoomID = update.currentRoom
             if update.rooms != previous?.rooms {
                 rooms = RoomNode.tree(update.rooms)
+            }
+            if update.rooms != previous?.rooms || update.server != previous?.server || update.currentRoom != previous?.currentRoom {
+                pokeInbox?.refresh()
             }
         }
         refreshTransmission()
@@ -683,15 +682,40 @@ final class ServerModel: ObservableObject {
         }
     }
 
-    private func receivePokes(_ pokes: [ClientPoke]) {
+    func receivePokes(_ pokes: [ClientPoke]) {
         let visible = pokes.filter { !contacts.isBlocked($0.senderUid) }
         guard !visible.isEmpty else { return }
-        pendingPokes = Array((pendingPokes + visible).suffix(20))
-        ClientNotifications.post(.poke, connectionID: notificationConnectionID)
+        let foreground = ClientNotifications.applicationIsActive
+        guard let id = pokeInbox?.receive(visible, from: self, foreground: foreground) else { return }
+        if foreground {
+            let now = ContinuousClock.now
+            if lastPokeCue.map({ $0.duration(to: now) >= .seconds(2) }) ?? true {
+                lastPokeCue = now
+                play(.poke)
+            }
+        } else {
+            ClientNotifications.post(.poke, connectionID: notificationConnectionID, pokeID: id)
+        }
     }
 
-    func dismissPoke() {
-        if !pendingPokes.isEmpty { pendingPokes.removeFirst() }
+    // A poke carries a UID, but no client ID. Do not guess between simultaneous logins.
+    func pokeRecipients(for senders: Set<String>) -> [String: RoomMember] {
+        guard !reconnecting, chatAccount != nil, !senders.isEmpty else { return [:] }
+        var recipients: [String: RoomMember] = [:]
+        var ambiguous: Set<String> = []
+        func collect(_ nodes: [RoomNode]) {
+            for node in nodes {
+                for member in node.room.memberDetails where !member.isSelf {
+                    guard let uid = member.uid, !uid.isEmpty, uid != identityUID,
+                          senders.contains(uid), !contacts.isBlocked(uid) else { continue }
+                    if recipients.updateValue(member, forKey: uid) != nil { ambiguous.insert(uid) }
+                }
+                if let children = node.children { collect(children) }
+            }
+        }
+        collect(rooms)
+        for uid in ambiguous { recipients[uid] = nil }
+        return recipients
     }
 
     func acknowledgeHostMessage(_ prompt: HostMessagePrompt, ignore: Bool) {
@@ -719,7 +743,9 @@ final class ServerModel: ObservableObject {
         chat = ChatState()
         chatSending = nil
         chatErrors = [:]
-        pendingPokes = []
+        pokeInbox?.remove(connectionID: notificationConnectionID)
+        lastPokeCue = nil
+        pendingChatNavigation = nil
         hostMessagePrompt = nil
         pendingInvitePrivilegeKey = nil
         invitePrivilegeKeyResult = nil

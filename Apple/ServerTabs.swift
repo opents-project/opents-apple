@@ -29,6 +29,7 @@ final class ServerTabs: ObservableObject {
     @Published var connectionError: String?
     @Published var invalidInvite = false
     @Published private(set) var manualAwayReason: String?
+    let pokeInbox = PokeInbox()
     private var pendingInvite: ServerInvite?
     private var attemptObserver: AnyCancellable?
     private var observers: [Tab.ID: Set<AnyCancellable>] = [:]
@@ -58,6 +59,7 @@ final class ServerTabs: ObservableObject {
         let tab = Tab(model: ServerModel())
         entries = [tab]
         selected = tab
+        pokeInbox.tabs = self
         observe(tab)
     }
 
@@ -104,6 +106,7 @@ final class ServerTabs: ObservableObject {
         tab.model.disconnect()
         observers[tab.id] = nil
         entries.remove(at: index)
+        pokeInbox.refresh()
     }
 
     func requestConnection() {
@@ -174,6 +177,7 @@ final class ServerTabs: ObservableObject {
         connection = draft
         stopConnectionAttempt()
         let model = ServerModel()
+        model.pokeInbox = pokeInbox
         model.setTabSelected(false)
         model.setManualAwayReason(manualAwayReason)
         model.address = draft.address
@@ -201,6 +205,7 @@ final class ServerTabs: ObservableObject {
         if let sourceID, let source = entries.first(where: { $0.id == sourceID }) { close(source) }
         inactiveTabs.forEach { observers[$0.id] = nil }
         entries.removeAll { !$0.model.active }
+        pokeInbox.refresh()
         connectionAttempt = nil
         attemptObserver = nil
         connection = nil
@@ -295,6 +300,7 @@ final class ServerTabs: ObservableObject {
     }
 
     private func observe(_ tab: Tab) {
+        tab.model.pokeInbox = pokeInbox
         let updates = tab.model.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }

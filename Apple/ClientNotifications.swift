@@ -53,11 +53,28 @@ enum ClientNotificationKind: String, CaseIterable {
 
 @MainActor
 enum ClientNotifications {
-    static func post(_ kind: ClientNotificationKind, connectionID: UUID, chat: ChatConversation? = nil) {
+    nonisolated static let pokeKey = "opents.poke"
+
+    private static var postedPokes: Set<UUID> = []
+
+    static func withdrawPokes(_ ids: [UUID]) {
+        let identifiers = ids.filter { postedPokes.remove($0) != nil }.map(\.uuidString)
+        guard !identifiers.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    static func post(_ kind: ClientNotificationKind, connectionID: UUID, chat: ChatConversation? = nil,
+                     pokeID: UUID? = nil) {
         // The app already shows incoming events when it is active.
         guard kind.isEnabled(in: .standard), !applicationIsActive else { return }
 
         let content = UNMutableNotificationContent()
+        if let pokeID {
+            postedPokes.insert(pokeID)
+            content.userInfo[pokeKey] = pokeID.uuidString
+        }
         content.title = kind.title
         content.body = String(localized: "Open OpenTS to view the event.")
         content.threadIdentifier = connectionID.uuidString + "." + kind.rawValue
@@ -66,11 +83,11 @@ enum ClientNotifications {
             content.userInfo[MobileChatNotification.payloadKey] = target
         }
         #endif
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: (pokeID ?? UUID()).uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
-    private static var applicationIsActive: Bool {
+    static var applicationIsActive: Bool {
         #if os(macOS)
         NSApplication.shared.isActive
         #elseif os(iOS)
@@ -104,8 +121,13 @@ final class MobileNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let payload = response.notification.request.content.userInfo[MobileChatNotification.payloadKey] as? Data,
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let info = response.notification.request.content.userInfo
+        if let value = info[ClientNotifications.pokeKey] as? String, let id = UUID(uuidString: value) {
+            await MainActor.run { tabs?.pokeInbox.present(id) }
+            return
+        }
+        guard let payload = info[MobileChatNotification.payloadKey] as? Data,
               let target = try? JSONDecoder().decode(MobileChatNotification.self, from: payload) else { return }
         await MainActor.run { openedChat = target }
     }
