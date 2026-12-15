@@ -586,9 +586,14 @@ private struct TalkGroupPanelContent: View {
         guard let held, id == nil || held.id == id else { return }
         self.held = nil
         held.opening.forEach { $0.cancel() }
-        held.source.endTalkGroup(held.token)
+        let failed = held.source.endTalkGroup(held.token)
         held.models.forEach { $0.endIntercomReturn(held.token) }
-        if held.didSignalStart { held.source.signalIntercom(.end) }
+        if failed && SoundEvent.intercomFailed.isEnabled() {
+            if held.didSignalStart { IntercomCue.end.playHaptic() }
+            held.source.signalSound(.intercomFailed)
+        } else if held.didSignalStart {
+            held.source.signalIntercom(.end)
+        }
     }
 
 }

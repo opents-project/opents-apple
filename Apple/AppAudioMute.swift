@@ -48,5 +48,11 @@ final class AppAudioMute: ObservableObject {
         state = next
         preferences.set(value, forKey: key)
         updates.send(next)
+        // Emit once after every connection has applied the global change.
+        guard self === Self.shared else { return }
+        let event: SoundEvent = key == Self.outputKey
+            ? (value ? .speakerMuted : .speakerUnmuted)
+            : (value ? .micMuted : .micUnmuted)
+        SoundPackLibrary.shared.play(event, outputDeviceUID: nil)
     }
 }

@@ -65,6 +65,7 @@ private final class ReceiveProbe: Voice, @unchecked Sendable {
     var hasInput = false
     var micMuted = false
     var pulls = 0
+    override func setIntercomReceiveTone(pcm24k: Data, volume: Float) {}
     override func setIntercomReceiveToneEnabled(enabled: Bool) {}
     override func setDevices(microphone: Bool, output: Bool, micMuted: Bool, outputMuted: Bool) {
         receiving = output && !outputMuted

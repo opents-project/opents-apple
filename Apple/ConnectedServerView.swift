@@ -2596,9 +2596,14 @@ struct ConnectedServerView: View {
             guard isCurrentTalkPowerTarget(target), !model.joining, let room = model.currentRoom,
                   let member = room.memberDetails.first(where: { $0.clientId == key.recipient.clientID }),
                   prioritySpeakerPermissionKey(for: member, in: room) == key else { return .interrupted }
-            guard allowed else { return .permissionDenied(permission: nil) }
+            guard allowed else {
+                model.audio.signalSound(.permissionDenied)
+                return .permissionDenied(permission: nil)
+            }
         }
-        return await target.session.changeTalkPower(change: change, room: target.room, generation: target.generation)
+        let failure = await target.session.changeTalkPower(change: change, room: target.room, generation: target.generation)
+        if isCurrentTalkPowerTarget(target), case .permissionDenied? = failure { model.audio.signalSound(.permissionDenied) }
+        return failure
     }
 
     private func isCurrentFileTarget(_ target: RoomFileTarget) -> Bool {

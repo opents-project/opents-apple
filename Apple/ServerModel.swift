@@ -250,7 +250,7 @@ final class ServerModel: ObservableObject {
                 if let failure = update.error {
                     ClientDiagnostics.shared.record(.connectionFailed, connection: diagnostic)
                     self?.diagnosticConnection = nil
-                    self?.disconnect()
+                    self?.disconnect(sound: change?.selfMovement == SoundEvent.kicked.rawValue ? .kicked : .lost)
                     let hostDisconnect = "The server ended the connection with a host message."
                     if failure == hostDisconnect || failure.hasPrefix(hostDisconnect + "\n") {
                         self?.error = String(localized: "The server ended the connection with a host message.")
@@ -272,12 +272,13 @@ final class ServerModel: ObservableObject {
                             ClientDiagnostics.shared.record(.reconnecting, connection: diagnostic)
                             if let self, let previous, !previous.server.isEmpty {
                                 ClientNotifications.post(.connectionInterrupted, connectionID: self.notificationConnectionID)
+                                self.audio.signalSound(.lost)
                             }
-                            self?.play(.disconnected)
                             self?.audio.disconnect(preservingPreferences: true)
                         }
                     } else if !update.server.isEmpty {
-                        if previous?.server.isEmpty != false || previous?.audioGeneration != update.audioGeneration {
+                        let newSession = previous?.server.isEmpty != false || previous?.audioGeneration != update.audioGeneration
+                        if newSession {
                             let reconnected = previous?.reconnecting == true || previous?.server.isEmpty == false
                             ClientDiagnostics.shared.record(reconnected ? .reconnected : .connected, connection: diagnostic)
                             if let self {
@@ -285,12 +286,22 @@ final class ServerModel: ObservableObject {
                                 voice.setFilteredTalkSenders(uids: Array(self.talkHistory.mutedLiveSenders.keys))
                                 voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
                                 self.audio.connect(voice, serverKey: update.serverKey ?? "address:\(destination)")
+                                self.audio.signalSound(reconnected ? .reconnected : .connected)
                             }
                             UserDefaults.standard.set(destination, forKey: "lastServer")
                             UserDefaults.standard.set(initialNickname, forKey: "lastNickname")
                         }
                         self?.refreshTransmission()
-                        for cue in RoomSound.changes(from: previous, to: update) { self?.play(cue) }
+                        if !newSession {
+                            for cue in RoomSound.changes(from: previous, to: update) {
+                                if cue == .roomChanged, let reason = change?.selfMovement,
+                                   let event = SoundEvent(rawValue: reason), event == .moved || event == .kicked {
+                                    self?.audio.signalSound(event)
+                                } else {
+                                    self?.play(cue)
+                                }
+                            }
+                        }
                     }
                     previous = update
                 }
@@ -523,6 +534,7 @@ final class ServerModel: ObservableObject {
             guard self.session === session else { return }
             changingSubscription = false
             guard generation == expected, !reconnecting, tabSelected else { return }
+            if case .permissionDenied? = failure { audio.signalSound(.permissionDenied) }
             subscriptionError = failure?.userMessage
         }
     }
@@ -538,6 +550,9 @@ final class ServerModel: ObservableObject {
             guard self.session === session else { return }
             joining = false
             refreshTransmission()
+            if generation == expectedGeneration, !reconnecting, case .permissionDenied? = failure {
+                audio.signalSound(.permissionDenied)
+            }
             joinError = failure?.userMessage
             if failure == nil, generation == expectedGeneration, !reconnecting { onJoined?() }
         }
@@ -583,7 +598,15 @@ final class ServerModel: ObservableObject {
             chatHistory.update(account) { $0.receive(lines, reading: reading, names: names) }
             if current && notify {
                 for (kind, chat) in ClientNotificationKind.incomingChatTargets(in: lines, isBlocked: contacts.isBlocked) {
-                    ClientNotifications.post(kind, connectionID: notificationConnectionID, chat: chat)
+                    if ClientNotifications.applicationIsActive {
+                        switch chat {
+                        case .direct: audio.signalSound(.privateMessage)
+                        case .room: audio.signalSound(.roomMessage)
+                        case .server: audio.signalSound(.serverMessage)
+                        }
+                    } else {
+                        ClientNotifications.post(kind, connectionID: notificationConnectionID, chat: chat)
+                    }
                 }
             }
         }
@@ -730,6 +753,10 @@ final class ServerModel: ObservableObject {
     }
 
     func disconnect() {
+        disconnect(sound: .disconnected)
+    }
+
+    private func disconnect(sound: SoundEvent) {
         resetPresenceRequest()
         if let diagnosticConnection {
             ClientDiagnostics.shared.record(.disconnected, connection: diagnosticConnection)
@@ -757,7 +784,7 @@ final class ServerModel: ObservableObject {
         updateWindowTitle("OpenTS")
         roomGroups = []
         #endif
-        if !server.isEmpty && !reconnecting { play(.disconnected) }
+        if !server.isEmpty && !reconnecting { audio.signalSound(sound) }
         audio.disconnect()
         joining = false
         joinError = nil

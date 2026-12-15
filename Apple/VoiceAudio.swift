@@ -34,7 +34,6 @@ final class VoiceAudio: ObservableObject {
 
     @Published private(set) var voice: Voice?
     private var intercomSoundObservation: AnyCancellable?
-    private var intercomReceiveToneEnabled = IntercomCue.soundEnabled
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var playbackPump: VoicePlaybackPump?
@@ -92,8 +91,7 @@ final class VoiceAudio: ObservableObject {
         self.appMute = appMute
         lastAppMute = appMute.state
         appMuteObservation = appMute.changes.sink { [weak self] state in self?.applyAppMute(state) }
-        intercomSoundObservation = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: DispatchQueue.main)
+        intercomSoundObservation = NotificationCenter.default.publisher(for: RoomSounds.receiveToneChanged)
             .sink { [weak self] _ in self?.refreshIntercomReceiveTone() }
     }
 
@@ -102,10 +100,9 @@ final class VoiceAudio: ObservableObject {
         self.serverKey = serverKey
         threshold = UserDefaults.standard.object(forKey: "voiceActivationThreshold.v1." + serverKey) as? Double ?? -40
         applyCaptureMode(.saved(for: serverKey))
-        intercomReceiveToneEnabled = IntercomCue.soundEnabled
-        voice.setIntercomReceiveToneEnabled(enabled: intercomReceiveToneEnabled)
         if intercomOnly { voice.setRoomCaptureSuppressed(suppressed: true) }
         self.voice = voice
+        refreshIntercomReceiveTone()
         publishDeviceState()
         #if os(iOS)
         activateConnectionAudio()
@@ -116,10 +113,13 @@ final class VoiceAudio: ObservableObject {
     }
 
     private func refreshIntercomReceiveTone() {
-        let enabled = IntercomCue.soundEnabled
-        guard enabled != intercomReceiveToneEnabled else { return }
-        intercomReceiveToneEnabled = enabled
-        voice?.setIntercomReceiveToneEnabled(enabled: enabled)
+        guard let voice else { return }
+        let enabled = IntercomCue.soundEnabled && SoundPackLibrary.shared.volume > 0
+        if enabled {
+            let clip = intercomSounds.receiveTone()
+            voice.setIntercomReceiveTone(pcm24k: clip.pcm, volume: clip.volume)
+        }
+        voice.setIntercomReceiveToneEnabled(enabled: enabled)
     }
 
     func setThreshold(_ value: Double) {
@@ -356,6 +356,15 @@ final class VoiceAudio: ObservableObject {
 
     private let intercomSounds = RoomSounds()
 
+    func signalSound(_ event: SoundEvent) {
+        guard outputEnabledForTab else { return }
+        #if os(macOS)
+        intercomSounds.playEvent(event.rawValue, outputDeviceUID: devices.actual[.output]?.uid)
+        #else
+        intercomSounds.playEvent(event.rawValue)
+        #endif
+    }
+
     func signalIntercom(_ cue: IntercomCue) {
         #if os(macOS)
         intercomSounds.playIntercom(cue, audible: output, outputDeviceUID: devices.actual[.output]?.uid)
@@ -388,13 +397,16 @@ final class VoiceAudio: ObservableObject {
         return captureRoute.addGroupRoute(route)
     }
 
-    func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) {
-        guard let activeTalkGroup, id == nil || id == activeTalkGroup else { return }
-        captureRoute?.setGroup(nil)
+    /// A hold can span many history segments. Report failures once, after capture stops.
+    @discardableResult
+    func endTalkGroup(_ id: UUID? = nil, resume: Bool = true) -> Bool {
+        guard let activeTalkGroup, id == nil || id == activeTalkGroup else { return false }
+        let failed = captureRoute?.setGroup(nil) ?? false
         talkGroupSource?.setRoomCaptureSuppressed(suppressed: intercomOnly)
         talkGroupSource = nil
         self.activeTalkGroup = nil
         if resume { updateTransmission() }
+        return failed
     }
     #if os(macOS)
     var hasInputRoute: Bool { installedTap }
@@ -633,6 +645,7 @@ final class VoiceAudio: ObservableObject {
             defer { self?.recordingStarting = false }
             if let failure {
                 if let self, revision == recordingRevision {
+                    if case .permissionDenied = failure { signalSound(.permissionDenied) }
                     recordingError = Self.recordingStatusMessage(failure)
                 }
                 if case .notConfirmed = failure { _ = await Self.clearRecordingStatus(session, generation: generation) }
@@ -1204,6 +1217,7 @@ private final class TalkGroupCapture: @unchecked Sendable {
     private var segmentID: UInt64 = 1
     private var pending: PendingSegment?
     private var recordedNoActiveRoutes = false
+    private(set) var hadDeliveryFailure = false
 
     init(targets: [TalkTargetSnapshot], archive: (@Sendable (Data, TalkDelivery, Date) -> Void)?) {
         self.targets = targets
@@ -1280,6 +1294,7 @@ private final class TalkGroupCapture: @unchecked Sendable {
         }
         let delivery = TalkDelivery(resolved)
         guard !delivery.sent.isEmpty || !delivery.failed.isEmpty else { return }
+        if !delivery.failed.isEmpty { hadDeliveryFailure = true }
         archive?(delivery.sent.isEmpty ? Data() : pending.pcm, delivery, pending.start)
     }
 }
@@ -1299,10 +1314,13 @@ private final class VoiceCaptureRoute: @unchecked Sendable {
         target = Target(voice: voice, gate: gate, recordingFeed: recordingFeed)
     }
 
-    func setGroup(_ replacement: TalkGroupCapture?) {
+    @discardableResult
+    func setGroup(_ replacement: TalkGroupCapture?) -> Bool {
         lock.withLock {
             group?.stop()
+            let failed = group?.hadDeliveryFailure ?? false
             group = replacement
+            return failed
         }
     }
 

@@ -83,6 +83,7 @@ struct AvatarControls: View {
                 if let error = result.error {
                     failure = NSLocalizedString(error, comment: "Avatar transfer error")
                 } else if let error = await session.setAvatarRevision(revision: revision, generation: generation) {
+                    if case .permissionDenied = error { SoundPackLibrary.shared.play(.permissionDenied, outputDeviceUID: nil) }
                     failure = error.avatarMessage
                 }
             } catch {

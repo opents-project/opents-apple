@@ -132,6 +132,7 @@ private struct LiveServerLogView: View {
             case .page(let lines, let olderCursor):
                 log.complete(request, with: .page(.live(lines, olderCursor: olderCursor, following: log.entries)))
             case .permissionDenied(let permission):
+                SoundPackLibrary.shared.play(.permissionDenied, outputDeviceUID: nil)
                 log.complete(request, with: .denied(permission: permission))
             case .failed(let message):
                 log.complete(request, with: .failed(message: message))

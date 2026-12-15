@@ -199,6 +199,7 @@ struct OfflineMessagesView: View {
         // Keep a successful receipt even if reconnecting already closed the composer.
         if case .send = action, case .confirmed = response { return response }
         guard isCurrent(), !Task.isCancelled else { return .failed(message: "Connection interrupted") }
+        if case .permissionDenied = response { SoundPackLibrary.shared.play(.permissionDenied, outputDeviceUID: nil) }
         return response
     }
 }
