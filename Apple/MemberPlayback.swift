@@ -223,6 +223,7 @@ struct MemberPlaybackList: View {
 }
 
 private struct MemberRow: View {
+    @Environment(\.scenePhase) private var phase
     let member: RoomMember
     @ObservedObject var audio: VoiceAudio
     let contact: LocalContactKind?
@@ -361,7 +362,7 @@ private struct MemberRow: View {
     var body: some View {
         HStack(spacing: 6) {
             Button(action: select) {
-                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                TimelineView(DisplayRefreshSchedule(interval: 0.25, paused: phase == .background || voice == nil)) { _ in
                     nameAndStatus.frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
@@ -633,11 +634,12 @@ struct ServerMemberDetails<Actions: View>: View {
 }
 
 private struct MemberOnlineDuration: View {
+    @Environment(\.scenePhase) private var phase
     let seconds: UInt64
     @State private var receivedAt = ContinuousClock.now
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        TimelineView(DisplayRefreshSchedule(interval: 1, paused: phase == .background)) { _ in
             let duration = Duration.seconds(seconds) + receivedAt.duration(to: .now)
             Text(duration, format: .units(allowed: [.days, .hours, .minutes, .seconds]))
                 .monospacedDigit()
@@ -647,6 +649,7 @@ private struct MemberOnlineDuration: View {
 }
 
 private struct MemberConnectionQuality: View {
+    @Environment(\.scenePhase) private var phase
     let member: RoomMember
     let voice: Voice?
     @State private var showingDetails = false
@@ -671,7 +674,7 @@ private struct MemberConnectionQuality: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        TimelineView(DisplayRefreshSchedule(interval: 1, paused: phase == .background || voice == nil)) { _ in
             let quality = member.connectionQuality(using: voice)
             Button { showingDetails = true } label: {
                 #if os(macOS)
@@ -716,13 +719,14 @@ private struct MemberConnectionQuality: View {
 }
 
 private struct MemberQualityFields: View {
+    @Environment(\.scenePhase) private var phase
     let member: RoomMember
     let voice: Voice?
 
     private var owner: String { member.isSelf ? String(localized: "This client") : member.name }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        TimelineView(DisplayRefreshSchedule(interval: 1, paused: phase == .background || voice == nil)) { _ in
             let quality = member.connectionQuality(using: voice)
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Connection owner", value: owner)

@@ -132,6 +132,18 @@ struct AppAudioMuteActions: View {
     }
 }
 
+// Keep the current view hierarchy and control state when its periodic updates pause.
+struct DisplayRefreshSchedule: TimelineSchedule {
+    let interval: TimeInterval
+    let paused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> some Sequence<Date> {
+        PeriodicTimelineSchedule(from: startDate, by: interval)
+            .entries(from: startDate, mode: mode)
+            .prefix(paused ? 1 : Int.max)
+    }
+}
+
 struct VoiceControls: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var audio: VoiceAudio
@@ -231,7 +243,7 @@ struct VoiceControls: View {
                        in: VoiceAudio.thresholdRange, step: 1)
                     .accessibilityLabel("Activation threshold")
                     .disabled(audio.calibrating)
-                TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                TimelineView(DisplayRefreshSchedule(interval: 0.1, paused: !shown || phase == .background)) { _ in
                     VoiceInputLevel(level: audio.reading.level, threshold: audio.threshold)
                 }
                 if audio.calibrating {
@@ -427,7 +439,8 @@ struct VoiceControls: View {
             .buttonStyle(.plain)
             .disabled(unavailable)
         } else if audio.voiceActivated {
-            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let paused = !shown || phase == .background || reason != nil || audio.activeTalkGroup != nil
+            TimelineView(DisplayRefreshSchedule(interval: 0.1, paused: paused)) { _ in
                 let transmitting = reason == nil && audio.activeTalkGroup == nil && audio.reading.active && audio.voice?.isLocallySpeaking() == true
                 talkLabel(transmitting ? "Talking…" : compactTalkStatus ?? "Voice activation")
             }
@@ -438,7 +451,7 @@ struct VoiceControls: View {
             #else
             let idleTalkLabel = compactTalkStatus ?? "Hold to Talk"
             #endif
-            TimelineView(.animation(minimumInterval: 0.15, paused: !audio.roomTalking)) { _ in
+            TimelineView(.animation(minimumInterval: 0.15, paused: !shown || phase == .background || !audio.roomTalking)) { _ in
                 let transmitting = audio.roomTalking && audio.voice?.isLocallySpeaking() == true
                 talkLabel(accessibleHolding ? "Stop transmitting" : transmitting ? "Talking…" :
                           audio.roomTalking ? "Ready to speak" : idleTalkLabel, expanding: true)
