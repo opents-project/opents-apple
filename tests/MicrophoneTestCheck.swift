@@ -137,7 +137,7 @@ enum MicrophoneTestCheck {
         feedRecorder.set(nil)
         feedRecorder.playback(Data())
         recorder.stopAcceptingAudio()
-        recorder.playback(Array(repeating: 1, count: 1920))
+        recorder.playback(Data())
         let recording = try! await recorder.finish()!
         let wav = try! AVAudioFile(forReading: recording.url)
         precondition(wav.length == 1920)
@@ -147,6 +147,30 @@ enum MicrophoneTestCheck {
         precondition(contents.frameLength == 1920)
         precondition(abs(contents.floatChannelData![0][0] - 0.5) < 0.001)
         precondition(contents.floatChannelData![1][960] == 0)
+
+        // Compare an entire queued recording to the previous float mix and
+        // PCM16 conversion, including non-finite samples and clipped peaks.
+        let mixed = try! VoiceRecording { _ in preconditionFailure("Unexpected recording stop") }
+        let pattern: [Float] = [0.25, -0.7, 1.5, -2, .nan, .infinity, -.infinity, 0]
+        var expected = VoiceWave.header(sampleCount: 12 * 1920, channels: 2)
+        for frame in 0..<12 {
+            let mic = (0..<(frame % 3 * 960)).map { Float($0 % 11 - 5) / 8 }
+            if !mic.isEmpty { mixed.capture(mic) }
+            let silent = frame.isMultiple(of: 2)
+            let stereo = (0..<1920).map { silent ? Float(0) : pattern[($0 + frame) % pattern.count] }
+            var raw = silent ? Data() : stereo.withUnsafeBytes { Data($0) }
+            mixed.playback(raw)
+            raw.resetBytes(in: 0..<raw.count)
+            let reference = stereo.indices.map { i -> Int16 in
+                var sample = stereo[i]
+                if !mic.isEmpty { sample += mic[mic.count == 960 ? i / 2 : i] }
+                return Int16((sample.isFinite ? min(1, max(-1, sample)) : 0) * 32_767).littleEndian
+            }
+            reference.withUnsafeBytes { expected.append(contentsOf: $0) }
+        }
+        let result = try! await mixed.finish()!
+        let actual = try! Data(contentsOf: result.url)
+        precondition(actual == expected, "Call recording PCM or clock changed")
 
         let late = source.event!
         test.stop()

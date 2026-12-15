@@ -19,10 +19,12 @@ enum VoiceWave {
         return data
     }
 
+    static func quantize(_ sample: Float) -> Int16 {
+        Int16((sample.isFinite ? min(1, max(-1, sample)) : 0) * 32_767).littleEndian
+    }
+
     static func pcm(_ samples: [Float]) -> Data {
-        samples.map { sample in
-            Int16((sample.isFinite ? min(1, max(-1, sample)) : 0) * 32_767).littleEndian
-        }.withUnsafeBytes { Data($0) }
+        samples.map(quantize).withUnsafeBytes { Data($0) }
     }
 
     private static func append<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
@@ -64,6 +66,8 @@ final class VoiceRecording: @unchecked Sendable {
     private let onStop: @Sendable (VoiceRecording) -> Void
     private var failure: Error?
     private var sampleCount: UInt32 = 0
+    // Owned by the serial writer. FileHandle finishes each write before reuse.
+    private var encoded = Data(count: 1920 * MemoryLayout<Int16>.stride)
 
     init(onStop: @escaping @Sendable (VoiceRecording) -> Void) throws {
         file = try VoiceRecordingFile()
@@ -81,8 +85,7 @@ final class VoiceRecording: @unchecked Sendable {
         }
     }
 
-    func playback(_ samples: [Float]) {
-        guard samples.count == 1920 else { return }
+    func playback(_ pcm: Data) {
         lock.withLock {
             guard accepting else { return }
             if queued == 64 {
@@ -96,26 +99,42 @@ final class VoiceRecording: @unchecked Sendable {
             let mic = microphoneFrames.isEmpty ? nil : microphoneFrames.removeFirst()
             queued += 1
             queue.async {
-                self.write(playback: samples, microphone: mic)
+                self.write(playback: pcm, microphone: mic)
                 self.lock.withLock { self.queued -= 1 }
             }
         }
     }
 
-    private func write(playback: [Float], microphone: [Float]?) {
+    private func write(playback: Data, microphone: [Float]?) {
         guard failure == nil else { return }
         // Stop before exceeding the RIFF size field.
         guard sampleCount <= (UInt32.max - 36) / 2 - 1920 else {
             halt()
             return
         }
-        var mix = playback
-        if let microphone {
-            for i in mix.indices { mix[i] += microphone[microphone.count == 960 ? i / 2 : i] }
+        // A silent remote frame still advances the clock and carries local
+        // speech. The queue captures both inputs by value, never a player slot.
+        let hasAudio = playback.count == 1920 * MemoryLayout<Float>.stride
+        if !hasAudio && microphone == nil {
+            encoded.resetBytes(in: 0..<encoded.count)
+        } else {
+            let divisor = microphone?.count == 960 ? 2 : 1
+            playback.withUnsafeBytes { source in
+                encoded.withUnsafeMutableBytes { destination in
+                    for i in 0..<1920 {
+                        var sample = hasAudio
+                            ? source.loadUnaligned(fromByteOffset: i * MemoryLayout<Float>.stride, as: Float.self)
+                            : 0
+                        if let microphone { sample += microphone[i / divisor] }
+                        destination.storeBytes(of: VoiceWave.quantize(sample),
+                                               toByteOffset: i * MemoryLayout<Int16>.stride, as: Int16.self)
+                    }
+                }
+            }
         }
         do {
-            try handle.write(contentsOf: VoiceWave.pcm(mix))
-            sampleCount += UInt32(mix.count)
+            try handle.write(contentsOf: encoded)
+            sampleCount += 1920
         } catch {
             failure = error
             halt()
@@ -159,19 +178,5 @@ final class VoiceRecordingFeed: @unchecked Sendable {
 
     func set(_ recording: VoiceRecording?) { lock.withLock { self.recording = recording } }
     func capture(_ samples: [Float]) { lock.withLock { recording }?.capture(samples) }
-
-    private static let silence = [Float](repeating: 0, count: 1920)
-
-    func playback(_ pcm: Data) {
-        guard let writer = lock.withLock({ recording }) else { return }
-        // Preserve the recording clock and any queued microphone audio even
-        // when the remote side is silent. Never borrow the player's storage.
-        guard pcm.count == 1920 * MemoryLayout<Float>.stride else {
-            writer.playback(Self.silence)
-            return
-        }
-        var samples = Self.silence
-        _ = samples.withUnsafeMutableBytes { pcm.copyBytes(to: $0) }
-        writer.playback(samples)
-    }
+    func playback(_ pcm: Data) { lock.withLock { recording }?.playback(pcm) }
 }
