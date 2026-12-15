@@ -83,8 +83,19 @@ struct SoundPackSettingsView: View {
             }
             VStack(alignment: .leading) {
                 LabeledContent("Sound volume", value: library.volume.formatted(.percent))
-                Slider(value: $library.volume, in: 0...1, step: 0.01)
-                    .accessibilityLabel("Sound volume")
+                Slider(value: Binding(
+                    get: { library.volume },
+                    set: {
+                        let volume = ($0 * 100).rounded() / 100
+                        if volume != library.volume { library.volume = volume }
+                    }
+                ), in: 0...1) {
+                    Text("Sound volume")
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Sound volume")
+                .accessibilityValue(Text(verbatim: library.volume.formatted(.percent)))
             }
             HStack {
                 Menu {
