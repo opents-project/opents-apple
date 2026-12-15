@@ -46,5 +46,25 @@
 	<string>$(OPENTS_SPARKLE_PUBLIC_KEY)</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.zip-archive</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>OpenTS Sound Pack</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.opents.soundpack</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>otspack</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

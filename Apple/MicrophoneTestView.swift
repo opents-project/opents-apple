@@ -11,7 +11,6 @@ struct MicrophoneTestView: View {
     private let settingsAudio: VoiceAudio?
     private let showsAudioSettings: Bool
     @ObservedObject private var playbackVolume = VoicePlaybackVolume.shared
-    @AppStorage(IntercomCue.soundPreference) private var intercomSounds = true
     @AppStorage(VoiceProcessingSettings.automaticGainKey) private var automaticGain = true
     @AppStorage(VoiceProcessingSettings.levelKey) private var duckingLevel = VoiceProcessingSettings.currentLevel
     @AppStorage(VoiceProcessingSettings.adaptiveKey) private var adaptiveDucking = false
@@ -239,7 +238,6 @@ struct MicrophoneTestView: View {
                     }
                     if showsAudioSettings {
                         playbackVolumeRow
-                        Toggle("Intercom tones", isOn: $intercomSounds)
                     }
                 }
                 #else
@@ -280,7 +278,6 @@ struct MicrophoneTestView: View {
                         }
                         if let settingsAudio { SpeakerOutputSetting(audio: settingsAudio) }
                         playbackVolumeRow
-                        Toggle("Intercom tones", isOn: $intercomSounds)
                     }
                 }
                 #endif

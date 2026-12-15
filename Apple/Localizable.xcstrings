@@ -1,6 +1,426 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Imported · %lld/%lld sounds": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入 · %lld/%lld 项音效"
+          }
+        }
+      }
+    },
+    "OpenTS Default": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenTS 默认"
+          }
+        }
+      }
+    },
+    "TS3 Classic": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TS3 经典"
+          }
+        }
+      }
+    },
+    "Radio": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手台"
+          }
+        }
+      }
+    },
+    "Minimal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "极简"
+          }
+        }
+      }
+    },
+    "Chinese Voice": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中文语音"
+          }
+        }
+      }
+    },
+    "Sounds": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音效"
+          }
+        }
+      }
+    },
+    "General": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
+          }
+        }
+      }
+    },
+    "Connections & Rooms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接与房间"
+          }
+        }
+      }
+    },
+    "Microphone & Speakers": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风与扬声器"
+          }
+        }
+      }
+    },
+    "Messages": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息"
+          }
+        }
+      }
+    },
+    "Server Events": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器事件"
+          }
+        }
+      }
+    },
+    "Sound Pack": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音效包"
+          }
+        }
+      }
+    },
+    "Missing sounds use OpenTS defaults.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺少的音效将使用 OpenTS 默认音效。"
+          }
+        }
+      }
+    },
+    "Sound volume": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音效音量"
+          }
+        }
+      }
+    },
+    "Import sound pack…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入音效包…"
+          }
+        }
+      }
+    },
+    "Import from TeamSpeak 3": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 TeamSpeak 3 导入"
+          }
+        }
+      }
+    },
+    "Export sound pack…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出音效包…"
+          }
+        }
+      }
+    },
+    "Delete sound pack…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除音效包…"
+          }
+        }
+      }
+    },
+    "Manage Sound Packs": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理音效包"
+          }
+        }
+      }
+    },
+    "Import an .otspack, .ts3_soundpack, ZIP archive or an unpacked sound pack folder.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持导入 .otspack、.ts3_soundpack、ZIP 压缩包或解压后的音效包文件夹。"
+          }
+        }
+      }
+    },
+    "Couldn’t play this sound.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法播放此音效。"
+          }
+        }
+      }
+    },
+    "Couldn’t import the sound pack. Select a single pack up to 32 MB with supported WAV clips up to 10 seconds each.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法导入。请选择单个不超过 32 MB 的音效包，每段 WAV 音频最长 10 秒。"
+          }
+        }
+      }
+    },
+    "Couldn’t export this sound pack.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法导出此音效包。"
+          }
+        }
+      }
+    },
+    "Default (Female)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认女声"
+          }
+        }
+      }
+    },
+    "Default (Male)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认男声"
+          }
+        }
+      }
+    },
+    "Preview sound": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "试听"
+          }
+        }
+      }
+    },
+    "Connection lost": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接中断"
+          }
+        }
+      }
+    },
+    "Reconnected to server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新连接到服务器"
+          }
+        }
+      }
+    },
+    "Microphone muted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭麦克风"
+          }
+        }
+      }
+    },
+    "Microphone unmuted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启麦克风"
+          }
+        }
+      }
+    },
+    "Speakers muted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音扬声器"
+          }
+        }
+      }
+    },
+    "Speakers unmuted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消扬声器静音"
+          }
+        }
+      }
+    },
+    "Private message received": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到私聊消息"
+          }
+        }
+      }
+    },
+    "Room message received": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到房间消息"
+          }
+        }
+      }
+    },
+    "Server message received": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到服务器消息"
+          }
+        }
+      }
+    },
+    "Transmission started": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始发送"
+          }
+        }
+      }
+    },
+    "Transmission ended": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束发送"
+          }
+        }
+      }
+    },
+    "Reception ended": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收结束"
+          }
+        }
+      }
+    },
+    "Transmission failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送失败"
+          }
+        }
+      }
+    },
+    "Moved to another room": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被移动到其他房间"
+          }
+        }
+      }
+    },
+    "Kicked from server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被踢出服务器"
+          }
+        }
+      }
+    },
     "Member details": {
       "localizations": {
         "zh-Hans": {

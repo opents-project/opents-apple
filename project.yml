@@ -37,6 +37,12 @@ targets:
     info:
       path: Config/macOS-Info.plist
       properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: org.opents.soundpack
+            UTTypeDescription: OpenTS Sound Pack
+            UTTypeConformsTo: [public.zip-archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [otspack]
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: org.opents.serverinvite
@@ -65,6 +71,12 @@ targets:
       properties:
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: org.opents.soundpack
+            UTTypeDescription: OpenTS Sound Pack
+            UTTypeConformsTo: [public.zip-archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [otspack]
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: org.opents.serverinvite

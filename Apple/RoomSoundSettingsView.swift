@@ -25,7 +25,11 @@ struct AppSettingsView: View {
                 }
         }
         #else
-        settingsForm.frame(width: 520, height: 560)
+        TabView {
+            settingsForm.tabItem { Label("General", systemImage: "gearshape") }
+            SoundPackSettingsView(audio: model.audio).tabItem { Label("Sounds", systemImage: "speaker.wave.2") }
+        }
+        .frame(width: 520, height: 560)
         #endif
     }
 
@@ -64,11 +68,15 @@ struct AppSettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section("Event Sounds") {
-                ForEach(RoomSound.allCases, id: \.self) { cue in
-                    RoomSoundToggle(cue: cue)
+            #if os(iOS)
+            Section {
+                NavigationLink {
+                    SoundPackSettingsView(audio: model.audio)
+                } label: {
+                    Label("Sounds", systemImage: "speaker.wave.2")
                 }
             }
+            #endif
             TalkGroupHistorySettings()
             #if os(macOS)
             GlobalShortcutSettings(audio: model.audio)
@@ -140,30 +148,5 @@ private struct ClientNotificationToggle: View {
 
     var body: some View {
         Toggle(kind.title, isOn: $enabled)
-    }
-}
-
-private struct RoomSoundToggle: View {
-    let cue: RoomSound
-    @AppStorage private var enabled: Bool
-
-    init(cue: RoomSound) {
-        self.cue = cue
-        _enabled = AppStorage(wrappedValue: true, cue.preferenceKey)
-    }
-
-    var body: some View {
-        Toggle(title, isOn: $enabled)
-    }
-
-    private var title: LocalizedStringKey {
-        switch cue {
-        case .connected: "Server connection sound"
-        case .disconnected: "Server disconnection sound"
-        case .roomChanged: "Room switch sound"
-        case .memberJoined: "Member joins current room"
-        case .memberLeft: "Member leaves current room"
-        case .poke: "Pokes"
-        }
     }
 }
