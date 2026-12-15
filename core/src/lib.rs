@@ -23,6 +23,8 @@ pub use permissions::{
 };
 mod receive_audio;
 mod server_log;
+mod sound_pack;
+pub use sound_pack::{sound_pack_import, sound_pack_export};
 mod offline_messages;
 pub use offline_messages::{
     OfflineMessageAction, OfflineMessageBody, OfflineMessageHeader, OfflineMessageResponse,

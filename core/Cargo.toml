@@ -21,6 +21,8 @@ ts-bookkeeping = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6
 tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 tsproto-types = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 uniffi = "0.32"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+hound = "3.5.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
