@@ -1,8 +1,8 @@
 # OpenTS sound packs / 音效包
 
-Open **Settings → Sounds** to choose a pack, preview clips or change the sound volume. Switches and volume are local preferences. They are independent of the pack and never included in an export.
+Open **Settings → Sounds** to choose a pack, preview clips or change the sound volume. Use the switch beside a section heading to silence the entire group, including previews. Turn it back on to restore your individual choices. Switches and volume are local preferences. They are independent of the pack and never included in an export.
 
-在「设置 → 音效」选择音效包，逐项试听和开关提示音。音效音量独立于通话音量。更换包保留本机开关和音量，导出也不会带上这些偏好。Mac、iPhone、iPad 和 Android 可以互相交换同一种文件。
+在「设置 → 音效」选择音效包，逐项试听和开关提示音。关闭分组标题旁的开关会暂停整组提示音和试听，再打开时恢复各项原来的选择。音效音量独立于通话音量。更换包保留本机开关和音量，导出也不会带上这些偏好。Mac、iPhone、iPad 和 Android 可以互相交换同一种文件。
 
 ## Create a pack / 制作音效包
 
