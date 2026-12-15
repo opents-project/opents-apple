@@ -35,6 +35,23 @@ final class ServerTabs: ObservableObject {
     private var observers: [Tab.ID: Set<AnyCancellable>] = [:]
     private let startConnection: @MainActor (ServerModel) -> Void
     #if os(macOS)
+    let playbackMix = MacPlaybackMix()
+
+    // A reconnecting selection can have no Voice. Keep another tab running
+    // output-only until the selected session is ready to own the input again.
+    func refreshPlayback() {
+        let audio = entries.map { $0.model.audio }
+        let host = selected.model.audio.voice != nil ? selected.model.audio : audio.first { $0.voice != nil }
+        playbackMix.replace(audio.compactMap { $0.playbackSource })
+        for connection in audio where connection !== host { connection.releasePlaybackHost() }
+        host?.ensurePlaybackHost()
+        updatePlaybackAvailability(host?.hasPlayer == true)
+    }
+
+    func updatePlaybackAvailability(_ available: Bool) {
+        for tab in entries { tab.model.audio.setSharedPlaybackAvailable(available) }
+    }
+
     struct PermissionDirectory: Identifiable {
         let id = UUID()
         let session: Session
@@ -83,6 +100,9 @@ final class ServerTabs: ObservableObject {
         selected.model.setTabSelected(false)
         tab.model.setTabSelected(true)
         selected = tab
+        #if os(macOS)
+        refreshPlayback()
+        #endif
         // Cancel old press leases before a late confirmation can open another route.
         for connection in entries { connection.model.cancelIntercomReturn() }
     }
@@ -300,6 +320,9 @@ final class ServerTabs: ObservableObject {
     }
 
     private func observe(_ tab: Tab) {
+        #if os(macOS)
+        tab.model.audio.playbackTabs = self
+        #endif
         tab.model.pokeInbox = pokeInbox
         let updates = tab.model.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()

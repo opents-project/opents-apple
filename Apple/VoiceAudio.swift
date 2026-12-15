@@ -110,7 +110,8 @@ final class VoiceAudio: ObservableObject {
         #if os(iOS)
         activateConnectionAudio()
         #else
-        if tabSelected { activateConnectionAudio() }
+        if let playbackTabs { playbackTabs.refreshPlayback() }
+        else if tabSelected { activateConnectionAudio() }
         #endif
     }
 
@@ -169,7 +170,7 @@ final class VoiceAudio: ObservableObject {
         #if os(iOS)
         if audioInterrupted { return }
         #else
-        guard tabSelected else {
+        guard tabSelected || player != nil else {
             publishDeviceState()
             objectWillChange.send()
             return
@@ -213,10 +214,12 @@ final class VoiceAudio: ObservableObject {
     private func publishDeviceState() {
         #if os(iOS)
         let captureMuted = !microphone || microphonePreview != nil
+        let hasOutput = player != nil
         #else
         let captureMuted = !microphone
+        let hasOutput = player != nil || sharedPlaybackAvailable
         #endif
-        voice?.setDevices(microphone: installedTap, output: player != nil,
+        voice?.setDevices(microphone: installedTap, output: hasOutput,
                           micMuted: appMute.state.microphone || installedTap && captureMuted,
                           outputMuted: appMute.state.output || player != nil && !output)
     }
@@ -263,7 +266,7 @@ final class VoiceAudio: ObservableObject {
         #else
         if selected {
             loadShortcutPreferences()
-            if voice != nil { activateConnectionAudio() }
+            if playbackTabs == nil, voice != nil { activateConnectionAudio() }
         } else {
             deactivateConnectionAudio()
         }
@@ -406,8 +409,37 @@ final class VoiceAudio: ObservableObject {
         }
     }
 
+    weak var playbackTabs: ServerTabs?
+    private var sharedPlaybackAvailable = false
+    var hasPlayer: Bool { player != nil }
+    var playbackSource: MacPlaybackMix.Source? {
+        guard let voice else { return nil }
+        return { [recordingFeed] in
+            let frame = voice.playbackPcm()
+            recordingFeed.playback(frame)
+            return frame
+        }
+    }
+
+    func ensurePlaybackHost() {
+        guard player == nil || (tabSelected && requestedMicrophone && !installedTap) else { return }
+        activateConnectionAudio()
+    }
+
+    func releasePlaybackHost() {
+        if engine != nil || deviceMonitor != nil { deactivateConnectionAudio() }
+    }
+
+    func setSharedPlaybackAvailable(_ available: Bool) {
+        guard sharedPlaybackAvailable != available else { return }
+        sharedPlaybackAvailable = available
+        // Never report a physical microphone on a receiving tab. Explicit
+        // whispers use their own token and still honor the global mute flags.
+        if player == nil { publishDeviceState() }
+    }
+
     func refreshDevices() {
-        guard tabSelected, voice != nil else { return }
+        guard voice != nil, tabSelected || player != nil else { return }
         if devices.updateInventory(MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil,
                                    followsSystemInput: macMicrophoneInputMode == .systemProcessing) {
             configure(mic: microphone, play: requestedOutput)
@@ -418,22 +450,23 @@ final class VoiceAudio: ObservableObject {
         target.macMicrophoneInputMode = MicrophoneInputMode.saved
         var targetDevices = MacDeviceSelection(serverKey: target.serverKey)
         let targetMic = target.requestedMicrophone
-        guard tabSelected, !target.tabSelected, target.engine == nil,
+        guard let playbackTabs, playbackTabs === target.playbackTabs,
+              tabSelected, !target.tabSelected, target.engine == nil,
               let engine, engine.isRunning, let player, let targetVoice = target.voice,
               installedTap == targetMic,
               macMicrophoneInputMode == target.macMicrophoneInputMode,
               devices.preferred == targetDevices.preferred else { return }
 
-        // Stop submitting or playing the old connection before changing either route.
+        // Fence the old capture target before transferring the live VPIO tap.
+        // The output pump is shared and must not lose its queued audio.
         tabSelected = false
         suspendManualCapture()
         stopRecording()
         captureRoute?.replace(nil)
-        voice?.setDevices(microphone: false, output: false,
-                          micMuted: appMute.state.microphone, outputMuted: appMute.state.output)
+        target.playbackVolumeObservation = playbackVolumeObservation
         playbackVolumeObservation = nil
-        playbackPump?.stop()
-        player.stop()
+        target.playbackPump = playbackPump
+        target.playbackMeter = playbackMeter
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         deviceMonitor = nil
@@ -466,7 +499,7 @@ final class VoiceAudio: ObservableObject {
 
         target.loadShortcutPreferences()
         player.volume = target.output ? 1 : 0
-        target.startPlayback(player, voice: targetVoice)
+        publishDeviceState()
         target.publishDevices()
         target.observeMacAudio(engine)
     }
@@ -715,6 +748,9 @@ final class VoiceAudio: ObservableObject {
         microphoneRequest &+= 1
         deactivateConnectionAudio()
         voice = nil
+        #if os(macOS)
+        playbackTabs?.refreshPlayback()
+        #endif
         if !preservingPreferences {
             intercomOnly = false
             serverKey = nil
@@ -939,6 +975,9 @@ final class VoiceAudio: ObservableObject {
     #endif
 
     private func stopEngine(preserveRecording: Bool = false) {
+        #if os(macOS)
+        sharedPlaybackAvailable = false
+        #endif
         suspendManualCapture()
         if !preserveRecording { stopRecording() }
         voice?.setDevices(microphone: false, output: false,
@@ -973,12 +1012,12 @@ final class VoiceAudio: ObservableObject {
 
     private func configure(mic: Bool, play: Bool, preferVoiceProcessing: Bool = true,
                            inputForPreview: Bool = false, preserveRecording: Bool = false) {
-        #if os(iOS)
         guard let voice else { return }
         let mic = mic && tabSelected
+        #if os(iOS)
         if !inputForPreview { interruptMicrophonePreview() }
         #else
-        guard tabSelected, let voice else { return }
+        defer { playbackTabs?.updatePlaybackAvailability(player != nil) }
         #endif
         let microphoneAllowed = mic && requestedMicrophone
         let outputAllowed = play && requestedOutput
@@ -1115,11 +1154,20 @@ final class VoiceAudio: ObservableObject {
         if let mixer = engine?.mainMixerNode {
             playbackVolumeObservation = VoicePlaybackVolume.shared.bind(to: mixer)
         }
-        let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) { [recordingFeed] in
+        let local: @Sendable () -> Data = { [recordingFeed] in
             let frame = voice.playbackPcm()
             recordingFeed.playback(frame)
             return frame
         }
+        #if os(macOS)
+        // Do not retain the original connection when the pump changes owners.
+        let pull: MacPlaybackMix.Source
+        if let mix = playbackTabs?.playbackMix { pull = { mix.next() } }
+        else { pull = local }
+        #else
+        let pull = local
+        #endif
+        let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter, frame: pull)
         playbackPump = pump
         pump.start()
     }

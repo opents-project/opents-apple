@@ -77,3 +77,50 @@ final class PlaybackSlot {
         }
     }
 }
+
+#if os(macOS)
+/// One hardware clock for every tab. The lock protects only membership.
+/// each pull uses a stable snapshot and records each server before mixing.
+final class MacPlaybackMix: @unchecked Sendable {
+    typealias Source = @Sendable () -> Data
+    private let lock = NSLock()
+    private var sources: [Source] = []
+
+    func replace(_ inputs: [Source]) {
+        lock.withLock { sources = inputs }
+    }
+
+    func next() -> Data {
+        let inputs = lock.withLock { sources }
+        var result = Data()
+        var mixed = false
+        for pull in inputs {
+            let frame = pull()
+            guard frame.count == 1920 * MemoryLayout<Float>.stride else { continue }
+            if result.isEmpty {
+                result = frame
+                continue
+            }
+            mixed = true
+            result.withUnsafeMutableBytes { destination in
+                frame.withUnsafeBytes { source in
+                    for offset in stride(from: 0, to: frame.count, by: MemoryLayout<Float>.stride) {
+                        let sum = destination.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                            + source.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                        destination.storeBytes(of: sum, toByteOffset: offset, as: Float.self)
+                    }
+                }
+            }
+        }
+        if mixed {
+            result.withUnsafeMutableBytes { bytes in
+                for offset in stride(from: 0, to: bytes.count, by: MemoryLayout<Float>.stride) {
+                    let value = bytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                    bytes.storeBytes(of: min(1, max(-1, value)), toByteOffset: offset, as: Float.self)
+                }
+            }
+        }
+        return result
+    }
+}
+#endif
