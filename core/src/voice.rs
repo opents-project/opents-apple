@@ -423,6 +423,40 @@ type Source = (ClientId, u64, bool);
 // 48 kHz, mono, little-endian PCM from the local intercom release sound.
 const RECEIVE_TAIL_PCM: &[u8] = include_bytes!("../assets/intercom_end.pcm");
 
+/// Sound pack clips arrive as 24 kHz mono PCM16. Resample once at selection
+/// time, outside the mixer lock. Empty input preserves the original 48 kHz cue.
+struct ReceiveClip {
+    samples: Vec<f32>,
+}
+
+impl ReceiveClip {
+    fn new(pcm: &[u8], volume: f32) -> Self {
+        let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
+        let mut samples = Vec::new();
+        if pcm.is_empty() || pcm.len() > 24_000 * 2 * 10 || pcm.len() % 2 != 0 {
+            samples.extend(RECEIVE_TAIL_PCM.chunks_exact(2).map(|p| {
+                f32::from(i16::from_le_bytes([p[0], p[1]])) * (0.35 / 32768.0) * volume
+            }));
+        } else {
+            samples.reserve_exact(pcm.len());
+            let mut input = pcm.chunks_exact(2).map(|p| {
+                f32::from(i16::from_le_bytes([p[0], p[1]])) * (volume / 32768.0)
+            }).peekable();
+            while let Some(current) = input.next() {
+                let next = input.peek().copied().unwrap_or(current);
+                samples.extend([current, (current + next) * 0.5]);
+            }
+        }
+        Self { samples }
+    }
+}
+
+impl Default for ReceiveClip {
+    fn default() -> Self {
+        Self::new(&[], 1.0)
+    }
+}
+
 struct ReceiveTail {
     source: Source,
     uid: Option<IdentityUid>,
@@ -430,15 +464,13 @@ struct ReceiveTail {
 }
 
 impl ReceiveTail {
-    fn mix(&mut self, output: &mut [f32]) -> bool {
-        let remaining = &RECEIVE_TAIL_PCM[self.position..];
-        for (sample, stereo) in remaining.chunks_exact(2).zip(output.chunks_exact_mut(2)) {
-            let level = f32::from(i16::from_le_bytes([sample[0], sample[1]])) * (0.35 / 32768.0);
+    fn mix(&mut self, output: &mut [f32], clip: &ReceiveClip) -> bool {
+        for (&level, stereo) in clip.samples[self.position..].iter().zip(output.chunks_exact_mut(2)) {
             stereo[0] += level;
             stereo[1] += level;
-            self.position += 2;
+            self.position += 1;
         }
-        self.position < RECEIVE_TAIL_PCM.len()
+        self.position < clip.samples.len()
     }
 }
 
@@ -467,6 +499,7 @@ struct MixBuffers {
 struct Playback {
     scratch: Option<Box<MixBuffers>>,
     receive_tone_enabled: bool,
+    receive_clip: ReceiveClip,
     heard_whispers: HashSet<Source>,
     receive_tail: Option<ReceiveTail>,
     streams: HashMap<Source, (Option<IdentityUid>, Talker)>,
@@ -569,7 +602,7 @@ impl Playback {
             let filtered = tail.uid.map_or(!self.filtered_talk_senders.is_empty(), |uid| {
                 self.filtered_talk_senders.contains(&uid) || self.blocked_uids.contains(&uid)
             });
-            if filtered || !tail.mix(&mut output[offset..]) {
+            if filtered || !tail.mix(&mut output[offset..], &self.receive_clip) {
                 self.receive_tail = None;
             }
         }
@@ -1377,6 +1410,13 @@ impl Voice {
         }
     }
 
+    pub fn set_intercom_receive_tone(&self, pcm24k: Vec<u8>, volume: f32) {
+        let clip = ReceiveClip::new(&pcm24k, volume);
+        let mut playback = self.playback.lock().unwrap();
+        playback.receive_tail = None;
+        playback.receive_clip = clip;
+    }
+
     pub fn set_intercom_receive_tone_enabled(&self, enabled: bool) {
         let mut playback = self.playback.lock().unwrap();
         playback.receive_tone_enabled = enabled;
@@ -1785,6 +1825,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn receive_tail_uses_selected_clip_gain_and_stops_on_replacement() {
+        let voice = Voice::pair().voice;
+        voice.set_devices(false, true, false, false);
+        voice.set_intercom_receive_tone_enabled(true);
+        voice.set_intercom_receive_tone([0, 64, 0, 192].repeat(FRAME), 0.5);
+        receive_test_packet(&voice, 1, 7, &test_whisper_payload(), true);
+        receive_test_packet(&voice, 2, 7, &[], true);
+        voice.playback_frame();
+        assert_eq!(&voice.playback_frame()[..8], &[0.25, 0.25, 0., 0., -0.25, -0.25, 0., 0.]);
+        voice.set_intercom_receive_tone(Vec::new(), 1.0);
+        assert!(voice.playback_frame().iter().all(|&v| v == 0.0));
+        assert!(ReceiveClip::new(&[1, 1], f32::NAN).samples.iter().all(|&v| v == 0.0));
     }
 
     #[test]
