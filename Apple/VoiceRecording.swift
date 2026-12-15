@@ -1,7 +1,7 @@
 import Foundation
 
 enum VoiceWave {
-    static func header(sampleCount: UInt32, channels: UInt16) -> Data {
+    static func header(sampleCount: UInt32, channels: UInt16, sampleRate: UInt32 = 48_000) -> Data {
         let bytes = sampleCount * 2
         let bytesPerFrame = channels * 2
         var data = Data("RIFF".utf8)
@@ -10,8 +10,8 @@ enum VoiceWave {
         append(UInt32(16), to: &data)
         append(UInt16(1), to: &data)
         append(channels, to: &data)
-        append(UInt32(48_000), to: &data)
-        append(UInt32(bytesPerFrame) * 48_000, to: &data)
+        append(sampleRate, to: &data)
+        append(UInt32(bytesPerFrame) * sampleRate, to: &data)
         append(bytesPerFrame, to: &data)
         append(UInt16(16), to: &data)
         data.append(Data("data".utf8))

@@ -89,13 +89,18 @@ struct SoundPackSettingsView: View {
                         let volume = ($0 * 100).rounded() / 100
                         if volume != library.volume { library.volume = volume }
                     }
-                ), in: 0...1) {
+                ), in: SoundClip.volumeRange) {
                     Text("Sound volume")
                 }
                 .labelsHidden()
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel("Sound volume")
                 .accessibilityValue(Text(verbatim: library.volume.formatted(.percent)))
+                Capsule()
+                    .fill(.secondary)
+                    .frame(width: 2, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
             }
             HStack {
                 Menu {

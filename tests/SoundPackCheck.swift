@@ -3,6 +3,42 @@ import Combine
 
 @main
 enum SoundPackCheck {
+    static func checkGain() {
+        var quiet: [Int16] = [0, -1_000, 10_000]
+        let double = quiet.withUnsafeMutableBufferPointer { SoundClip.amplify($0) }
+        precondition(double == 2 && quiet == [0, -2_000, 20_000])
+        precondition(SoundClip.attenuation(1.5, gain: double) == 0.75)
+
+        var loud: [Int16] = [-25_000, 10_000, 20_000]
+        let limited = loud.withUnsafeMutableBufferPointer { SoundClip.amplify($0) }
+        precondition(limited == 32_767.0 / 25_000 && loud == [-32_767, 13_107, 26_214])
+        precondition(SoundClip.attenuation(2, gain: limited) == 1)
+
+        for input: [Int16] in [[.min, .max], [0, 0]] {
+            var values = input
+            let gain = values.withUnsafeMutableBufferPointer { SoundClip.amplify($0) }
+            precondition(gain == 1 && values == input)
+        }
+    }
+
+    static func checkClip(_ url: URL) throws {
+        let source = SoundClip(url: url, boost: false)!
+        let loud = SoundClip(url: url, boost: true)!
+        precondition(source.gain == 1 && source.rate == loud.rate)
+        let input = source.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let output = loud.pcm.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let peak = input.reduce(0) { max($0, abs(Int($1))) }
+        precondition(peak > 0 && output.count == input.count)
+        let gain = max(1, min(2, 32_767 / Double(peak)))
+        precondition(loud.gain == gain)
+        for i in input.indices {
+            precondition(abs(Double(output[i]) - Double(input[i]) * gain) <= 0.5)
+        }
+        let player = try AVAudioPlayer(data: loud.wave(), fileTypeHint: AVFileType.wav.rawValue)
+        precondition(player.format.sampleRate == Double(source.rate))
+        precondition(abs(player.duration * Double(source.rate) - Double(input.count)) < 1)
+    }
+
     @MainActor static func main() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -24,6 +60,7 @@ enum SoundPackCheck {
         precondition(!SoundEvent.kicked.isEnabled(in: defaults))
         precondition(!SoundEvent.privateMessage.isEnabled(in: defaults))
 
+        checkGain()
         checkGroups(root: root)
         let app = Bundle(path: "build/Xcode/Build/Products/Debug/OpenTS.app")!
         let archive = root.appending(path: "test.otspack")
@@ -34,16 +71,31 @@ enum SoundPackCheck {
             precondition(imported.name == pack.name)
             precondition(imported.clips.count == SoundEvent.allCases.count)
             for event in SoundEvent.allCases {
+                try checkClip(pack.url(for: event, bundle: app)!)
+                try checkClip(imported.url(for: event, bundle: app)!)
                 let file = try AVAudioFile(forReading: imported.url(for: event, bundle: app)!)
                 precondition(file.length > 0 && file.processingFormat.sampleRate == 24_000)
             }
             library.add(imported)
             library.volume = 0.42
-            precondition(!library.receivePCM.isEmpty)
+            let original = library.receiveTone()
+            precondition(!original.pcm.isEmpty && original.volume == 0.42)
             let restored = SoundPackLibrary(defaults: defaults, root: root)
             precondition(restored.selected.id == imported.id && restored.volume == 0.42)
             precondition(SoundEvent.intercomStart.isEnabled(in: defaults))
             precondition(!SoundEvent.receiveEnd.isEnabled(in: defaults))
+            library.volume = 1
+            precondition(library.receiveTone().pcm == original.pcm && library.receiveTone().volume == 1)
+            library.volume = 1.75
+            let loud = SoundPackLibrary(defaults: defaults, root: root)
+            precondition(loud.volume == 1.75)
+            let tail = loud.receiveTone()
+            let boost = SoundClip(url: imported.url(for: .receiveEnd, bundle: app)!, boost: true)!
+            precondition(tail.pcm == boost.pcm && tail.volume == Float(min(1, 1.75 / boost.gain)))
+            library.volume = 2
+            precondition(library.receiveTone().pcm == boost.pcm && library.receiveTone().volume == 1)
+            library.volume = 0
+            precondition(library.receiveTone().pcm == original.pcm && library.receiveTone().volume == 0)
             try library.removeSelected()
             precondition(library.selected.id == "default")
             precondition(!fm.fileExists(atPath: imported.directory!.path))

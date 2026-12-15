@@ -76,8 +76,72 @@ final class RoomSounds {
     }
 
     func receiveTone() -> (pcm: Data, volume: Float) {
-        let library = SoundPackLibrary.shared
-        return (library.receivePCM, Float(library.volume))
+        SoundPackLibrary.shared.receiveTone()
+    }
+}
+
+// Both AVAudioPlayer and the intercom mixer cap their volume at unity. Prepare
+// one peak-safe amplified clip and use the remaining attenuation for the slider.
+struct SoundClip {
+    static let volumeRange = 0.0...2.0
+    let pcm: Data
+    let rate: UInt32
+    let gain: Double
+
+    init?(url: URL, boost: Bool) {
+        guard let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false),
+              [24_000, 48_000].contains(file.processingFormat.sampleRate), file.processingFormat.channelCount == 1,
+              file.length > 0, file.length <= Int64(file.processingFormat.sampleRate) * 10,
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: buffer)) != nil, buffer.frameLength > 0, let samples = buffer.int16ChannelData?[0]
+        else { return nil }
+        rate = UInt32(file.processingFormat.sampleRate)
+        let frames = UnsafeMutableBufferPointer(start: samples, count: Int(buffer.frameLength))
+        gain = boost ? Self.amplify(frames) : 1
+        pcm = Data(bytes: samples, count: frames.count * 2)
+        withExtendedLifetime(buffer) {}
+    }
+
+    static func amplify(_ samples: UnsafeMutableBufferPointer<Int16>) -> Double {
+        let peak = samples.reduce(0) { max($0, abs(Int($1))) }
+        guard peak > 0, peak < Int16.max else { return 1 }
+        let gain = min(volumeRange.upperBound, Double(Int16.max) / Double(peak))
+        for i in samples.indices {
+            samples[i] = Int16((Double(samples[i]) * gain).rounded())
+        }
+        return gain
+    }
+
+    func wave() -> Data {
+        var data = VoiceWave.header(sampleCount: UInt32(pcm.count / 2), channels: 1, sampleRate: rate)
+        data.append(pcm)
+        return data
+    }
+
+    static func attenuation(_ volume: Double, gain: Double) -> Float {
+        Float(min(1, max(0, volume / gain)))
+    }
+}
+
+@MainActor
+private struct SoundPlayer {
+    let player: AVAudioPlayer
+    let boosted: Bool
+    let gain: Double
+
+    init(url: URL, boosted: Bool) throws {
+        self.boosted = boosted
+        if boosted, let clip = SoundClip(url: url, boost: true) {
+            gain = clip.gain
+            player = try AVAudioPlayer(data: clip.wave(), fileTypeHint: AVFileType.wav.rawValue)
+        } else {
+            gain = 1
+            player = try AVAudioPlayer(contentsOf: url)
+        }
+    }
+
+    func setVolume(_ volume: Double) {
+        player.volume = SoundClip.attenuation(volume, gain: gain)
     }
 }
 
@@ -93,7 +157,7 @@ final class SoundPackLibrary: ObservableObject {
     @Published var volume: Double {
         didSet {
             defaults.set(volume, forKey: Self.volumeKey)
-            for player in players.values { player.volume = Float(volume) }
+            for player in players.values { player.setVolume(volume) }
             // Coalesce slider changes before resampling the tail on each connection.
             volumeTask?.cancel()
             volumeTask = Task { [weak self] in
@@ -104,11 +168,12 @@ final class SoundPackLibrary: ObservableObject {
     }
 
     private var volumeTask: Task<Void, Never>?
-    private var players: [SoundEvent: AVAudioPlayer] = [:]
+    private var players: [SoundEvent: SoundPlayer] = [:]
     private var lastPlay: [SoundEvent: TimeInterval] = [:]
     private var preview: AVAudioPlayer?
     private var muteObservation: AnyCancellable?
-    private(set) lazy var receivePCM = loadReceivePCM()
+    private var receiveClip: SoundClip?
+    private var receiveBoosted = false
 
     init(defaults: UserDefaults = .standard, root: URL? = nil) {
         self.defaults = defaults
@@ -127,7 +192,8 @@ final class SoundPackLibrary: ObservableObject {
         packs = options
         let id = defaults.string(forKey: Self.selectionKey)
         selected = options.first { $0.id == id } ?? .standard
-        volume = min(1, max(0, defaults.object(forKey: Self.volumeKey) as? Double ?? 1))
+        let saved = defaults.object(forKey: Self.volumeKey) as? Double ?? 1
+        volume = min(SoundClip.volumeRange.upperBound, max(0, saved))
         muteObservation = AppAudioMute.shared.changes.sink { [weak self] state in
             if !state.allowsOutput { self?.stopAll() }
         }
@@ -147,7 +213,7 @@ final class SoundPackLibrary: ObservableObject {
         lastPlay.removeAll()
         selected = pack
         defaults.set(id, forKey: Self.selectionKey)
-        receivePCM = loadReceivePCM()
+        receiveClip = nil
         notifyToneChanged()
     }
 
@@ -175,7 +241,7 @@ final class SoundPackLibrary: ObservableObject {
         if !enabled {
             for event in group.events {
                 lastPlay.removeValue(forKey: event)
-                guard let player = players[event] else { continue }
+                guard let player = players[event]?.player else { continue }
                 player.stop()
                 if preview === player { preview = nil }
             }
@@ -194,17 +260,17 @@ final class SoundPackLibrary: ObservableObject {
 
     private func stopAll() {
         stopPreview()
-        for player in players.values where player.isPlaying { player.stop() }
+        for cached in players.values where cached.player.isPlaying { cached.player.stop() }
     }
 
-    private func loadReceivePCM() -> Data {
-        guard let url = selected.url(for: .receiveEnd),
-              let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false),
-              file.processingFormat.sampleRate == 24_000, file.processingFormat.channelCount == 1,
-              file.length > 0, file.length <= 240_000,
-              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-              (try? file.read(into: buffer)) != nil, let pcm = buffer.int16ChannelData?[0] else { return Data() }
-        return Data(bytes: pcm, count: Int(buffer.frameLength) * 2)
+    func receiveTone() -> (pcm: Data, volume: Float) {
+        let boost = volume > 1
+        if receiveClip == nil || receiveBoosted != boost {
+            receiveBoosted = boost
+            receiveClip = selected.url(for: .receiveEnd).flatMap { SoundClip(url: $0, boost: boost) }
+        }
+        guard let clip = receiveClip, clip.rate == 24_000 else { return (Data(), min(1, Float(volume))) }
+        return (clip.pcm, SoundClip.attenuation(volume, gain: clip.gain))
     }
 
     @discardableResult
@@ -219,20 +285,23 @@ final class SoundPackLibrary: ObservableObject {
             // Bursts across servers should not restart the same spoken phrase at every event.
             if [.memberJoined, .memberLeft, .roomMessage, .serverMessage, .privateMessage, .permissionDenied, .poke].contains(event) {
                 let now = ProcessInfo.processInfo.systemUptime
-                if let last = lastPlay[event], now - last < 0.6 || players[event]?.isPlaying == true { return false }
+                if let last = lastPlay[event], now - last < 0.6 || players[event]?.player.isPlaying == true { return false }
                 lastPlay[event] = now
             }
         }
-        if players[event] == nil, let url = selected.url(for: event) {
-            players[event] = try? AVAudioPlayer(contentsOf: url)
+        let boost = volume > 1
+        if players[event]?.boosted != boost, let url = selected.url(for: event) {
+            players[event]?.player.stop()
+            players[event] = try? SoundPlayer(url: url, boosted: boost)
         }
-        guard let player = players[event] else { return false }
+        guard let cached = players[event] else { return false }
+        let player = cached.player
         #if os(macOS)
         if player.currentDevice != outputDeviceUID { player.currentDevice = outputDeviceUID }
         #endif
         if previewing { preview = player }
         else if preview === player { preview = nil }
-        player.volume = Float(volume)
+        cached.setVolume(volume)
         player.currentTime = 0
         return player.play()
     }
