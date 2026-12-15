@@ -146,6 +146,9 @@ struct SoundPackSettingsView: View {
                     }
                 }
                 .disabled(!enabled)
+                #if os(macOS)
+                .opacity(enabled ? 1 : 0.6)
+                #endif
             }
         } header: {
             HStack {
