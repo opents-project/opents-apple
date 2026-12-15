@@ -129,8 +129,13 @@ enum MicrophoneTestCheck {
 
         let recorder = try! VoiceRecording { _ in preconditionFailure("Unexpected recording stop") }
         recorder.capture(Array(repeating: 0.25, count: 960))
-        recorder.playback(Array(repeating: 0.25, count: 1920))
-        recorder.playback(Array(repeating: 0, count: 1920))
+        let feedRecorder = VoiceRecordingFeed()
+        feedRecorder.set(recorder)
+        let remote = [Float](repeating: 0.25, count: 1920)
+        feedRecorder.playback(remote.withUnsafeBytes { Data($0) })
+        feedRecorder.playback(Data())
+        feedRecorder.set(nil)
+        feedRecorder.playback(Data())
         recorder.stopAcceptingAudio()
         recorder.playback(Array(repeating: 1, count: 1920))
         let recording = try! await recorder.finish()!

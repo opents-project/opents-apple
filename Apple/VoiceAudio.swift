@@ -1116,7 +1116,7 @@ final class VoiceAudio: ObservableObject {
             playbackVolumeObservation = VoicePlaybackVolume.shared.bind(to: mixer)
         }
         let pump = VoicePlaybackPump(player: player, format: stereo, meter: playbackMeter) { [recordingFeed] in
-            let frame = voice.playbackFrame()
+            let frame = voice.playbackPcm()
             recordingFeed.playback(frame)
             return frame
         }

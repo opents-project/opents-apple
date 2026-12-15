@@ -58,13 +58,26 @@ enum PlaybackQueueCheck {
         // alive across stop to check that they cannot pull a later frame.
         player.stop()
         let source = TestFrames()
+        let slot = PlaybackSlot(format: format)!
+        let original = slot.buffer
+        for empty in [Data(), Data(), Data([1])] {
+            slot.fill(source.next())
+            precondition(slot.buffer.floatChannelData![1][959] == -0.5)
+            slot.fill(empty)
+            slot.fill(empty)
+            precondition(slot.buffer === original && slot.buffer.frameLength == 960)
+            for side in 0..<2 {
+                precondition((0..<960).allSatisfy { slot.buffer.floatChannelData![side][$0] == 0 })
+            }
+        }
+        let beforeStart = source.count
         let pump = VoicePlaybackPump(player: player, format: format, meter: PlaybackQueueMeter()) {
             source.next()
         }
         pump.start()
         pump.stop()
         let countAtStop = source.count
-        precondition(countAtStop >= 3)
+        precondition(countAtStop >= beforeStart + 3)
         for _ in 0..<3 {
             let status = try engine.renderOffline(960, to: output)
             precondition(status == .success && output.frameLength == 960)
@@ -85,8 +98,9 @@ private final class TestFrames: @unchecked Sendable {
     private var pulls = 0
     var count: Int { lock.withLock { pulls } }
 
-    func next() -> [Float] {
+    func next() -> Data {
         lock.withLock { pulls += 1 }
-        return (0..<1920).map { $0.isMultiple(of: 2) ? 0.25 : -0.5 }
+        let samples: [Float] = (0..<1920).map { $0.isMultiple(of: 2) ? 0.25 : -0.5 }
+        return samples.withUnsafeBytes { Data($0) }
     }
 }

@@ -159,5 +159,19 @@ final class VoiceRecordingFeed: @unchecked Sendable {
 
     func set(_ recording: VoiceRecording?) { lock.withLock { self.recording = recording } }
     func capture(_ samples: [Float]) { lock.withLock { recording }?.capture(samples) }
-    func playback(_ samples: [Float]) { lock.withLock { recording }?.playback(samples) }
+
+    private static let silence = [Float](repeating: 0, count: 1920)
+
+    func playback(_ pcm: Data) {
+        guard let writer = lock.withLock({ recording }) else { return }
+        // Preserve the recording clock and any queued microphone audio even
+        // when the remote side is silent. Never borrow the player's storage.
+        guard pcm.count == 1920 * MemoryLayout<Float>.stride else {
+            writer.playback(Self.silence)
+            return
+        }
+        var samples = Self.silence
+        _ = samples.withUnsafeMutableBytes { pcm.copyBytes(to: $0) }
+        writer.playback(samples)
+    }
 }
