@@ -10,7 +10,7 @@ if [[ ! -f "$library/OpenTS.debug.dylib" ]]; then
 fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/opents-ui.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-for name in RoomSearch TalkGroupHistory TalkGroups ChatState BookmarkConnection PokeInbox ServerInvite RoomCapture TalkShortcut; do
+for name in RoomSearch TalkGroupHistory TalkGroups ChatState WorkspaceRecovery ConnectionPresence PermissionsState BookmarkConnection PokeInbox ServerInvite RoomCapture TalkShortcut; do
     source="tests/${name}Check.swift"
     echo "Checking $name"
     # Most checks also run standalone with a subset of the application sources.
@@ -26,6 +26,8 @@ for name in RoomSearch TalkGroupHistory TalkGroups ChatState BookmarkConnection 
     case "$name" in
         ChatState) "$scratch/$name" write "$scratch/chat"
                    "$scratch/$name" read "$scratch/chat" ;;
+        WorkspaceRecovery) mkdir -p "$scratch/home"
+                           CFFIXED_USER_HOME="$scratch/home" "$scratch/$name" ;;
         BookmarkConnection) "$scratch/$name" --without-keychain ;;
         *) "$scratch/$name" ;;
     esac
