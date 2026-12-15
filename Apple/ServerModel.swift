@@ -559,10 +559,11 @@ final class ServerModel: ObservableObject {
     }
 
     private func play(_ cue: RoomSound) {
-        guard audio.output else { return }
         #if os(macOS)
+        guard audio.allowsRoomSounds else { return }
         cues.play(cue, outputDeviceUID: audio.devices.actual[.output]?.uid)
         #else
+        guard audio.output else { return }
         cues.play(cue)
         #endif
     }

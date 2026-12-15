@@ -423,6 +423,8 @@ final class VoiceAudio: ObservableObject {
 
     weak var playbackTabs: ServerTabs?
     private var sharedPlaybackAvailable = false
+    // A receiving tab may use another tab’s player while its own output is off.
+    var allowsRoomSounds: Bool { outputEnabledForTab && (output || sharedPlaybackAvailable) }
     var hasPlayer: Bool { player != nil }
     var playbackSource: MacPlaybackMix.Source? {
         guard let voice else { return nil }
