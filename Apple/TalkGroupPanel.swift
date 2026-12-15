@@ -26,6 +26,29 @@ struct TalkGroupRadioIcon: Shape {
     }
 }
 
+private struct IntercomBackBadge: ViewModifier {
+    @ObservedObject var inbox: PokeInbox
+
+    func body(content: Content) -> some View {
+        let count = inbox.items.count
+        content
+            .accessibilityValue(Text(verbatim: count == 0 ? "" : String(localized: "Pokes") + " " + count.formatted()))
+            // Reserve the badge space even when empty. A new poke must not move a held pad.
+            #if os(iOS)
+            .padding(.trailing, 16)
+            #else
+            .padding(.trailing, 32)
+            #endif
+            .overlay(alignment: .trailing) {
+                if count > 0 {
+                    PokeCountBadge(count: count)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 struct TalkGroupPanel: View {
     @ObservedObject var tabs: ServerTabs
     var expanded: Binding<Bool>? = nil
@@ -294,6 +317,7 @@ private struct TalkGroupPanelContent: View {
                 .foregroundStyle(Color.accentColor)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("intercom.backToHistory")
+                .modifier(IntercomBackBadge(inbox: tabs.pokeInbox))
                 if let sourceFailure {
                     Label(sourceFailure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
@@ -345,6 +369,7 @@ private struct TalkGroupPanelContent: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("intercom.backToHistory")
                     .fixedSize()
+                    .modifier(IntercomBackBadge(inbox: tabs.pokeInbox))
                 Spacer()
                 if let sourceFailure {
                     Label(sourceFailure, systemImage: "exclamationmark.triangle")

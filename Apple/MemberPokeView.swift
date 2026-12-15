@@ -209,6 +209,20 @@ struct PokeOverlay: View {
     }
 }
 
+struct PokeCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(verbatim: count > 99 ? "99+" : count.formatted())
+            .font(.system(size: 10, weight: .bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 3)
+            .frame(minWidth: 15, minHeight: 15)
+            .background(.red, in: Capsule())
+            .fixedSize()
+    }
+}
+
 struct PokeToolbarButton: View {
     @ObservedObject var inbox: PokeInbox
     let wide: Bool
@@ -258,13 +272,7 @@ struct PokeToolbarButton: View {
         } label: {
             Image(systemName: "hand.tap")
                 .overlay(alignment: .topTrailing) {
-                    Text(verbatim: inbox.items.count > 99 ? "99+" : inbox.items.count.formatted())
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .frame(minWidth: 15, minHeight: 15)
-                        .background(.red, in: Capsule())
-                        .fixedSize()
+                    PokeCountBadge(count: inbox.items.count)
                         .offset(x: 9, y: -5)
                 }
                 #if os(iOS)
