@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct MemberPokeTarget: Identifiable {
     let member: MemberSelection
@@ -216,8 +221,21 @@ struct PokeToolbarButton: View {
         #if os(iOS)
         if !wide {
             button.sheet(isPresented: presented) {
-                PokeList(inbox: inbox, wide: false)
-                    .presentationDetents([.medium, .large])
+                NavigationStack {
+                    PokeList(inbox: inbox, wide: false)
+                        .navigationTitle("Pokes")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Clear All", role: .destructive) { inbox.clear() }
+                                    .accessibilityIdentifier("poke-clear")
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { inbox.presentedID = nil }
+                            }
+                        }
+                }
+                .presentationDetents([.medium, .large])
             }
         } else {
             popoverButton
@@ -266,20 +284,20 @@ struct PokeToolbarButton: View {
 private struct PokeList: View {
     @ObservedObject var inbox: PokeInbox
     let wide: Bool
-    @Environment(\.dismiss) private var close
     @State private var contentHeight: CGFloat = 300
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Pokes").font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Clear All") { inbox.clear() }
-                    .accessibilityIdentifier("poke-clear")
-                if !wide { Button("Done") { close() }.fontWeight(.semibold) }
+            if wide {
+                HStack {
+                    Text("Pokes").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Clear All") { inbox.clear() }
+                        .accessibilityIdentifier("poke-clear")
+                }
+                .padding()
+                Divider()
             }
-            .padding()
-            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -335,12 +353,63 @@ private struct PokeText: View {
                     .lineLimit(preview ? 1 : nil)
             }
             if !poke.message.isEmpty {
-                Text(verbatim: poke.message)
-                    .lineLimit(preview ? 2 : nil)
+                if preview {
+                    Text(verbatim: poke.message).lineLimit(2)
+                } else {
+                    PokeMessage(message: poke.message)
+                }
             }
         }
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PokeMessage: View {
+    let message: String
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var collapsedHeight: CGFloat = 0
+
+    var body: some View {
+        let text = Text(verbatim: message)
+        VStack(alignment: .leading, spacing: 4) {
+            text.lineLimit(expanded ? nil : 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // Measure both layouts at the row width, including Dynamic Type and explicit newlines.
+                    ZStack {
+                        text.fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                        text.lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { collapsedHeight = $0 }
+                    }
+                    .hidden()
+                    .accessibilityHidden(true)
+                }
+                .contextMenu {
+                    Button("Copy Full Message", systemImage: "doc.on.doc", action: copyMessage)
+                }
+                .accessibilityAction(named: "Copy Full Message", copyMessage)
+            if collapsedHeight > 0 && fullHeight > collapsedHeight {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    if expanded { Text("Show Less") } else { Text("Show More") }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("poke-expand")
+            }
+        }
+    }
+
+    private func copyMessage() {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message, forType: .string)
+        #else
+        UIPasteboard.general.string = message
+        #endif
     }
 }
 
