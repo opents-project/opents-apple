@@ -113,15 +113,21 @@ final class TalkGroupHistory: ObservableObject {
     private static let filteredSendersKey = "talkGroupHistory.filteredSenders.v1"
     private static let mutedLiveSendersKey = "intercom.mutedLiveSenders.v1"
     private static let hideOwnTransmissionsKey = "talkGroupHistory.hideOwnTransmissions.v1"
-    @Published private(set) var entries: [SavedTalkGroupEntry] = []
+    @Published private(set) var entries: [SavedTalkGroupEntry] = [] {
+        didSet { filteredEntries = nil }
+    }
     @Published private(set) var usedStorageBytes = 0
     @Published private(set) var playing: UUID?
     @Published private(set) var saveFailed = false
     @Published private(set) var limit: TalkGroupHistoryLimit
     @Published private(set) var revision = UUID()
-    @Published private(set) var filteredSenders: [String: String]
+    @Published private(set) var filteredSenders: [String: String] {
+        didSet { filteredEntries = nil }
+    }
     @Published private(set) var mutedLiveSenders: [String: String]
-    @Published private(set) var showsOwnTransmissions: Bool
+    @Published private(set) var showsOwnTransmissions: Bool {
+        didSet { filteredEntries = nil }
+    }
     private let directory: URL
     private let preferences: UserDefaults
     private var player: AVAudioPlayer?
@@ -133,8 +139,14 @@ final class TalkGroupHistory: ObservableObject {
 
     var isFiltered: Bool { !showsOwnTransmissions || !filteredSenders.isEmpty }
 
+    // Keep only the current projection. Playback and other UI changes do not alter it.
+    private var filteredEntries: [SavedTalkGroupEntry]?
     var visibleEntries: [SavedTalkGroupEntry] {
-        isFiltered ? entries.filter(isVisible) : entries
+        guard isFiltered else { return entries }
+        if let filteredEntries { return filteredEntries }
+        let result = entries.filter(isVisible)
+        filteredEntries = result
+        return result
     }
 
     // The anchor belongs to the unfiltered history. It can be hidden by
@@ -296,7 +308,10 @@ final class TalkGroupHistory: ObservableObject {
 
     private func update(_ updated: [SavedTalkGroupEntry], limit: TalkGroupHistoryLimit) throws {
         try prepareDirectory()
-        let ordered = updated.sorted { ($0.timestamp, $0.id.uuidString) < ($1.timestamp, $1.id.uuidString) }
+        let ordered = updated.sorted {
+            if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
+            return $0.id.uuidString < $1.id.uuidString
+        }
         let kept: [SavedTalkGroupEntry]
         if let maximumBytes = limit.maximumBytes {
             var remaining = maximumBytes
@@ -312,17 +327,29 @@ final class TalkGroupHistory: ObservableObject {
         encoder.outputFormat = .binary
         try encoder.encode(kept).write(to: index, options: .atomic)
         entries = kept
-        defer { refreshUsedStorage() }
         saveFailed = false
         let keepIDs = Set(kept.map(\.id))
         if let playing, !keepIDs.contains(playing) { stop() }
         do {
-            for file in try manager.contentsOfDirectory(at: audioDirectory, includingPropertiesForKeys: nil)
+            // Enumerate once for both retention cleanup and actual disk usage.
+            var bytes = fileSize(index)
+            for file in try manager.contentsOfDirectory(at: audioDirectory, includingPropertiesForKeys: [.fileSizeKey])
                 where file.pathExtension == "pcm" {
-                guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !keepIDs.contains(id) else { continue }
-                try manager.removeItem(at: file)
+                if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !keepIDs.contains(id) {
+                    try manager.removeItem(at: file)
+                } else {
+                    bytes += fileSize(file)
+                }
             }
-        } catch { saveFailed = true }
+            usedStorageBytes = kept.isEmpty ? 0 : bytes
+        } catch {
+            saveFailed = true
+            refreshUsedStorage()
+        }
+    }
+
+    private func fileSize(_ file: URL) -> Int {
+        (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
 
     private func refreshUsedStorage() {
@@ -331,9 +358,8 @@ final class TalkGroupHistory: ObservableObject {
             return
         }
         let clips = (try? manager.contentsOfDirectory(at: audioDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        let files = [index] + clips.filter { $0.pathExtension == "pcm" }
-        usedStorageBytes = files.reduce(0) { total, file in
-            total + ((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        usedStorageBytes = clips.reduce(fileSize(index)) { total, file in
+            total + (file.pathExtension == "pcm" ? fileSize(file) : 0)
         }
     }
 
