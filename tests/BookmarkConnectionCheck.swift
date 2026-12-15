@@ -33,6 +33,7 @@ enum BookmarkConnectionCheck {
         try checkWriteFailure(bookmark: bookmark, original: legacy, existing: metadata)
         checkUnsavedChanges(bookmark: bookmark)
         checkConnectionRouting()
+        checkNetworkFailures()
         checkInviteRouting()
         print("PASS: bookmark identity fallback, password failure, and staged/canceled/stale draft isolation")
         print("PASS: system invite review, pending draft isolation, and invalid link handling")
@@ -50,6 +51,21 @@ enum BookmarkConnectionCheck {
         let cleared = try store.load(bookmark.id)
         precondition(cleared == nil)
         print("PASS: legacy bookmark, explicit default/imported identity, metadata fields, and Keychain save/update/clear")
+    }
+
+    private static func checkNetworkFailures() {
+        let address = #"Failed to connect to server at "rbq": "#
+        for error in [#"Io(Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" })"#,
+                      #"Io(Os { code: 13, kind: PermissionDenied, message: "Permission denied" })"#] {
+            let summary = ConnectionFailureSummary(address + "[\(error)]", nickname: "Tester")
+            precondition(summary.title == "Network access blocked on this device" && summary.message != nil)
+        }
+        for error in ["Server refused connection: PermissionsClientInsufficient",
+                      address + "[PermissionDenied]", address + "[Io(Os { code: 61, kind: ConnectionRefused, .. })]"] {
+            let summary = ConnectionFailureSummary(error, nickname: "Tester")
+            precondition(summary.title == "Connection failed" && summary.message == nil)
+        }
+        print("PASS: local connection denials distinguished from server permission and connection errors")
     }
 
     private enum WriteFailure: Error { case denied }

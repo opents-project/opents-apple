@@ -953,6 +953,11 @@ struct ConnectionFailureSummary {
             failure.hasPrefix("Failed to resolve address: Failed to parse port:") {
             title = "Invalid server address"
             message = "Check the server address and port, then try again."
+        } else if failure.hasPrefix("Failed to connect to server at "),
+                  failure.contains("Io(Os { code: 1, kind: PermissionDenied,") ||
+                  failure.contains("Io(Os { code: 13, kind: PermissionDenied,") {
+            title = "Network access blocked on this device"
+            message = "Check your firewall and VPN settings. For a local server, also check OpenTS’s Local Network permission."
         } else if failure == String(localized: "Server connection timed out") || failure.contains("Connect(TsProto(Timeout(") {
             title = "Connection timed out"
             message = "The server didn’t respond. Check the server address, port, and network, then try again."

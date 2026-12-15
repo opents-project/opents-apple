@@ -1482,6 +1482,28 @@
         }
       }
     },
+    "Network access blocked on this device": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机阻止了网络连接"
+          }
+        }
+      }
+    },
+    "Check your firewall and VPN settings. For a local server, also check OpenTS’s Local Network permission.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查防火墙和 VPN 设置。如果连接的是局域网服务器，还请检查 OpenTS 的“本地网络”权限。"
+          }
+        }
+      }
+    },
     "The server didn’t respond. Check the server address, port, and network, then try again.": {
       "extractionState": "manual",
       "localizations": {
