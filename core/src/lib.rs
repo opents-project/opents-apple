@@ -124,10 +124,42 @@ pub struct Snapshot {
 pub struct SnapshotUpdate {
     pub revision: u64,
     pub snapshot: Snapshot,
+    /// Reason for entering the current room (or leaving the server). Only
+    /// consume when the room/connection changes, including a terminal error.
+    pub self_movement: Option<String>,
+}
+
+fn self_movement(events: &[tsclientlib::events::Event], own: tsclientlib::ClientId) -> Option<&'static str> {
+    use tsclientlib::events::{Event, PropertyId};
+    use tsproto_types::Reason;
+    events.iter().rev().find_map(|event| match event {
+        Event::PropertyChanged { id: PropertyId::ClientChannel(id), extra, invoker, .. } if *id == own => {
+            match extra.reason {
+                Some(Reason::KickChannel) => Some("self.kicked"),
+                Some(Reason::Moved) if !invoker.as_ref().is_some_and(|actor| actor.id == own) => Some("self.moved"),
+                _ => None,
+            }
+        }
+        Event::PropertyRemoved { id: PropertyId::Client(id), extra, .. }
+            if *id == own && matches!(extra.reason, Some(Reason::KickServer | Reason::KickServerBan)) =>
+        {
+            Some("self.kicked")
+        }
+        _ => None,
+    })
 }
 
 impl SnapshotUpdate {
     fn publish(&mut self, snapshot: Snapshot) {
+        self.publish_with_movement(snapshot, None);
+    }
+
+    fn publish_with_movement(&mut self, snapshot: Snapshot, movement: Option<&str>) {
+        // Preserve the cause across intervening updates, including the error
+        // published immediately after a server kick, until another transition.
+        if movement.is_some() || snapshot.reconnecting || snapshot.current_room != self.snapshot.current_room {
+            self.self_movement = movement.map(str::to_owned);
+        }
         self.snapshot = snapshot;
         self.revision = self.revision.wrapping_add(1);
     }
@@ -1086,6 +1118,7 @@ async fn run(
         {
             continue;
         }
+        let mut movement = None;
         let Some(event) = files.observe(event) else {
             continue;
         };
@@ -1349,6 +1382,7 @@ async fn run(
                 );
                 let book = con.get_state().map_err(|e| e.to_string())?;
                 let current = book.clients.get(&book.own_client).map(|me| me.channel.0);
+                movement = self_movement(&events, book.own_client);
                 inbox.lock().unwrap().receive(events, book.own_client, current, |id| {
                     book.clients.get(&id)
                         .and_then(|client| client.uid.as_ref())
@@ -1543,7 +1577,7 @@ async fn run(
         let mut room_groups = group_management::listed_groups(book, GroupKind::Room, true);
         // The pinned bookkeeping library keeps old list entries until reconnect.
         room_groups.retain(|group| !deleted_room_groups.contains(&group.id));
-        state.lock().unwrap().publish(Snapshot {
+        state.lock().unwrap().publish_with_movement(Snapshot {
             server: book.server.name.clone(),
             server_key: server_key.clone(),
             identity_uid: identity_uid.clone(),
@@ -1554,7 +1588,7 @@ async fn run(
             current_room: current_room.map(|room| room.0),
             peer_ids,
             error: None,
-        });
+        }, movement);
         // ClientUpdated supplies the confirmed name and also updates tsclientlib's reconnect options.
         if pending_nickname.as_ref().is_some_and(|change| {
             change.accepted && self_client.is_some_and(|me| me.name == change.request.nickname)
@@ -1590,6 +1624,37 @@ fn replace_audio(previous: &voice::AudioIo, current: &Mutex<Arc<Voice>>) -> voic
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+
+    #[test]
+    fn movement_is_scoped_to_the_affected_room_or_disconnect() {
+        use tsclientlib::events::{Event, ExtraInfo, PropertyId, PropertyValue};
+        use tsclientlib::{ChannelId, ClientId};
+        use tsproto_types::Reason;
+        let own = ClientId(1);
+        let event = |id, reason| Event::PropertyChanged {
+            id: PropertyId::ClientChannel(id),
+            old: PropertyValue::ChannelId(ChannelId(2)),
+            extra: ExtraInfo { reason: Some(reason) },
+            invoker: None,
+        };
+        assert_eq!(self_movement(&[event(ClientId(2), Reason::Moved)], own), None);
+        assert_eq!(self_movement(&[event(own, Reason::None)], own), None);
+        assert_eq!(self_movement(&[event(own, Reason::Moved)], own), Some("self.moved"));
+        assert_eq!(self_movement(&[event(own, Reason::KickChannel)], own), Some("self.kicked"));
+
+        let mut state = SnapshotUpdate::default();
+        let room = |id| Snapshot { current_room: Some(id), ..Default::default() };
+        state.publish_with_movement(room(2), Some("self.moved"));
+        state.publish(room(2));
+        assert_eq!(state.self_movement.as_deref(), Some("self.moved"));
+        state.publish(room(3));
+        assert!(state.self_movement.is_none());
+        state.publish_with_movement(Snapshot::default(), Some("self.kicked"));
+        state.publish(Snapshot { error: Some("closed".into()), ..Default::default() });
+        assert_eq!(state.self_movement.as_deref(), Some("self.kicked"));
+        state.publish(Snapshot { reconnecting: true, ..Default::default() });
+        assert!(state.self_movement.is_none());
+    }
 
     #[test]
     fn cursors_are_independent_and_include_in_place_changes() {
