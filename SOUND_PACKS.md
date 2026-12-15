@@ -4,6 +4,10 @@ Open **Settings → Sounds** to choose a pack, preview clips or change the sound
 
 在「设置 → 音效」选择音效包，逐项试听和开关提示音。关闭分组标题旁的开关会暂停整组提示音和试听，再打开时恢复各项原来的选择。音效音量独立于通话音量。更换包保留本机开关和音量，导出也不会带上这些偏好。Mac、iPhone、iPad 和 Android 可以互相交换同一种文件。
 
+The sound volume slider runs from 0% (silent) to 200%. The center mark is 100%, the default level. Above 100%, OpenTS boosts each clip by up to 6 dB, reducing the gain if its peaks would clip. This affects previews and sound effects, including intercom cues. Voice playback and exported audio stay unchanged.
+
+音效音量可调范围为 0%～200%。0% 为静音，中点 100% 为默认原音量。超过 100% 时，OpenTS 会根据每段音效的峰值限制增益，最高约 +6 dB，避免单段音效放大后失真。该设置适用于试听和所有音效，包括对讲提示音。通话人声和导出的音频文件保持原样。
+
 ## Create a pack / 制作音效包
 
 Start by exporting a built-in pack, or put this UTF-8 `manifest.json` alongside a WAV file named `chime.wav`. Zip both files and rename the archive to `Chime.otspack`.
