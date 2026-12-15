@@ -26,6 +26,16 @@ struct RoomCaptureCheck {
         for i in 0..<960 {
             precondition(frames[0][2 * i] == 0.5 && frames[0][2 * i + 1] == -0.25)
         }
+        // Grow the converter scratch, then reuse it for a shorter tap. Earlier
+        // retained packets must not change when later taps are converted.
+        let retained = feed(2400, left: 0.75, right: -1, epoch: 3)
+        precondition(retained.count == 2)
+        let joined = feed(480, left: 0.125, right: 0, epoch: 3)
+        precondition(joined.count == 1)
+        precondition(joined[0][958] == 0.75 && joined[0][959] == -1)
+        precondition(joined[0][960] == 0.125 && joined[0][961] == 0)
+        precondition(retained.allSatisfy { $0[1918] == 0.75 && $0[1919] == -1 })
+        precondition(frames[0][0] == 0.5 && frames[0][1] == -0.25)
         gate.configure(held: false, threshold: nil)
         precondition(feed(960, left: 1, right: 1, epoch: 3).isEmpty)
 

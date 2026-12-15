@@ -143,6 +143,9 @@ final class CaptureGate: @unchecked Sendable {
     private let lock = NSLock()
     private var epoch: UInt64 = 0
     private var held = false
+    // Only accessed under lock. The converter writes synchronously and no
+    // pointer to this scratch buffer escapes consume().
+    private var converted: AVAudioPCMBuffer?
     private var remainder: [Float] = []
     private var preview: Preview?
 
@@ -222,10 +225,18 @@ final class CaptureGate: @unchecked Sendable {
         guard epoch != 0, preview != nil || held || threshold != nil || calibration != nil else { return true }
         let format = converter.outputFormat
         let capacity = ceil(Double(input.frameLength) * format.sampleRate / input.format.sampleRate) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(capacity)) else {
+        if converted?.format != format {
+            converted = nil
+            remainder.removeAll(keepingCapacity: true)
+        }
+        if (converted?.frameCapacity ?? 0) < UInt32(capacity) {
+            converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(capacity))
+        }
+        guard let output = converted else {
             preview?.conversionFailed()
             return false
         }
+        output.frameLength = 0
         var supplied = false
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, result in
@@ -240,33 +251,39 @@ final class CaptureGate: @unchecked Sendable {
         }
         let count = Int(output.frameLength)
         let width = Int(format.channelCount)
-        if width == 1 {
-            remainder.append(contentsOf: UnsafeBufferPointer(start: channels[0], count: count))
-        } else {
-            for i in 0..<count {
-                remainder.append(channels[0][i])
-                remainder.append(channels[1][i])
-            }
-        }
         let samplesPerPacket = 960 * width
-        while remainder.count >= samplesPerPacket {
-            let frame = remainder.prefix(samplesPerPacket)
+        remainder.reserveCapacity(samplesPerPacket)
+        var cursor = 0
+        while cursor < count {
+            let end = min(count, cursor + (samplesPerPacket - remainder.count) / width)
+            if width == 1 {
+                remainder.append(contentsOf: UnsafeBufferPointer(start: channels[0] + cursor, count: end - cursor))
+            } else {
+                for i in cursor..<end {
+                    remainder.append(channels[0][i])
+                    remainder.append(channels[1][i])
+                }
+            }
+            cursor = end
+            guard remainder.count == samplesPerPacket else { break }
+            // The packet is a value. Swift keeps its storage when a preview,
+            // recording or asynchronous sender retains that packet.
             if let preview {
-                preview.measure(Array(frame))
+                preview.measure(remainder)
             } else if calibration != nil {
-                level = MicrophoneCapture.levelDBFS(frame)
+                level = MicrophoneCapture.levelDBFS(remainder[...])
                 if calibration.map({ $0.count < 150 }) == true { calibration?.append(level) }
             } else if let threshold {
-                level = MicrophoneCapture.levelDBFS(frame)
+                level = MicrophoneCapture.levelDBFS(remainder[...])
                 if level >= threshold { tailFrames = 13 }
                 if tailFrames > 0 {
-                    send(Array(frame))
+                    send(remainder)
                     tailFrames -= 1
                 }
             } else {
-                send(Array(frame))
+                send(remainder)
             }
-            remainder.removeFirst(samplesPerPacket)
+            remainder.removeAll(keepingCapacity: true)
         }
         return true
     }
