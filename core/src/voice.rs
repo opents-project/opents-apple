@@ -451,8 +451,21 @@ struct Priority {
     active_at: Option<Instant>,
 }
 
+fn decode_mono_i16(pcm: &[u8]) -> Vec<f32> {
+    pcm.chunks_exact(2)
+        .map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0)
+        .collect()
+}
+
+struct MixBuffers {
+    output: [f32; FRAME * 2],
+    ordinary: [f32; FRAME * 2],
+    samples: [f32; FRAME * 2],
+}
+
 #[derive(Default)]
 struct Playback {
+    scratch: Option<Box<MixBuffers>>,
     receive_tone_enabled: bool,
     heard_whispers: HashSet<Source>,
     receive_tail: Option<ReceiveTail>,
@@ -469,14 +482,30 @@ struct Playback {
 }
 
 impl Playback {
-    fn render(&mut self) -> Vec<f32> {
-        let mut output = vec![0.0; FRAME * 2];
-        let mut ordinary = [0.0; FRAME * 2];
-        let mut samples = [0.0; FRAME * 2];
+    fn render(&mut self) -> Option<&[f32]> {
+        // A waiting jitter buffer and a trailing whisper cue both need the playback clock.
+        let idle = self.streams.is_empty() && self.receive_tail.is_none();
+        if idle && self.audible_at.is_empty() {
+            return None;
+        }
         let now = Instant::now();
+        self.audible_at
+            .retain(|_, at| now.saturating_duration_since(*at) < SPEAKING_HOLD);
+        if idle {
+            return None;
+        }
+        let MixBuffers { output, ordinary, samples } = self.scratch.get_or_insert_with(|| {
+            Box::new(MixBuffers {
+                output: [0.0; FRAME * 2],
+                ordinary: [0.0; FRAME * 2],
+                samples: [0.0; FRAME * 2],
+            })
+        }).as_mut();
+        output.fill(0.0);
+        ordinary.fill(0.0);
         let mut tail_start = None;
         self.streams.retain(|source, (uid, talker)| {
-            let rendered = talker.render(&mut samples);
+            let rendered = talker.render(samples);
             self.stats.rx_concealed_frames += rendered.concealed_frames as u64;
             self.stats.rx_recovered_frames += rendered.recovered_frames as u64;
             let pcm = &samples[..rendered.samples];
@@ -506,9 +535,9 @@ impl Playback {
                 self.priority.active_at = Some(now);
             }
             let bus: &mut [f32] = if source.2 || prioritized {
-                &mut output
+                &mut output[..]
             } else {
-                &mut ordinary
+                &mut ordinary[..]
             };
             if let Some((_, parameters)) = self.spatial_positions.get(&source.1) {
                 if !mix.muted {
@@ -528,8 +557,6 @@ impl Playback {
                 true
             }
         });
-        self.audible_at
-            .retain(|_, at| now.saturating_duration_since(*at) < SPEAKING_HOLD);
         // Coalesce overlapping releases; a group finishing together must not amplify the cue.
         let mut offset = 0;
         if self.receive_tail.is_none() {
@@ -552,10 +579,10 @@ impl Playback {
             .filter(|at| now.saturating_duration_since(*at) < PRIORITY_HOLD)
             .and(self.priority.gain)
             .unwrap_or(1.0);
-        for (sample, ordinary) in output.iter_mut().zip(ordinary) {
+        for (sample, ordinary) in output.iter_mut().zip(ordinary.iter().copied()) {
             *sample = (*sample + ordinary * dim).clamp(-1.0, 1.0);
         }
-        output
+        Some(output)
     }
 
     fn forget_speaker(&mut self, source: Source) {
@@ -1148,6 +1175,19 @@ impl Voice {
         self.enabled.send_replace(capture.devices);
     }
 
+    /// One mono i16 LE frame.
+    pub fn submit_pcm_i16(&self, epoch: u64, pcm: Vec<u8>) {
+        if pcm.len() == FRAME * 2 {
+            self.submit_pcm(epoch, decode_mono_i16(&pcm));
+        }
+    }
+
+    pub fn submit_group_pcm_i16(&self, token: u64, segment: u64, pcm: Vec<u8>) {
+        if pcm.len() == FRAME * 2 {
+            self.submit_group_pcm(token, segment, decode_mono_i16(&pcm));
+        }
+    }
+
     pub fn submit_pcm(&self, epoch: u64, samples: Vec<f32>) {
         self.enqueue_pcm(epoch, 0, samples);
     }
@@ -1348,6 +1388,20 @@ impl Voice {
 
     pub fn playback_frame(&self) -> Vec<f32> {
         self.playback.lock().unwrap().render()
+            .map_or_else(|| vec![0.0; FRAME * 2], <[f32]>::to_vec)
+    }
+
+    /// One interleaved stereo f32 LE frame. Empty means FRAME silent stereo samples.
+    pub fn playback_pcm(&self) -> Vec<u8> {
+        let mut playback = self.playback.lock().unwrap();
+        let Some(samples) = playback.render() else {
+            return Vec::new();
+        };
+        let mut pcm = Vec::with_capacity(samples.len() * 4);
+        for sample in samples {
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        pcm
     }
 }
 
@@ -1458,6 +1512,61 @@ mod tests {
             count += 1;
         }
         (power / count as f64).sqrt()
+    }
+
+    #[test]
+    fn byte_playback_matches_float_frames_and_does_not_allocate_idle_scratch() {
+        let voice = Voice::pair().voice;
+        let reference = Voice::pair().voice;
+        for receiver in [&voice, &reference] {
+            receiver.set_devices(false, true, false, false);
+        }
+        assert!(voice.playback_pcm().is_empty());
+        assert!(voice.playback.lock().unwrap().scratch.is_none());
+        assert_eq!(reference.playback_frame(), vec![0.0; FRAME * 2]);
+        let encoder = encoder().unwrap();
+        for id in 0..7 {
+            let packet = tone_packet(&encoder, id, 7, 480.0);
+            deliver(&voice, packet.clone(), 42);
+            deliver(&reference, packet, 42);
+        }
+        let mut heard = false;
+        for _ in 0..6 {
+            let pcm = voice.playback_pcm();
+            let expected = reference.playback_frame();
+            assert_eq!(pcm.len(), FRAME * 8);
+            for (bytes, sample) in pcm.chunks_exact(4).zip(expected) {
+                assert_eq!(bytes, sample.to_le_bytes());
+                heard |= sample.abs() > 0.01;
+            }
+        }
+        assert!(heard);
+    }
+
+    #[test]
+    fn byte_capture_validates_size_epoch_and_whisper_segment() {
+        let mut io = Voice::pair();
+        io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
+        io.voice.set_devices(true, true, false, false);
+        let epoch = io.voice.capture_epoch();
+        let pcm = [0, 128, 255, 127].repeat(FRAME / 2);
+        io.voice.submit_pcm_i16(epoch, vec![0; FRAME * 2 - 1]);
+        io.voice.submit_pcm_i16(epoch, vec![0; FRAME * 4]);
+        io.voice.submit_pcm_i16(epoch, pcm.clone());
+        let frame = io.capture.try_recv().unwrap();
+        assert_eq!(frame.samples.len(), FRAME);
+        assert_eq!(frame.samples[..2], [-1.0, 32767.0 / 32768.0]);
+        let token = io.voice.begin_group_whisper(WhisperTargets {
+            rooms: vec![8],
+            client_uids: vec![],
+        });
+        io.voice.submit_pcm_i16(epoch, pcm.clone());
+        io.voice.submit_group_pcm_i16(token, 0, pcm.clone());
+        io.voice.submit_group_pcm_i16(token, 9, pcm);
+        let whisper = io.capture.try_recv().unwrap();
+        assert_eq!(whisper.group_segment, 9);
+        assert_eq!(whisper.samples, frame.samples);
+        assert!(io.capture.try_recv().is_err());
     }
 
     #[test]
