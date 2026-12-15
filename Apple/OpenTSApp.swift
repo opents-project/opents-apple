@@ -105,11 +105,16 @@ private final class MacApplicationDelegate: NSObject, NSApplicationDelegate, UNU
     private var waitingForConnections = false
     private var menuUpdateScheduled = false
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let value = response.notification.request.content.userInfo[ClientNotifications.pokeKey] as? String,
-              let id = UUID(uuidString: value) else { return }
-        await MainActor.run { tabs?.pokeInbox.present(id) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                           withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // Keep the notification completion on the main thread, as on iOS.
+        Task { @MainActor in
+            defer { completionHandler() }
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                  let value = response.notification.request.content.userInfo[ClientNotifications.pokeKey] as? String,
+                  let id = UUID(uuidString: value) else { return }
+            tabs?.pokeInbox.present(id, highlight: true)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

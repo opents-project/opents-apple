@@ -120,16 +120,21 @@ final class MobileNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
         return true
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
-        let info = response.notification.request.content.userInfo
-        if let value = info[ClientNotifications.pokeKey] as? String, let id = UUID(uuidString: value) {
-            await MainActor.run { tabs?.pokeInbox.present(id) }
-            return
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                           withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // The async delegate bridge can finish off-main while UIKit restores the scene.
+        Task { @MainActor in
+            defer { completionHandler() }
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+            let info = response.notification.request.content.userInfo
+            if let value = info[ClientNotifications.pokeKey] as? String, let id = UUID(uuidString: value) {
+                tabs?.pokeInbox.present(id, highlight: true)
+                return
+            }
+            guard let payload = info[MobileChatNotification.payloadKey] as? Data,
+                  let target = try? JSONDecoder().decode(MobileChatNotification.self, from: payload) else { return }
+            openedChat = target
         }
-        guard let payload = info[MobileChatNotification.payloadKey] as? Data,
-              let target = try? JSONDecoder().decode(MobileChatNotification.self, from: payload) else { return }
-        await MainActor.run { openedChat = target }
     }
 }
 #endif

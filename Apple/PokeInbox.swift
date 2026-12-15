@@ -17,7 +17,10 @@ struct PokeReminder: Identifiable, Equatable {
 final class PokeInbox: ObservableObject {
     weak var tabs: ServerTabs?
     @Published private(set) var items: [PokeReminder] = []
-    @Published var presentedID: UUID?
+    @Published var presentedID: UUID? {
+        didSet { if presentedID == nil { highlightedID = nil } }
+    }
+    private(set) var highlightedID: UUID?
 
     var current: PokeReminder? {
         presentedID == nil ? items.first(where: \.queued) : nil
@@ -98,9 +101,10 @@ final class PokeInbox: ObservableObject {
         items = next
     }
 
-    func present(_ id: UUID) {
+    func present(_ id: UUID, highlight: Bool = false) {
         guard items.contains(where: { $0.id == id }) else { return }
         collapseAll()
+        highlightedID = highlight ? id : nil
         presentedID = id
     }
 

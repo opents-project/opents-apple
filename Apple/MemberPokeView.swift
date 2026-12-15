@@ -317,6 +317,7 @@ private struct PokeList: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 12)
+        .background(inbox.highlightedID == poke.id ? Color.accentColor.opacity(0.12) : Color.clear)
         .id(poke.id)
     }
 }

@@ -44,8 +44,12 @@ enum PokeInboxCheck {
         precondition(inbox.items.isEmpty && inbox.presentedID == nil && inbox.current == nil)
         let background = inbox.receive([repeated], from: first, foreground: false)!
         precondition(inbox.current == nil && inbox.items.count == 1)
+        inbox.present(background, highlight: true)
+        precondition(inbox.presentedID == background && inbox.highlightedID == background)
+        inbox.presentedID = nil
+        precondition(inbox.highlightedID == nil)
         inbox.present(background)
-        precondition(inbox.presentedID == background)
+        precondition(inbox.presentedID == background && inbox.highlightedID == nil)
         inbox.clear()
 
         let alice = RoomMember(clientId: 9, databaseId: 27, name: "Alice", isSelf: false, uid: "alice",
