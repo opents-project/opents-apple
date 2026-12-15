@@ -81,6 +81,16 @@
         }
       }
     },
+    "Turning this group off preserves your individual sound settings.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭此组后，各项音效的开关设置会保留。"
+          }
+        }
+      }
+    },
     "Connections & Rooms": {
       "localizations": {
         "zh-Hans": {

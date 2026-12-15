@@ -1,5 +1,17 @@
 import Foundation
 
+enum SoundEventGroup: String, CaseIterable, Identifiable {
+    case connections, devices, messages, intercom, server
+
+    var id: String { rawValue }
+    var preferenceKey: String { "soundGroup.v1." + rawValue }
+    var events: [SoundEvent] { SoundEvent.allCases.filter { $0.group == self } }
+
+    func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: preferenceKey) as? Bool ?? true
+    }
+}
+
 /// The raw values are shared by .otspack manifests and both native clients.
 enum SoundEvent: String, CaseIterable, Identifiable, Sendable {
     case connected = "server.connected"
@@ -26,6 +38,16 @@ enum SoundEvent: String, CaseIterable, Identifiable, Sendable {
     case permissionDenied = "permission.denied"
 
     var id: String { rawValue }
+
+    var group: SoundEventGroup {
+        switch self {
+        case .connected, .disconnected, .lost, .reconnected, .roomChanged, .memberJoined, .memberLeft: .connections
+        case .micMuted, .micUnmuted, .speakerMuted, .speakerUnmuted: .devices
+        case .privateMessage, .roomMessage, .serverMessage, .poke: .messages
+        case .intercomStart, .intercomEnd, .receiveEnd, .intercomFailed: .intercom
+        case .moved, .kicked, .permissionDenied: .server
+        }
+    }
 
     var preferenceKey: String {
         switch self {
@@ -57,7 +79,7 @@ enum SoundEvent: String, CaseIterable, Identifiable, Sendable {
     }
 
     func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: preferenceKey) as? Bool ?? enabledByDefault(in: defaults)
+        group.isEnabled(in: defaults) && (defaults.object(forKey: preferenceKey) as? Bool ?? enabledByDefault(in: defaults))
     }
 
     var defaultResource: String {

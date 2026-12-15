@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 
 @main
 enum SoundPackCheck {
@@ -23,6 +24,7 @@ enum SoundPackCheck {
         precondition(!SoundEvent.kicked.isEnabled(in: defaults))
         precondition(!SoundEvent.privateMessage.isEnabled(in: defaults))
 
+        checkGroups(root: root)
         let app = Bundle(path: "build/Xcode/Build/Products/Debug/OpenTS.app")!
         let archive = root.appending(path: "test.otspack")
         for pack in SoundPack.builtIns {
@@ -60,5 +62,40 @@ enum SoundPackCheck {
         let second = try SoundPack.importFile(archive, into: root)
         precondition(second.clips == legacy.clips && second.name == legacy.name)
         print("PASS: sound pack preferences, bundled resources, WAVs, import, export, fallback and deletion")
+    }
+
+    @MainActor private static func checkGroups(root: URL) {
+        let suite = "OpenTS.SoundGroups.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = SoundPackLibrary(defaults: defaults, root: root)
+        let groups = SoundEventGroup.allCases
+        precondition(groups.count == 5 && groups.flatMap(\.events) == SoundEvent.allCases)
+        var toneStates: [Bool] = []
+        let token = NotificationCenter.default.publisher(for: RoomSounds.receiveToneChanged)
+            .sink { _ in toneStates.append(SoundEvent.receiveEnd.isEnabled(in: defaults)) }
+        defer { token.cancel() }
+        for group in groups {
+            precondition(library.isEnabled(group))
+            for event in group.events {
+                defaults.set(event != group.events.first, forKey: event.preferenceKey)
+            }
+            let previous = SoundEvent.allCases.map { $0.isEnabled(in: defaults) }
+            library.setEnabled(false, for: group)
+            library.setEnabled(false, for: group)
+            let restored = SoundPackLibrary(defaults: defaults, root: root)
+            precondition(!restored.isEnabled(group))
+            for (event, enabled) in zip(SoundEvent.allCases, previous) {
+                precondition(event.isEnabled(in: defaults) == (event.group != group && enabled))
+                if event.group == group {
+                    precondition(!restored.play(event, outputDeviceUID: nil))
+                    precondition(!restored.play(event, outputDeviceUID: nil, previewing: true))
+                }
+            }
+            restored.setEnabled(true, for: group)
+            precondition(SoundEvent.allCases.map { $0.isEnabled(in: defaults) } == previous)
+        }
+        precondition(toneStates == [false, true])
+        print("PASS: group isolation, persisted switches, preview blocking, intercom tail notifications and restoration")
     }
 }

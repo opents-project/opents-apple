@@ -34,11 +34,9 @@ struct SoundPackSettingsView: View {
     var body: some View {
         Form {
             packControls
-            sounds("Connections & Rooms", [.connected, .disconnected, .lost, .reconnected, .roomChanged, .memberJoined, .memberLeft])
-            sounds("Microphone & Speakers", [.micMuted, .micUnmuted, .speakerMuted, .speakerUnmuted])
-            sounds("Messages", [.privateMessage, .roomMessage, .serverMessage, .poke])
-            sounds("Intercom", [.intercomStart, .intercomEnd, .receiveEnd, .intercomFailed])
-            sounds("Server Events", [.moved, .kicked, .permissionDenied])
+            ForEach(SoundEventGroup.allCases) { group in
+                sounds(group)
+            }
         }
         .formStyle(.grouped)
         #if os(iOS)
@@ -122,9 +120,10 @@ struct SoundPackSettingsView: View {
         .disabled(busy)
     }
 
-    private func sounds(_ title: LocalizedStringKey, _ events: [SoundEvent]) -> some View {
-        Section(title) {
-            ForEach(events) { event in
+    private func sounds(_ group: SoundEventGroup) -> some View {
+        let enabled = library.isEnabled(group)
+        return Section {
+            ForEach(group.events) { event in
                 SoundSwitch(event: event, muted: library.volume == 0) {
                     #if os(macOS)
                     let device = audio.devices.actual[.output]?.uid
@@ -135,7 +134,22 @@ struct SoundPackSettingsView: View {
                         failure = String(localized: "Couldn’t play this sound.")
                     }
                 }
+                .disabled(!enabled)
             }
+        } header: {
+            HStack {
+                Text(group.title).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Toggle(group.title, isOn: Binding(
+                    get: { library.isEnabled(group) },
+                    set: { library.setEnabled($0, for: group) }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel(Text(group.title))
+                .accessibilityHint("Turning this group off preserves your individual sound settings.")
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -233,6 +247,18 @@ private struct SoundSwitch: View {
                 .onChange(of: enabled) {
                     if event == .receiveEnd { SoundPackLibrary.shared.notifyToneChanged() }
                 }
+        }
+    }
+}
+
+private extension SoundEventGroup {
+    var title: LocalizedStringKey {
+        switch self {
+        case .connections: "Connections & Rooms"
+        case .devices: "Microphone & Speakers"
+        case .messages: "Messages"
+        case .intercom: "Intercom"
+        case .server: "Server Events"
         }
     }
 }

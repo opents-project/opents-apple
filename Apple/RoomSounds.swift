@@ -164,6 +164,25 @@ final class SoundPackLibrary: ObservableObject {
         packs.removeAll { $0.id == id }
     }
 
+    func isEnabled(_ group: SoundEventGroup) -> Bool {
+        group.isEnabled(in: defaults)
+    }
+
+    func setEnabled(_ enabled: Bool, for group: SoundEventGroup) {
+        guard enabled != isEnabled(group) else { return }
+        objectWillChange.send()
+        defaults.set(enabled, forKey: group.preferenceKey)
+        if !enabled {
+            for event in group.events {
+                lastPlay.removeValue(forKey: event)
+                guard let player = players[event] else { continue }
+                player.stop()
+                if preview === player { preview = nil }
+            }
+        }
+        if group == .intercom { notifyToneChanged() }
+    }
+
     func notifyToneChanged() {
         NotificationCenter.default.post(name: RoomSounds.receiveToneChanged, object: nil)
     }
@@ -191,6 +210,7 @@ final class SoundPackLibrary: ObservableObject {
     @discardableResult
     func play(_ event: SoundEvent, outputDeviceUID: String?, previewing: Bool = false) -> Bool {
         if previewing {
+            guard volume > 0, isEnabled(event.group) else { return false }
             stopPreview()
         } else {
             guard volume > 0, event.isEnabled(in: defaults), AppAudioMute.shared.state.allowsOutput || event == .speakerMuted else {
