@@ -116,6 +116,34 @@ pub struct Snapshot {
     pub error: Option<String>,
 }
 
+/// Session-local cursor. Comparing and cloning under the same lock keeps a
+/// publication racing a poll visible to that poll or to the next one.
+#[derive(Clone, Default, uniffi::Record)]
+pub struct SnapshotUpdate {
+    pub revision: u64,
+    pub snapshot: Snapshot,
+}
+
+impl SnapshotUpdate {
+    fn publish(&mut self, snapshot: Snapshot) {
+        self.snapshot = snapshot;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn remove_room_group(&mut self, id: u64) {
+        let groups = &mut self.snapshot.room_groups;
+        let count = groups.len();
+        groups.retain(|entry| entry.id != id);
+        if groups.len() != count {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn changed_since(&self, after: Option<u64>) -> Option<Self> {
+        (after != Some(self.revision)).then(|| self.clone())
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum JoinFailure {
     PermissionDenied { permission: Option<u32> },
@@ -182,7 +210,7 @@ struct PendingNickname {
 
 #[derive(uniffi::Object)]
 pub struct Session {
-    state: Arc<Mutex<Snapshot>>,
+    state: Arc<Mutex<SnapshotUpdate>>,
     voice: Arc<Mutex<Arc<Voice>>>,
     inbox: Arc<Mutex<chat::Inbox>>,
     messages: mpsc::Sender<chat::SendRequest>,
@@ -248,7 +276,7 @@ impl Session {
         login: LoginOptions,
         blocked_senders: Vec<String>,
     ) -> Arc<Self> {
-        let state = Arc::new(Mutex::new(Snapshot::default()));
+        let state = Arc::new(Mutex::new(SnapshotUpdate::default()));
         let worker = state.clone();
         let io = Voice::pair();
         let voice = Arc::new(Mutex::new(io.voice.clone()));
@@ -307,10 +335,10 @@ impl Session {
                     ))
                 });
             if let Err(error) = result {
-                *worker.lock().unwrap() = Snapshot {
+                worker.lock().unwrap().publish(Snapshot {
                     error: Some(error),
                     ..Default::default()
-                };
+                });
             }
             let (finished, signal) = &*worker_stopped;
             *finished.lock().unwrap() = true;
@@ -340,7 +368,7 @@ impl Session {
     }
 
     pub fn room_file_job(&self, room: u64, password: String) -> Arc<RoomFileJob> {
-        let generation = self.state.lock().unwrap().audio_generation;
+        let generation = self.state.lock().unwrap().snapshot.audio_generation;
         self.room_file_job_for_generation(room, password, generation)
     }
 
@@ -362,7 +390,12 @@ impl Session {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap().snapshot.clone()
+    }
+
+    /// Pass None for the initial snapshot, then the last revision from this session.
+    pub fn snapshot_if_changed(&self, after: Option<u64>) -> Option<SnapshotUpdate> {
+        self.state.lock().unwrap().changed_since(after)
     }
 
     pub fn request_member_details(&self, client_id: u16, database_id: u64, generation: u64) {
@@ -668,7 +701,7 @@ async fn run(
     group_power_hints: &Mutex<group_management::GroupPowerHints>,
     mut io: voice::AudioIo,
     current_voice: &Mutex<Arc<Voice>>,
-    state: &Mutex<Snapshot>,
+    state: &Mutex<SnapshotUpdate>,
 ) -> Result<(), String> {
     let identity = identity::read_stored(&identity)
         .ok_or_else(|| "Saved OpenTS identity is invalid".to_string())?;
@@ -1126,7 +1159,7 @@ async fn run(
                 if let Some(p) = pending_group.take() {
                     if let Some(group) = p.confirmed_room_deletion(&result) {
                         deleted_room_groups.insert(group);
-                        state.lock().unwrap().room_groups.retain(|entry| entry.id != group);
+                        state.lock().unwrap().remove_room_group(group);
                     }
                     p.finish(&con, result);
                 }
@@ -1368,12 +1401,12 @@ async fn run(
                     inbox.reset_pokes(audio_generation);
                     inbox.host_message(audio_generation, None);
                 }
-                *state.lock().unwrap() = Snapshot {
+                state.lock().unwrap().publish(Snapshot {
                     server_key: server_key.clone(),
                     reconnecting: true,
                     audio_generation,
                     ..Default::default()
-                };
+                });
                 continue;
             }
             _ => continue,
@@ -1508,7 +1541,7 @@ async fn run(
         let mut room_groups = group_management::listed_groups(book, GroupKind::Room, true);
         // The pinned bookkeeping library keeps old list entries until reconnect.
         room_groups.retain(|group| !deleted_room_groups.contains(&group.id));
-        *state.lock().unwrap() = Snapshot {
+        state.lock().unwrap().publish(Snapshot {
             server: book.server.name.clone(),
             server_key: server_key.clone(),
             identity_uid: identity_uid.clone(),
@@ -1519,7 +1552,7 @@ async fn run(
             current_room: current_room.map(|room| room.0),
             peer_ids,
             error: None,
-        };
+        });
         // ClientUpdated supplies the confirmed name and also updates tsclientlib's reconnect options.
         if pending_nickname.as_ref().is_some_and(|change| {
             change.accepted && self_client.is_some_and(|me| me.name == change.request.nickname)
@@ -1550,6 +1583,48 @@ fn replace_audio(previous: &voice::AudioIo, current: &Mutex<Arc<Voice>>) -> voic
     next.voice.inherit_talk_filter(&current);
     *current = next.voice.clone();
     next
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn cursors_are_independent_and_include_in_place_changes() {
+        let mut state = SnapshotUpdate::default();
+        let first = state.changed_since(None).unwrap();
+        assert!(state.changed_since(Some(first.revision)).is_none());
+        state.publish(Snapshot {
+            room_groups: vec![ListedGroup {
+                kind: GroupKind::Room,
+                id: 7,
+                name: "guest".into(),
+                icon_id: 0,
+            }],
+            ..Default::default()
+        });
+        let ready = state.changed_since(Some(first.revision)).unwrap();
+        assert_eq!(ready.snapshot.room_groups.len(), 1);
+        state.remove_room_group(8);
+        assert!(state.changed_since(Some(ready.revision)).is_none());
+        state.remove_room_group(7);
+        let next = state.changed_since(Some(ready.revision)).unwrap();
+        assert!(next.snapshot.room_groups.is_empty());
+        assert_eq!(state.changed_since(Some(first.revision)).unwrap().revision, next.revision);
+        state.publish(Snapshot {
+            reconnecting: true,
+            audio_generation: 2,
+            ..Default::default()
+        });
+        let reconnect = state.changed_since(Some(next.revision)).unwrap();
+        assert!(reconnect.snapshot.reconnecting);
+        state.publish(Snapshot {
+            error: Some("closed".into()),
+            ..Default::default()
+        });
+        let failed = state.changed_since(Some(reconnect.revision)).unwrap();
+        assert_eq!(failed.snapshot.error.as_deref(), Some("closed"));
+    }
 }
 
 #[cfg(test)]

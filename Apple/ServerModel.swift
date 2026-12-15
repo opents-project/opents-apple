@@ -241,9 +241,12 @@ final class ServerModel: ObservableObject {
         session = connection
         active = true
         observer = Task { [weak self] in
+            var revision: UInt64?
             var previous: Snapshot?
             while !Task.isCancelled {
-                let update = connection.snapshot()
+                let change = connection.snapshotIfChanged(after: revision)
+                guard let update = change?.snapshot ?? previous else { return }
+                if let change { revision = change.revision }
                 if let failure = update.error {
                     ClientDiagnostics.shared.record(.connectionFailed, connection: diagnostic)
                     self?.diagnosticConnection = nil
@@ -257,7 +260,7 @@ final class ServerModel: ObservableObject {
                     }
                     return
                 }
-                if update != previous {
+                if change != nil, update != previous {
                     if let self, let voice = self.audio.voice,
                        update.audioGeneration != previous?.audioGeneration
                         || (update.reconnecting && previous?.reconnecting != true) {
@@ -291,6 +294,7 @@ final class ServerModel: ObservableObject {
                     }
                     previous = update
                 }
+                // Inboxes and audio advance independently of room state.
                 self?.receiveChat(connection.takeChat())
                 if let self, let voice = self.audio.voice {
                     self.talkHistory.collect(from: voice, server: self.server, serverKey: self.roomTreeServerKey)
