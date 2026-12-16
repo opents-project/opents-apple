@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct PrivilegeKeyManagementView: View {
     let target: PrivilegeKeyTarget
     let rooms: [RoomNode]
@@ -27,7 +26,7 @@ struct PrivilegeKeyManagementView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        ServerManagementContent {
             Form {
                 LabeledContent("Server", value: target.server)
                 if creating {
@@ -43,6 +42,11 @@ struct PrivilegeKeyManagementView: View {
             .navigationTitle(creating ? "New Privilege Key" : "Manage Privilege Keys")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    #if os(iOS)
+                    if creating {
+                        Button("Cancel") { creating = false; error = nil }.disabled(busy)
+                    }
+                    #else
                     Button(creating ? "Cancel" : "Done") {
                         if creating {
                             creating = false
@@ -52,6 +56,7 @@ struct PrivilegeKeyManagementView: View {
                         }
                     }
                     .disabled(busy)
+                    #endif
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if creating {
@@ -64,7 +69,9 @@ struct PrivilegeKeyManagementView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 520, minHeight: 380)
+        #endif
         .task { await loadList() }
         .interactiveDismissDisabled(busy)
         .alert("Revoke This Privilege Key?", isPresented: Binding(
@@ -259,4 +266,3 @@ struct PrivilegeKeyManagementView: View {
         }
     }
 }
-#endif

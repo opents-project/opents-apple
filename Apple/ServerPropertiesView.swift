@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct ServerPropertiesTarget: Identifiable {
     let session: Session
     let generation: UInt64
@@ -29,7 +28,7 @@ struct ServerPropertiesView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        ServerManagementContent {
             Form {
                 if baseline != nil {
                     TextField("Server Name", text: $name)
@@ -55,9 +54,11 @@ struct ServerPropertiesView: View {
             .disabled(busy)
             .navigationTitle("Server Properties")
             .toolbar {
+                #if os(macOS)
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }.disabled(busy)
                 }
+                #endif
                 ToolbarItem {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
                         .disabled(busy)
@@ -68,7 +69,9 @@ struct ServerPropertiesView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 530, minHeight: 345)
+        #endif
         .task { await refresh() }
         .interactiveDismissDisabled(busy)
     }
@@ -125,4 +128,3 @@ struct ServerPropertiesView: View {
         error = NSLocalizedString(failure, comment: "Virtual server properties error")
     }
 }
-#endif

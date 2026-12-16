@@ -25,7 +25,9 @@ struct ServerLogWindow: View {
     }
 }
 
-private struct LiveServerLogView: View {
+#endif
+
+struct LiveServerLogView: View {
     let session: Session
     let generation: UInt64
     let server: String
@@ -44,7 +46,9 @@ private struct LiveServerLogView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 460, minHeight: 300)
+        #endif
         .navigationTitle("Server log · \(server)")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -66,24 +70,28 @@ private struct LiveServerLogView: View {
                     .accessibilityHidden(true)
                 TextField("Search loaded entries", text: $filter.search)
             }
-            HStack {
-                Picker("Level", selection: $filter.level) {
-                    Text("All levels").tag(nil as String?)
-                    ForEach(levels, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
-                }
-                .disabled(levels.isEmpty)
-                Picker("Category", selection: $filter.category) {
-                    Text("All categories").tag(nil as String?)
-                    ForEach(categories, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
-                }
-                .disabled(categories.isEmpty)
-                Spacer()
-                Button("Clear filters") { filter = ServerLogFilter() }
-                    .disabled(filter.search.isEmpty && !filter.isActive)
+            ViewThatFits(in: .horizontal) {
+                HStack { filterControls(levels: levels, categories: categories) }.fixedSize()
+                VStack(alignment: .leading) { filterControls(levels: levels, categories: categories) }
             }
             .pickerStyle(.menu)
         }
         .padding(10)
+    }
+
+    @ViewBuilder private func filterControls(levels: [String], categories: [String]) -> some View {
+        Picker("Level", selection: $filter.level) {
+            Text("All levels").tag(nil as String?)
+            ForEach(levels, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+        }
+        .disabled(levels.isEmpty)
+        Picker("Category", selection: $filter.category) {
+            Text("All categories").tag(nil as String?)
+            ForEach(categories, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+        }
+        .disabled(categories.isEmpty)
+        Button("Clear filters") { filter = ServerLogFilter() }
+            .disabled(filter.search.isEmpty && !filter.isActive)
     }
 
     @ViewBuilder
@@ -160,4 +168,3 @@ private struct ServerLogRow: View {
         .textSelection(.enabled)
     }
 }
-#endif

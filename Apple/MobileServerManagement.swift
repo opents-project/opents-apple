@@ -1,5 +1,19 @@
-#if os(iOS)
 import SwiftUI
+
+// Mac presents each tool in a sheet. Mobile already has a navigation stack in the detail column.
+struct ServerManagementContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(macOS)
+        NavigationStack { content() }
+        #else
+        content().navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
+#if os(iOS)
 
 struct MobileServerManagement: View {
     @ObservedObject var model: ServerModel
@@ -8,7 +22,7 @@ struct MobileServerManagement: View {
     let isCurrent: () -> Bool
 
     private enum Page: Hashable {
-        case bans, complaints
+        case bans, complaints, log, keys, properties
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -26,6 +40,15 @@ struct MobileServerManagement: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section {
+                    NavigationLink(value: Page.properties) {
+                        Label("Server Properties", systemImage: "slider.horizontal.3")
+                    }
+                    NavigationLink(value: Page.keys) {
+                        Label("Manage Privilege Keys", systemImage: "key")
+                    }
+                    NavigationLink(value: Page.log) {
+                        Label("Server log", systemImage: "doc.text")
+                    }
                     NavigationLink(value: Page.bans) {
                         Label("Server Bans", systemImage: "hand.raised")
                     }
@@ -56,12 +79,20 @@ struct MobileServerManagement: View {
     }
 
     @ViewBuilder private func destination(_ page: Page) -> some View {
+        let current = { isCurrent() && selection == page }
         switch page {
+        case .properties:
+            ServerPropertiesView(target: .init(session: session, generation: generation), isCurrent: current)
+        case .keys:
+            PrivilegeKeyManagementView(target: .init(session: session, generation: generation, server: model.server),
+                                       rooms: model.rooms, isCurrent: current)
+        case .log:
+            LiveServerLogView(session: session, generation: generation, server: model.server)
         case .bans:
-            ServerBanListView(target: .init(session: session, generation: generation), isCurrent: isCurrent)
+            ServerBanListView(target: .init(session: session, generation: generation), isCurrent: current)
         case .complaints:
             ServerComplaintsView(target: .init(session: session, generation: generation, server: model.server),
-                                 isCurrent: isCurrent)
+                                 isCurrent: current)
         }
     }
 }
