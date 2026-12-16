@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 enum PermissionEditorScope {
     case serverGroup, roomGroup, member, room, roomMember
 
@@ -109,7 +108,9 @@ struct PermissionRuleEditorPane: View {
         } message: { permission in
             Text(permissionTitle(permission))
         }
+        #if os(macOS)
         .frame(minWidth: 420, minHeight: 340)
+        #endif
     }
 
     private var commonPermissions: some View {
@@ -336,7 +337,11 @@ struct PermissionRuleEditorPane: View {
                     .frame(width: 28, height: 24)
                     .contentShape(Rectangle())
             }
+        #if os(macOS)
             .menuStyle(.borderlessButton)
+        #else
+            .accessibilityLabel("Edit Permissions")
+        #endif
         }
         .padding(.vertical, 3)
     }
@@ -651,7 +656,11 @@ private struct PermissionDraftEditor: View {
                 }
             }
             .formStyle(.grouped)
+            #if os(macOS)
             .frame(maxHeight: 160)
+            #else
+            .frame(maxHeight: 220)
+            #endif
 
             Divider()
             HStack {
@@ -664,7 +673,9 @@ private struct PermissionDraftEditor: View {
             }
             .padding(12)
         }
+        #if os(macOS)
         .frame(width: 480, height: initial == nil && preselectedID == nil ? 500 : 260)
+        #endif
         .onAppear {
             if let initial {
                 selectedID = initial.id
@@ -691,4 +702,3 @@ private struct PermissionDraftEditor: View {
         dismiss()
     }
 }
-#endif

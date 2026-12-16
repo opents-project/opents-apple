@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct DirectPermissionEditorTarget: Identifiable {
     let id = UUID()
     let session: Session
@@ -96,7 +95,9 @@ struct DirectPermissionsView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 590, minHeight: 435)
+        #endif
         .task { await refresh() }
         .interactiveDismissDisabled(busy || !changes.isEmpty)
     }
@@ -163,4 +164,3 @@ struct DirectPermissionsView: View {
         writeError = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
 }
-#endif

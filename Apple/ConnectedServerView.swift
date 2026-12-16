@@ -86,8 +86,9 @@ struct ConnectedServerView: View {
     @State private var privilegeKeyManagementTarget: PrivilegeKeyTarget?
     @State private var serverPropertiesTarget: ServerPropertiesTarget?
     @State private var serverMembersTarget: ServerMembersTarget?
-    @State private var directPermissionTarget: DirectPermissionEditorTarget?
     #endif
+    @State private var directPermissionTarget: DirectPermissionEditorTarget?
+    @State private var memberPermissionTarget: MemberGroupAssignmentTarget?
     @State private var nicknameTarget: NicknameEditTarget?
     @State private var talkPowerRequestTarget: TalkPowerTarget?
     @State private var talkPowerChanging = false
@@ -100,7 +101,6 @@ struct ConnectedServerView: View {
     @State private var password = ""
     #if os(macOS)
     @State private var memberGroupAssignment: MemberGroupAssignmentTarget?
-    @State private var memberPermissionTarget: MemberGroupAssignmentTarget?
     @State private var sidebarPrioritySpeakerMember: MemberSelection?
     @State private var memberDragTargets = MemberDragTargets()
     @State private var memberMoveInProgress = false
@@ -813,13 +813,9 @@ struct ConnectedServerView: View {
         .sheet(item: $memberGroupAssignment) { target in
             MemberGroupAssignmentView(model: model, target: target)
         }
-        .sheet(item: $memberPermissionTarget) { target in
-            MemberPermissionsView(model: model, target: target)
-        }
         .onChange(of: tabSelected) { _, selected in
             if !selected {
                 memberGroupAssignment = nil
-                memberPermissionTarget = nil
                 ownRoomGroupChange = nil
                 roomGroupError = nil
                 banListTarget = nil
@@ -881,7 +877,6 @@ struct ConnectedServerView: View {
             if reconnecting {
                 #if os(macOS)
                 memberGroupAssignment = nil
-                memberPermissionTarget = nil
                 ownRoomGroupChange = nil
                 roomGroupError = nil
                 banListTarget = nil
@@ -958,6 +953,15 @@ struct ConnectedServerView: View {
             }
         }
         #endif
+        .sheet(item: $memberPermissionTarget) { target in
+            MemberPermissionsView(model: model, target: target)
+        }
+        .sheet(item: $directPermissionTarget) { target in
+            DirectPermissionsView(target: target) {
+                isSelectedConnection && model.connectedSession === target.session
+                    && model.generation == target.generation
+            }
+        }
         .onChange(of: isSelectedConnection) { _, selected in
             if !selected {
                 offlineMessagesTarget = nil
@@ -969,8 +973,9 @@ struct ConnectedServerView: View {
                 privilegeKeyManagementTarget = nil
                 serverPropertiesTarget = nil
                 serverMembersTarget = nil
-                directPermissionTarget = nil
                 #endif
+                directPermissionTarget = nil
+                memberPermissionTarget = nil
             }
         }
         .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in
@@ -983,8 +988,9 @@ struct ConnectedServerView: View {
             privilegeKeyManagementTarget = nil
             serverPropertiesTarget = nil
             serverMembersTarget = nil
-            directPermissionTarget = nil
             #endif
+            directPermissionTarget = nil
+            memberPermissionTarget = nil
         }
         .onChange(of: model.generation) { _, generation in
             privilegeKeyTarget = nil
@@ -995,8 +1001,9 @@ struct ConnectedServerView: View {
             privilegeKeyManagementTarget = nil
             serverPropertiesTarget = nil
             serverMembersTarget = nil
-            directPermissionTarget = nil
             #endif
+            directPermissionTarget = nil
+            memberPermissionTarget = nil
             if let offlineMessagesTarget, offlineMessagesTarget.generation != generation {
                 self.offlineMessagesTarget = nil
             }
@@ -1023,12 +1030,6 @@ struct ConnectedServerView: View {
         content
             .sheet(item: $serverMembersTarget) { target in
                 ServerMembersView(model: model, target: target) {
-                    isSelectedConnection && model.connectedSession === target.session
-                        && model.generation == target.generation
-                }
-            }
-            .sheet(item: $directPermissionTarget) { target in
-                DirectPermissionsView(target: target) {
                     isSelectedConnection && model.connectedSession === target.session
                         && model.generation == target.generation
                 }
@@ -1521,6 +1522,29 @@ struct ConnectedServerView: View {
         moderationError = error
     }
 
+    @ViewBuilder private func memberPermissionActions(_ member: RoomMember, room: Room,
+                                                      assignment: MemberGroupAssignmentTarget) -> some View {
+        Button("Effective permissions", systemImage: "checklist") {
+            guard isSelectedConnection, assignment.liveMember(in: model) != nil else { return }
+            memberPermissionTarget = assignment
+        }
+        Menu("Edit Permissions", systemImage: "pencil") {
+            Button("Member Permissions") {
+                guard isSelectedConnection, assignment.liveMember(in: model) != nil else { return }
+                directPermissionTarget = .init(session: assignment.session, generation: assignment.member.generation,
+                                               subject: .client(databaseId: member.databaseId), name: member.name)
+            }
+            Button("Room Member Permissions") {
+                guard isSelectedConnection, assignment.liveMember(in: model) != nil else { return }
+                directPermissionTarget = .init(
+                    session: assignment.session, generation: assignment.member.generation,
+                    subject: .roomClient(roomId: room.id, databaseId: member.databaseId),
+                    name: "\(member.name) · \(room.name)"
+                )
+            }
+        }
+    }
+
     #if os(iOS)
     @ViewBuilder private func mobileMemberActions(for member: RoomMember, in room: Room, target: MemberSelection,
                                                    avatarControls: AvatarControls?) -> some View {
@@ -1552,6 +1576,9 @@ struct ConnectedServerView: View {
             if member.databaseId != 0, let session = model.groupPermissionSession {
                 let assignment = MemberGroupAssignmentTarget(member: target, session: session, room: room.id)
                 let eligible = groupAssignmentAvailability(for: member, in: room)
+                Section("Permissions") {
+                    memberPermissionActions(member, room: room, assignment: assignment)
+                }
                 if !member.isSelf || eligible != nil {
                     Section("Moderation") {
                         if eligible?.server.isEmpty == false {
@@ -1609,25 +1636,7 @@ struct ConnectedServerView: View {
                     roomGroupMenu(for: member, target: assignment, eligible: eligible.room)
                 }
             }
-            Button("Effective permissions", systemImage: "checklist") {
-                guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                memberPermissionTarget = assignment
-            }
-            Menu("Edit Permissions", systemImage: "pencil") {
-                Button("Member Permissions") {
-                    guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                    directPermissionTarget = .init(session: session, generation: target.generation,
-                                                   subject: .client(databaseId: member.databaseId), name: member.name)
-                }
-                Button("Room Member Permissions") {
-                    guard tabSelected, assignment.liveMember(in: model) != nil else { return }
-                    directPermissionTarget = .init(
-                        session: session, generation: target.generation,
-                        subject: .roomClient(roomId: room.id, databaseId: member.databaseId),
-                        name: "\(member.name) · \(room.name)"
-                    )
-                }
-            }
+            memberPermissionActions(member, room: room, assignment: assignment)
         }
     }
 
@@ -1797,6 +1806,13 @@ struct ConnectedServerView: View {
             roomPlacement = RoomActionTarget(room: current, generation: generation)
         }
         .disabled(model.reconnecting)
+        Button("Room Permissions", systemImage: "checklist") {
+            guard isSelectedConnection, let current = liveRoom(room.id, generation: generation),
+                  let session = model.connectedSession else { return }
+            directPermissionTarget = .init(session: session, generation: generation,
+                                           subject: .room(roomId: current.id), name: current.name)
+        }
+        .disabled(model.reconnecting || model.connectedSession == nil)
         if includesDeletion { roomDeleteAction(room) }
     }
 
@@ -1811,19 +1827,11 @@ struct ConnectedServerView: View {
 
     #if os(macOS)
     @ViewBuilder private func roomRowActions(_ room: Room) -> some View {
-        let generation = model.generation
         roomJoinAction(room)
         roomSubscriptionMenu(room)
         roomManagementActions(room, includesDeletion: false)
         if !model.reconnecting { roomInvite(room) }
         roomFilesAction(room)
-        Button("Room Permissions", systemImage: "checklist") {
-            guard isSelectedConnection, let current = liveRoom(room.id, generation: generation),
-                  let session = model.connectedSession else { return }
-            directPermissionTarget = .init(session: session, generation: generation,
-                                           subject: .room(roomId: current.id), name: current.name)
-        }
-        .disabled(model.reconnecting || model.connectedSession == nil)
         roomDeleteAction(room)
     }
     #endif

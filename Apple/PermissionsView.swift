@@ -97,7 +97,6 @@ private struct PermissionOverviewSection: View {
     }
 }
 
-#if os(macOS)
 struct MemberPermissionsView: View {
     @ObservedObject var model: ServerModel
     let target: MemberGroupAssignmentTarget
@@ -145,7 +144,9 @@ struct MemberPermissionsView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 540, minHeight: 480)
+        #endif
         .onChange(of: member == nil, initial: true) { _, missing in
             if missing { dismiss() }
         }
@@ -175,7 +176,6 @@ struct MemberPermissionsView: View {
         }
     }
 }
-#endif
 
 #if DEBUG
 struct OfflinePermissionsView: View {
