@@ -30,7 +30,6 @@ struct MemberModerationTarget {
     }
 }
 
-#if os(macOS)
 struct ServerBanListTarget: Identifiable {
     let id = UUID()
     let session: Session
@@ -39,6 +38,7 @@ struct ServerBanListTarget: Identifiable {
 
 struct ServerBanListView: View {
     let target: ServerBanListTarget
+    var isCurrent: () -> Bool = { true }
     @Environment(\.dismiss) private var dismiss
     @State private var bans: [ServerBan] = []
     @State private var selection: UInt32?
@@ -48,7 +48,20 @@ struct ServerBanListView: View {
 
     private var selectedBan: ServerBan? { bans.first { $0.id == selection } }
 
-    var body: some View {
+    @ViewBuilder private var content: some View {
+        #if os(iOS)
+        MobileModerationList(title: "Server Bans", emptyTitle: "No Server Bans", symbol: "hand.raised",
+                             empty: bans.isEmpty, busy: busy, error: error, refresh: load) {
+            ForEach(bans, id: \.id) { ban in
+                Section {
+                    banRow(ban)
+                    Button("Unban", systemImage: "person.badge.plus", role: .destructive) {
+                        confirmation = ban
+                    }
+                }
+            }
+        }
+        #else
         VStack(alignment: .leading, spacing: 12) {
             Text("Server Bans").font(.headline)
             if let error {
@@ -60,18 +73,7 @@ struct ServerBanListView: View {
                 ContentUnavailableView("No Server Bans", systemImage: "hand.raised")
             } else {
                 List(bans, id: \.id, selection: $selection) { ban in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(banTitle(ban))
-                        Group {
-                            if !ban.ip.isEmpty { Text("IP pattern: \(ban.ip)") }
-                            if !ban.name.isEmpty { Text("Name pattern: \(ban.name)") }
-                            if !ban.uid.isEmpty { Text("Identity: \(ban.uid)") }
-                        }
-                        .foregroundStyle(.secondary)
-                        if !ban.reason.isEmpty {
-                            Text(verbatim: ban.reason).foregroundStyle(.secondary)
-                        }
-                    }
+                    banRow(ban)
                     .tag(ban.id)
                 }
             }
@@ -87,6 +89,11 @@ struct ServerBanListView: View {
         }
         .padding()
         .frame(minWidth: 460, minHeight: 290)
+        #endif
+    }
+
+    var body: some View {
+        content
         .task { await load() }
         .alert("Remove Server Ban?", isPresented: Binding(get: { confirmation != nil }, set: { visible in
             if !visible { confirmation = nil }
@@ -101,25 +108,42 @@ struct ServerBanListView: View {
         }
     }
 
+    private func banRow(_ ban: ServerBan) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(banTitle(ban))
+            Group {
+                if !ban.ip.isEmpty { Text("IP pattern: \(ban.ip)") }
+                if !ban.name.isEmpty { Text("Name pattern: \(ban.name)") }
+                if !ban.uid.isEmpty { Text("Identity: \(ban.uid)") }
+            }
+            .foregroundStyle(.secondary)
+            if !ban.reason.isEmpty {
+                Text(verbatim: ban.reason).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func banTitle(_ ban: ServerBan) -> String {
         ban.nickname.isEmpty ? String(localized: "Ban #\(ban.id)") : "\(ban.nickname) · #\(ban.id)"
     }
 
     @MainActor private func load() async {
-        guard !busy else { return }
+        guard !busy, isCurrent() else { return }
         busy = true
         defer { busy = false }
         let result = await target.session.listServerBans(generation: target.generation)
+        guard isCurrent() else { return }
         error = result.error
         bans = result.bans
         if selectedBan == nil { selection = nil }
     }
 
     @MainActor private func unban(_ ban: ServerBan) async {
-        guard !busy else { return }
+        guard !busy, isCurrent() else { return }
         busy = true
         let failure = await target.session.removeServerBan(id: ban.id, generation: target.generation)
         busy = false
+        guard isCurrent() else { return }
         if let failure {
             error = failure
         } else {
@@ -129,7 +153,6 @@ struct ServerBanListView: View {
         }
     }
 }
-#endif
 
 func memberActionFailure(_ error: String) -> Text {
     if error.hasPrefix("Server denied permission") || error.hasPrefix("PermissionsClientInsufficient") {

@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct ServerComplaintsTarget: Identifiable {
     let session: Session
     let generation: UInt64
@@ -24,7 +23,20 @@ struct ServerComplaintsView: View {
         complaints.first { $0.complaintID == selectedID }
     }
 
-    var body: some View {
+    @ViewBuilder private var content: some View {
+        #if os(iOS)
+        MobileModerationList(title: "Server Complaints", emptyTitle: "No Server Complaints", symbol: "flag",
+                             empty: complaints.isEmpty, busy: busy, error: error, refresh: load) {
+            ForEach(complaints, id: \.complaintID) { complaint in
+                Section {
+                    complaintRow(complaint)
+                    Button("Remove Complaint", systemImage: "trash", role: .destructive) {
+                        pendingRemoval = complaint
+                    }
+                }
+            }
+        }
+        #else
         VStack(alignment: .leading, spacing: 12) {
             Text("Server Complaints").font(.headline)
             Text(verbatim: target.server).foregroundStyle(.secondary)
@@ -62,6 +74,11 @@ struct ServerComplaintsView: View {
         }
         .padding()
         .frame(minWidth: 530, minHeight: 350)
+        #endif
+    }
+
+    var body: some View {
+        content
         .task { await load() }
         .alert("Remove This Complaint?", isPresented: Binding(get: { pendingRemoval != nil }, set: { visible in
             if !visible { pendingRemoval = nil }
@@ -140,4 +157,3 @@ private extension ServerComplaint {
         .init(target: targetDatabaseId, reporter: reporterDatabaseId)
     }
 }
-#endif

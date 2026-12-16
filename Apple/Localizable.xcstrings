@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Server Management": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器管理"
+          }
+        }
+      }
+    },
     "The server denied this member action (permission ID: %@).": {
       "localizations": {
         "zh-Hans": {

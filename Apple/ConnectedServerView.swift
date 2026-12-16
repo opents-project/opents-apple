@@ -69,6 +69,7 @@ struct ConnectedServerView: View {
     #if os(iOS)
     @State private var presentedIdentityUID = ""
     @State private var showingBookmarkManager = false
+    @State private var mobileManagementTarget: MobileManagementTarget?
     @State private var mobileGroupAssignment: MobileGroupAssignment?
     #endif
     @State private var savingConnectionBookmark: BookmarkEdit?
@@ -161,6 +162,12 @@ struct ConnectedServerView: View {
         let group: ListedGroup
     }
     #else
+    private struct MobileManagementTarget: Identifiable {
+        let id = UUID()
+        let session: Session
+        let generation: UInt64
+    }
+
     private struct MobileGroupAssignment: Identifiable {
         let target: MemberGroupAssignmentTarget
         let kind: GroupKind
@@ -405,6 +412,14 @@ struct ConnectedServerView: View {
             }
         #if os(iOS)
             .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
+            .sheet(item: $mobileManagementTarget) { target in
+                MobileServerManagement(model: model, session: target.session, generation: target.generation) {
+                    isSelectedConnection && mobileManagementTarget?.id == target.id &&
+                        model.connectedSession === target.session && model.generation == target.generation
+                }
+            }
+            .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in mobileManagementTarget = nil }
+            .onChange(of: model.generation) { _, _ in mobileManagementTarget = nil }
             .sheet(item: $mobileGroupAssignment) { assignment in
                 MemberGroupAssignmentView(model: model, target: assignment.target, kind: assignment.kind)
             }
@@ -418,6 +433,7 @@ struct ConnectedServerView: View {
             .onChange(of: model.connectedSession == nil) { _, disconnected in if disconnected { intercomExpanded = false } }
             .onChange(of: isSelectedConnection) { _, selected in
                 if !selected {
+                    mobileManagementTarget = nil
                     mobileGroupAssignment = nil
                     intercomExpanded = false
                 }
@@ -1460,6 +1476,7 @@ struct ConnectedServerView: View {
         .disabled(moderatingMember || model.reconnecting || (model.rooms.count == 1 && model.rooms.first?.children == nil))
         moderationButton(.kickRoom, target: target, name: name)
         moderationButton(.kickServer, target: target, name: name)
+        moderationButton(.banOneHour, target: target, name: name)
     }
 
     private func moderationButton(_ operation: MemberModeration, target: MemberGroupAssignmentTarget, name: String) -> some View {
@@ -1561,7 +1578,6 @@ struct ConnectedServerView: View {
             let target = MemberGroupAssignmentTarget(member: target, session: session, room: room.id)
             Divider()
             memberManagementButtons(target, name: member.name)
-            moderationButton(.banOneHour, target: target, name: member.name)
             banListButton
         }
         if member.databaseId != 0, let session = model.groupPermissionSession {
@@ -1991,6 +2007,10 @@ struct ConnectedServerView: View {
             if model.connectedSession != nil {
                 Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
                 Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
+                Button("Server Management", systemImage: "server.rack") {
+                    guard isSelectedConnection, let session = model.connectedSession else { return }
+                    mobileManagementTarget = .init(session: session, generation: model.generation)
+                }
                 ServerInviteCopyButton(address: model.address, perform: copyServerInvite)
                 if let room = model.currentRoom { roomInvite(room, currentOnly: true) }
             }
