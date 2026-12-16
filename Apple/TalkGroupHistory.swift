@@ -388,7 +388,9 @@ final class TalkGroupHistory: ObservableObject {
         playing = nil
     }
 
-    func collect(from voice: Voice, server: String, serverKey: String?, finish: Bool = false) {
+    @discardableResult
+    func collect(from voice: Voice, server: String, serverKey: String?, finish: Bool = false,
+                 isBlocked: (String) -> Bool = { _ in false }) -> Bool {
         let clips = voice.takeTalkHistory(finish: finish)
         append(clips.map {
             TalkGroupHistoryEntry(timestamp: Date(timeIntervalSince1970: Double($0.timestampMs) / 1000),
@@ -396,6 +398,9 @@ final class TalkGroupHistory: ObservableObject {
                                   pcm: TalkGroupHistoryEntry.pack($0.pcm), senderUID: $0.senderUid.isEmpty ? nil : $0.senderUid,
                                   sourceServerKey: serverKey)
         })
+        return !finish && clips.contains {
+            !$0.notPlayedLive && mutedLiveSenders[$0.senderUid] == nil && !isBlocked($0.senderUid)
+        }
     }
 }
 

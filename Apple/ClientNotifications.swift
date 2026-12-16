@@ -8,14 +8,14 @@ import UIKit
 #endif
 
 enum ClientNotificationKind: String, CaseIterable {
-    case privateMessage, roomMessage, serverMessage, poke, connectionInterrupted
+    case privateMessage, roomMessage, serverMessage, poke, intercom, connectionInterrupted
 
     static let enabledKey = "clientNotifications.v1.enabled"
 
     var preferenceKey: String { "clientNotifications.v1." + rawValue }
 
     var enabledByDefault: Bool {
-        self != .roomMessage && self != .serverMessage
+        self != .intercom && self != .roomMessage && self != .serverMessage
     }
 
     var title: String {
@@ -23,6 +23,7 @@ enum ClientNotificationKind: String, CaseIterable {
         case .privateMessage: String(localized: "New private message")
         case .roomMessage: String(localized: "New room message")
         case .serverMessage: String(localized: "New server message")
+        case .intercom: String(localized: "Incoming intercom")
         case .poke: String(localized: "You were poked")
         case .connectionInterrupted: String(localized: "Server connection interrupted")
         }
@@ -53,6 +54,7 @@ enum ClientNotificationKind: String, CaseIterable {
 
 @MainActor
 enum ClientNotifications {
+    nonisolated static let intercomKey = "opents.intercom"
     nonisolated static let pokeKey = "opents.poke"
 
     private static var postedPokes: Set<UUID> = []
@@ -83,7 +85,10 @@ enum ClientNotifications {
             content.userInfo[MobileChatNotification.payloadKey] = target
         }
         #endif
-        let request = UNNotificationRequest(identifier: (pokeID ?? UUID()).uuidString, content: content, trigger: nil)
+        // A long transmission can span several archive chunks. Keep one alert per connection.
+        if kind == .intercom { content.userInfo[intercomKey] = connectionID.uuidString }
+        let identifier = kind == .intercom ? content.threadIdentifier : (pokeID ?? UUID()).uuidString
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
@@ -127,6 +132,10 @@ final class MobileNotificationDelegate: NSObject, UIApplicationDelegate, UNUserN
             defer { completionHandler() }
             guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
             let info = response.notification.request.content.userInfo
+            if let value = info[ClientNotifications.intercomKey] as? String, let id = UUID(uuidString: value) {
+                tabs?.openNotifiedIntercom(id)
+                return
+            }
             if let value = info[ClientNotifications.pokeKey] as? String, let id = UUID(uuidString: value) {
                 tabs?.pokeInbox.present(id, highlight: true)
                 return

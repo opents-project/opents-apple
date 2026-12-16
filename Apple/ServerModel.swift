@@ -202,6 +202,8 @@ final class ServerModel: ObservableObject {
 
     private var diagnosticConnection: Int?
     private(set) var notificationConnectionID = UUID()
+    private(set) var intercomNotificationID = UUID()
+    @Published var pendingIntercomNavigation: UUID?
     @Published var pendingChatNavigation: ChatConversation?
     private(set) var submittedNickname = ""
     private(set) var submittedIdentityUID: String?
@@ -308,7 +310,10 @@ final class ServerModel: ObservableObject {
                 // Inboxes and audio advance independently of room state.
                 self?.receiveChat(connection.takeChat())
                 if let self, let voice = self.audio.voice {
-                    self.talkHistory.collect(from: voice, server: self.server, serverKey: self.roomTreeServerKey)
+                    if self.talkHistory.collect(from: voice, server: self.server, serverKey: self.roomTreeServerKey,
+                                                isBlocked: self.contacts.isBlocked), self.connectedSession != nil {
+                        ClientNotifications.post(.intercom, connectionID: self.intercomNotificationID)
+                    }
                 }
                 if !update.reconnecting, !update.server.isEmpty {
                     self?.reconcilePresence()
@@ -365,6 +370,8 @@ final class ServerModel: ObservableObject {
             resetPresenceRequest()
             pokeInbox?.remove(connectionID: notificationConnectionID)
             pendingChatNavigation = nil
+            pendingIntercomNavigation = nil
+            intercomNotificationID = UUID()
         }
         if update.audioGeneration != generation || update.reconnecting {
             hostMessagePrompt = nil
@@ -778,6 +785,8 @@ final class ServerModel: ObservableObject {
         pokeInbox?.remove(connectionID: notificationConnectionID)
         lastPokeCue = nil
         pendingChatNavigation = nil
+        pendingIntercomNavigation = nil
+        intercomNotificationID = UUID()
         hostMessagePrompt = nil
         pendingInvitePrivilegeKey = nil
         invitePrivilegeKeyResult = nil

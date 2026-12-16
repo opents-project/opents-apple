@@ -8,6 +8,7 @@ import UserNotifications
 struct OpenTSApp: App {
     @StateObject private var tabs = ServerTabs()
     #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(MacApplicationDelegate.self) private var macDelegate
     @StateObject private var updater = AppUpdater()
     @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
@@ -65,6 +66,7 @@ struct OpenTSApp: App {
     private var tabsForLifecycle: ServerTabs {
         #if os(macOS)
         macDelegate.tabs = tabs
+        macDelegate.showMain = { [openWindow] in openWindow(id: "main") }
         #else
         notifications.tabs = tabs
         #endif
@@ -102,6 +104,7 @@ enum TerminationDisconnects {
 @MainActor
 private final class MacApplicationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     weak var tabs: ServerTabs?
+    var showMain: (() -> Void)?
     private var waitingForConnections = false
     private var menuUpdateScheduled = false
 
@@ -110,8 +113,15 @@ private final class MacApplicationDelegate: NSObject, NSApplicationDelegate, UNU
         // Keep the notification completion on the main thread, as on iOS.
         Task { @MainActor in
             defer { completionHandler() }
-            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-                  let value = response.notification.request.content.userInfo[ClientNotifications.pokeKey] as? String,
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+            let info = response.notification.request.content.userInfo
+            if let value = info[ClientNotifications.intercomKey] as? String, let id = UUID(uuidString: value),
+               tabs?.openNotifiedIntercom(id) == true {
+                showMain?()
+                NSApp.activate(ignoringOtherApps: true)
+                return
+            }
+            guard let value = info[ClientNotifications.pokeKey] as? String,
                   let id = UUID(uuidString: value) else { return }
             tabs?.pokeInbox.present(id, highlight: true)
         }

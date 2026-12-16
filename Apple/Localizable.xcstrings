@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Incoming intercom": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到对讲"
+          }
+        }
+      }
+    },
     "Server Management": {
       "localizations": {
         "zh-Hans": {

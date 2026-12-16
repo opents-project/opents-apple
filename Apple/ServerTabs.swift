@@ -107,11 +107,22 @@ final class ServerTabs: ObservableObject {
         for connection in entries { connection.model.cancelIntercomReturn() }
     }
 
+    @discardableResult
+    func openNotifiedIntercom(_ id: UUID) -> Bool {
+        guard let tab = entries.first(where: { $0.model.intercomNotificationID == id }),
+              tab.model.connectedSession != nil else { return false }
+        select(tab)
+        tab.model.pendingChatNavigation = nil
+        tab.model.pendingIntercomNavigation = UUID()
+        return true
+    }
+
     #if os(iOS)
     func openNotifiedChat(_ target: MobileChatNotification) {
         guard let tab = entries.first(where: { $0.model.notificationConnectionID == target.connectionID }),
               tab.model.chatAccount != nil else { return }
         select(tab)
+        tab.model.pendingIntercomNavigation = nil
         tab.model.pendingChatNavigation = target.chat
     }
     #endif

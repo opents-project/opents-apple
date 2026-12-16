@@ -110,6 +110,7 @@ struct ConnectedServerView: View {
     @State private var ownRoomGroupChange: RoomGroupChange?
     @State private var banListTarget: ServerBanListTarget?
     @State private var showRecovery = false
+    @State private var talkPanelID = UUID()
     @State private var showingTalkGroups = false
     @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
     private static let toolbarButtonSize: CGFloat = 24
@@ -639,6 +640,19 @@ struct ConnectedServerView: View {
     private var connectionLifecycle: some View {
         connectionLayout
         .onChange(of: model.chatAccount) { chatSelection = nil }
+        .onChange(of: model.pendingIntercomNavigation, initial: true) { _, request in
+            guard let request else { return }
+            model.pendingIntercomNavigation = nil
+            #if os(macOS)
+            talkPanelID = request
+            setPanel(true, isShowing: $showingTalkGroups, otherPanel: $showingChat)
+            #else
+            intercomExpanded = false
+            pageOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
+            detailsVisible = false
+            mobilePage = .talk
+            #endif
+        }
         .onChange(of: model.pendingChatNavigation, initial: true) { _, target in
             guard let target else { return }
             model.pendingChatNavigation = nil
@@ -1027,6 +1041,7 @@ struct ConnectedServerView: View {
         HStack(spacing: 0) {
             if let tabs, showingTalkGroups {
                 TalkGroupPanel(tabs: tabs)
+                    .id(talkPanelID)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if showingChat {
                 ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
