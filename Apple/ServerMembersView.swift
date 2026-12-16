@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct ServerMembersTarget: Identifiable {
     let id = UUID()
     let session: Session
@@ -45,8 +44,11 @@ struct ServerMembersView: View {
     var body: some View {
         let onlineIDs = visibleOnlineIDs
         let results = visibleMembers(onlineIDs: onlineIDs)
-        return NavigationStack {
+        return ServerManagementContent {
             List {
+                #if os(iOS)
+                Toggle("Offline or Not Visible", isOn: $hideVisibleOnline)
+                #endif
                 if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }
                 if !busy, error == nil, results.isEmpty {
                     Text(members.isEmpty ? "No members." : "No matching members.").foregroundStyle(.secondary)
@@ -64,17 +66,21 @@ struct ServerMembersView: View {
             .searchable(text: $search, prompt: Text("Search loaded members"))
             .navigationTitle("Server Members")
             .toolbar {
+                #if os(macOS)
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem {
                     Toggle("Offline or Not Visible", isOn: $hideVisibleOnline)
                 }
+                #endif
                 ToolbarItem {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await load(offset: 0) } }
                         .disabled(busy)
                 }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 575, minHeight: 390)
+        #endif
         .task { await load(offset: 0) }
         .sheet(item: $permissionTarget) { editor in
             DirectPermissionsView(target: editor, isCurrent: isCurrent)
@@ -129,4 +135,3 @@ struct ServerMembersView: View {
         nextOffset = result.nextOffset
     }
 }
-#endif

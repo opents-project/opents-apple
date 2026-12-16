@@ -22,7 +22,7 @@ struct MobileServerManagement: View {
     let isCurrent: () -> Bool
 
     private enum Page: Hashable {
-        case bans, complaints, log, keys, properties
+        case bans, complaints, members, log, keys, properties
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -48,6 +48,9 @@ struct MobileServerManagement: View {
                     }
                     NavigationLink(value: Page.log) {
                         Label("Server log", systemImage: "doc.text")
+                    }
+                    NavigationLink(value: Page.members) {
+                        Label("Server Members", systemImage: "person.2")
                     }
                     NavigationLink(value: Page.bans) {
                         Label("Server Bans", systemImage: "hand.raised")
@@ -81,6 +84,8 @@ struct MobileServerManagement: View {
     @ViewBuilder private func destination(_ page: Page) -> some View {
         let current = { isCurrent() && selection == page }
         switch page {
+        case .members:
+            ServerMembersView(model: model, target: .init(session: session, generation: generation), isCurrent: current)
         case .properties:
             ServerPropertiesView(target: .init(session: session, generation: generation), isCurrent: current)
         case .keys:
