@@ -59,6 +59,10 @@ struct ConnectedServerView: View {
     @State private var roomDeletion: RoomActionTarget?
     @State private var roomDeletionError: String?
     @State private var fileTarget: RoomFileTarget?
+    @State private var moderationTarget: MemberModerationTarget?
+    @State private var moderationError: String?
+    @State private var moderatingMember = false
+    @State private var moveTarget: MemberGroupAssignmentTarget?
     @State private var playbackTarget: MemberSelection?
     @State private var pokeTarget: MemberPokeTarget?
     @State private var showingIdentity = false
@@ -103,10 +107,7 @@ struct ConnectedServerView: View {
     @State private var changingRoomGroup = false
     @State private var roomGroupError: String?
     @State private var ownRoomGroupChange: RoomGroupChange?
-    @State private var moderationTarget: MemberModerationTarget?
     @State private var banListTarget: ServerBanListTarget?
-    @State private var moderationError: String?
-    @State private var moderatingMember = false
     @State private var showRecovery = false
     @State private var showingTalkGroups = false
     @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
@@ -428,7 +429,7 @@ struct ConnectedServerView: View {
         #if os(macOS)
         memberMoveFeedback(roomActionDialogs(connectionDialogs(serverPermissionDialogs(memberGroupDialogs))))
         #else
-        roomActionDialogs(connectionDialogs(observedConnection))
+        roomActionDialogs(connectionDialogs(memberActionDialogs))
         #endif
     }
 
@@ -739,11 +740,12 @@ struct ConnectedServerView: View {
         }
     }
 
-    #if os(macOS)
-    private var memberGroupDialogs: some View {
+    private var memberActionDialogs: some View {
         observedConnection
-        .sheet(item: $banListTarget) { target in
-            ServerBanListView(target: target)
+        .sheet(item: $moveTarget) { target in
+            MemberMoveView(model: model, target: target) {
+                isSelectedConnection && moveTarget?.id == target.id
+            }
         }
         .alert("Confirm Member Action", isPresented: Binding(get: { tabSelected && moderationTarget != nil }, set: { visible in
             if !visible { moderationTarget = nil }
@@ -761,7 +763,22 @@ struct ConnectedServerView: View {
         }), presenting: moderationError) { _ in
             Button("OK", role: .cancel) { }
         } message: { error in
-            Text(verbatim: error)
+            memberActionFailure(error)
+        }
+        .onChange(of: isSelectedConnection && !model.reconnecting) { _, active in
+            if !active {
+                moderationTarget = nil
+                moderationError = nil
+                moveTarget = nil
+            }
+        }
+    }
+
+    #if os(macOS)
+    private var memberGroupDialogs: some View {
+        memberActionDialogs
+        .sheet(item: $banListTarget) { target in
+            ServerBanListView(target: target)
         }
         .sheet(item: $memberGroupAssignment) { target in
             MemberGroupAssignmentView(model: model, target: target)
@@ -775,8 +792,6 @@ struct ConnectedServerView: View {
                 memberPermissionTarget = nil
                 ownRoomGroupChange = nil
                 roomGroupError = nil
-                moderationTarget = nil
-                moderationError = nil
                 banListTarget = nil
             }
         }
@@ -839,8 +854,6 @@ struct ConnectedServerView: View {
                 memberPermissionTarget = nil
                 ownRoomGroupChange = nil
                 roomGroupError = nil
-                moderationTarget = nil
-                moderationError = nil
                 banListTarget = nil
                 #endif
                 playbackTarget = nil
@@ -1358,6 +1371,11 @@ struct ConnectedServerView: View {
                     } else if let uid = match.member.uid, !uid.isEmpty {
                         privateMessageButton(target)
                     }
+                    if !match.member.isSelf, match.member.databaseId != 0, let session = model.groupPermissionSession {
+                        Divider()
+                        memberManagementButtons(.init(member: target, session: session, room: match.room.id),
+                                                name: match.member.name)
+                    }
                 }
                 #endif
             }
@@ -1434,6 +1452,43 @@ struct ConnectedServerView: View {
         }
     }
 
+    @ViewBuilder private func memberManagementButtons(_ target: MemberGroupAssignmentTarget, name: String) -> some View {
+        Button("Move to Room", systemImage: "arrow.right.square") {
+            guard isSelectedConnection, target.liveMember(in: model)?.isSelf == false else { return }
+            moveTarget = target
+        }
+        .disabled(moderatingMember || model.reconnecting || (model.rooms.count == 1 && model.rooms.first?.children == nil))
+        moderationButton(.kickRoom, target: target, name: name)
+        moderationButton(.kickServer, target: target, name: name)
+    }
+
+    private func moderationButton(_ operation: MemberModeration, target: MemberGroupAssignmentTarget, name: String) -> some View {
+        let action = MemberModerationTarget(operation: operation, target: target, name: name)
+        return Button(action.title, systemImage: action.systemImage, role: .destructive) {
+            guard isSelectedConnection else { return }
+            moderationTarget = action
+        }
+        .disabled(moderatingMember || model.reconnecting)
+    }
+
+    @MainActor private func moderateMember(_ action: MemberModerationTarget) async {
+        let target = action.target
+        let member = target.member
+        guard isSelectedConnection, !moderatingMember else { return }
+        guard target.liveMember(in: model)?.isSelf == false else {
+            moderationError = "Member is no longer available"
+            return
+        }
+        moderatingMember = true
+        defer { moderatingMember = false }
+        let error = await target.session.moderateMember(operation: action.operation, clientId: member.clientID,
+                                                         databaseId: member.databaseID, room: target.room,
+                                                         generation: member.generation)
+        guard isSelectedConnection, model.groupPermissionSession === target.session,
+              model.groupPermissionGeneration == member.generation else { return }
+        moderationError = error
+    }
+
     #if os(iOS)
     @ViewBuilder private func mobileMemberActions(for member: RoomMember, in room: Room, target: MemberSelection,
                                                    avatarControls: AvatarControls?) -> some View {
@@ -1478,6 +1533,7 @@ struct ConnectedServerView: View {
                             }
                         }
                         memberReportAction(member, target: target)
+                        if !member.isSelf { memberManagementButtons(assignment, name: member.name) }
                     }
                 }
             }
@@ -1504,8 +1560,7 @@ struct ConnectedServerView: View {
         if !member.isSelf, member.databaseId != 0, let session = model.groupPermissionSession {
             let target = MemberGroupAssignmentTarget(member: target, session: session, room: room.id)
             Divider()
-            moderationButton(.kickRoom, target: target, name: member.name)
-            moderationButton(.kickServer, target: target, name: member.name)
+            memberManagementButtons(target, name: member.name)
             moderationButton(.banOneHour, target: target, name: member.name)
             banListButton
         }
@@ -1545,38 +1600,12 @@ struct ConnectedServerView: View {
         }
     }
 
-    private func moderationButton(_ operation: MemberModeration, target: MemberGroupAssignmentTarget, name: String) -> some View {
-        let action = MemberModerationTarget(operation: operation, target: target, name: name)
-        return Button(action.title, role: .destructive) {
-            guard tabSelected else { return }
-            moderationTarget = action
-        }
-        .disabled(moderatingMember || model.reconnecting)
-    }
-
     private var banListButton: some View {
         Button("Manage Server Bans", systemImage: "hand.raised") {
             guard tabSelected, let session = model.groupPermissionSession else { return }
             banListTarget = ServerBanListTarget(session: session, generation: model.groupPermissionGeneration)
         }
         .disabled(model.reconnecting)
-    }
-
-    @MainActor private func moderateMember(_ action: MemberModerationTarget) async {
-        let target = action.target
-        let member = target.member
-        guard tabSelected, !moderatingMember else { return }
-        guard model.groupPermissionSession === target.session, model.groupPermissionGeneration == member.generation else {
-            moderationError = String(localized: "Connection interrupted")
-            return
-        }
-        moderatingMember = true
-        defer { moderatingMember = false }
-        let error = await target.session.moderateMember(operation: action.operation, clientId: member.clientID,
-                                                         databaseId: member.databaseID, room: target.room,
-                                                         generation: member.generation)
-        guard tabSelected, model.groupPermissionSession === target.session else { return }
-        moderationError = error
     }
 
     private func roomGroupMenu(for member: RoomMember, target: MemberGroupAssignmentTarget,

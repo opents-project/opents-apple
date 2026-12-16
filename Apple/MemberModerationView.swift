@@ -1,6 +1,5 @@
 import SwiftUI
 
-#if os(macOS)
 struct MemberModerationTarget {
     let operation: MemberModeration
     let target: MemberGroupAssignmentTarget
@@ -14,6 +13,14 @@ struct MemberModerationTarget {
         }
     }
 
+    var systemImage: String {
+        switch operation {
+        case .kickRoom: "rectangle.portrait.and.arrow.right"
+        case .kickServer: "person.crop.circle.badge.minus"
+        case .banOneHour: "hand.raised"
+        }
+    }
+
     var confirmation: Text {
         switch operation {
         case .kickRoom: Text("Kick \(name) to the server’s default room?")
@@ -23,6 +30,7 @@ struct MemberModerationTarget {
     }
 }
 
+#if os(macOS)
 struct ServerBanListTarget: Identifiable {
     let id = UUID()
     let session: Session
@@ -122,3 +130,119 @@ struct ServerBanListView: View {
     }
 }
 #endif
+
+func memberActionFailure(_ error: String) -> Text {
+    if error.hasPrefix("Server denied permission") || error.hasPrefix("PermissionsClientInsufficient") {
+        if let number = error.split(whereSeparator: { !$0.isNumber }).first {
+            return Text("The server denied this member action (permission ID: \(String(number))).")
+        }
+        return Text("Permission denied")
+    }
+    return Text(verbatim: NSLocalizedString(error, comment: "Member action error"))
+}
+
+struct MemberDestination: Identifiable, Equatable {
+    let id: UInt64
+    let path: String
+
+    static func choices(in nodes: [RoomNode], excluding source: UInt64, query: String = "") -> [Self] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result: [Self] = []
+        func visit(_ nodes: [RoomNode], parent: String) {
+            for node in nodes {
+                let path = parent.isEmpty ? node.room.name : "\(parent) / \(node.room.name)"
+                if node.id != source, term.isEmpty || path.localizedStandardContains(term) {
+                    result.append(Self(id: node.id, path: path))
+                }
+                if let children = node.children { visit(children, parent: path) }
+            }
+        }
+        visit(nodes, parent: "")
+        return result
+    }
+}
+
+struct MemberMoveView: View {
+    @ObservedObject var model: ServerModel
+    let target: MemberGroupAssignmentTarget
+    let isCurrent: () -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var pending: MemberDestination?
+    @State private var sending = false
+    @State private var failure: String?
+
+    var body: some View {
+        let member = target.displayedMember(in: model)?.member
+        let choices = MemberDestination.choices(in: model.rooms, excluding: target.room, query: query)
+        NavigationStack {
+            List {
+                if let member {
+                    Section {
+                        ForEach(choices) { room in
+                            Button {
+                                pending = room
+                            } label: {
+                                Label(room.path, systemImage: "bubble.left")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text(verbatim: member.name)
+                    }
+                }
+            }
+            .overlay {
+                if choices.isEmpty { ContentUnavailableView("No Matching Rooms", systemImage: "magnifyingglass") }
+            }
+            .searchable(text: $query, prompt: "Search Rooms")
+            .navigationTitle("Move to Room")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .disabled(sending)
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 380)
+        #endif
+        .interactiveDismissDisabled(sending)
+        .onChange(of: member?.isSelf != false, initial: true) { _, unavailable in
+            if unavailable { dismiss() }
+        }
+        .alert("Confirm Member Action", isPresented: Binding(get: { pending != nil }, set: {
+            if !$0 { pending = nil }
+        }), presenting: pending) { destination in
+            Button("Cancel", role: .cancel) {}
+            Button("Move") { Task { await move(destination) } }
+        } message: { destination in
+            if let member { Text("Move \(member.name) to “\(destination.path)”?") }
+        }
+        .alert("Couldn’t Move Member", isPresented: Binding(get: { failure != nil }, set: {
+            if !$0 { failure = nil }
+        }), presenting: failure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { error in
+            memberActionFailure(error)
+        }
+    }
+
+    @MainActor private func move(_ destination: MemberDestination) async {
+        guard !sending, isCurrent(), target.liveMember(in: model)?.isSelf == false else { return }
+        guard MemberDestination.choices(in: model.rooms, excluding: target.room).contains(destination) else {
+            failure = "Room is unavailable."
+            return
+        }
+        sending = true
+        defer { sending = false }
+        let error = await model.changeRoom(.moveMember(clientId: target.member.clientID,
+                                                       databaseId: target.member.databaseID,
+                                                       source: target.room, destination: destination.id),
+                                           generation: target.member.generation)
+        guard isCurrent() else { return }
+        if let error { failure = error } else { dismiss() }
+    }
+}

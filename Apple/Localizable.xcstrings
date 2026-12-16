@@ -1,6 +1,66 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "The server denied this member action (permission ID: %@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝了这项成员操作（权限编号：%@）。"
+          }
+        }
+      }
+    },
+    "Permission request timed out": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器未确认操作，请检查成员状态后再重试。"
+          }
+        }
+      }
+    },
+    "No Matching Rooms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的房间"
+          }
+        }
+      }
+    },
+    "Move %@ to “%@”?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 %1$@ 移动到「%2$@」？"
+          }
+        }
+      }
+    },
+    "Search Rooms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索房间"
+          }
+        }
+      }
+    },
+    "Move to Room": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动到房间"
+          }
+        }
+      }
+    },
     "Imported · %lld/%lld sounds": {
       "localizations": {
         "zh-Hans": {

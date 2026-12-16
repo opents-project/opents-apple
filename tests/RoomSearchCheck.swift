@@ -25,6 +25,12 @@ import Foundation
         precondition(results.count == 1 && results[0].roomID == 2)
         precondition(results[0].id == .member(MemberSelection(alice, generation: 5)))
         precondition(results[0].context == "OpenTS / 大厅")
-        print("Room search passed")
+        let destinations = MemberDestination.choices(in: roots, excluding: 1)
+        precondition(destinations.map(\.id) == [2, 3])
+        precondition(destinations.map(\.path) == ["OpenTS / 大厅", "大厅"])
+        precondition(MemberDestination.choices(in: roots, excluding: 1, query: " openTS ") == [destinations[0]])
+        precondition(MemberDestination.choices(in: roots, excluding: 2, query: "大厅") == [destinations[1]])
+        precondition(MemberDestination.choices(in: roots, excluding: 1, query: "Alice").isEmpty)
+        print("Room search and member destinations passed")
     }
 }
