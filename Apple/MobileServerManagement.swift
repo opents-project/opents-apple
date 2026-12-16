@@ -22,10 +22,11 @@ struct MobileServerManagement: View {
     let isCurrent: () -> Bool
 
     private enum Page: Hashable {
-        case bans, complaints, members, log, keys, properties
+        case bans, complaints, groups, members, log, keys, properties
     }
 
     @Environment(\.dismiss) private var dismiss
+    @State private var editingGroup = false
     @State private var selection: Page?
 
     var body: some View {
@@ -52,6 +53,9 @@ struct MobileServerManagement: View {
                     NavigationLink(value: Page.members) {
                         Label("Server Members", systemImage: "person.2")
                     }
+                    NavigationLink(value: Page.groups) {
+                        Label("Group permissions", systemImage: "person.2.badge.gearshape")
+                    }
                     NavigationLink(value: Page.bans) {
                         Label("Server Bans", systemImage: "hand.raised")
                     }
@@ -62,10 +66,11 @@ struct MobileServerManagement: View {
                     Text(verbatim: model.server)
                 }
             }
+            .disabled(editingGroup)
             .navigationTitle("Server Management")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { dismiss() }.disabled(editingGroup)
                 }
             }
         } detail: {
@@ -84,6 +89,9 @@ struct MobileServerManagement: View {
     @ViewBuilder private func destination(_ page: Page) -> some View {
         let current = { isCurrent() && selection == page }
         switch page {
+        case .groups:
+            LiveGroupPermissionsView(session: session, generation: generation, serverName: model.server,
+                                     model: model, isCurrent: current, editingGroup: $editingGroup)
         case .members:
             ServerMembersView(model: model, target: .init(session: session, generation: generation), isCurrent: current)
         case .properties:

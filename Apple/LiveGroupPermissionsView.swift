@@ -32,13 +32,19 @@ struct PermissionDirectoryWindow: View {
     }
 }
 
-private struct LiveGroupPermissionsView: View {
+#endif
+
+struct LiveGroupPermissionsView: View {
     let session: Session
     let generation: UInt64
     let serverName: String
     @ObservedObject var model: ServerModel
     let isCurrent: @MainActor () -> Bool
+    #if os(macOS)
     @StateObject private var artwork = ServerArtwork()
+    #else
+    @Binding var editingGroup: Bool
+    #endif
 
     @State private var kind = GroupKind.server
     @State private var groups: [ListedGroup] = []
@@ -124,7 +130,8 @@ private struct LiveGroupPermissionsView: View {
         return result.values.sorted { $0.id < $1.id }
     }
 
-    var body: some View {
+    #if os(macOS)
+    private var directoryContent: some View {
         NavigationSplitView {
             sidebar
                 .navigationSplitViewColumnWidth(min: 185, ideal: 205, max: 260)
@@ -167,6 +174,70 @@ private struct LiveGroupPermissionsView: View {
                 .controlSize(.small)
             }
         }
+    }
+    #else
+    private var directoryContent: some View {
+        VStack(spacing: 0) {
+            Picker("Group type", selection: Binding(get: { kind }, set: { request(.kind($0)) })) {
+                Text("Server groups").tag(GroupKind.server)
+                Text("Room groups").tag(GroupKind.room)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .disabled(busy)
+            HStack {
+                Picker("Group", selection: Binding(get: { groupID }, set: { request(.select($0)) })) {
+                    if groupID == nil { Text("Select a group").tag(nil as UInt64?) }
+                    ForEach(groups, id: \.id) { group in
+                        Text(verbatim: group.name).tag(Optional(group.id))
+                    }
+                }
+                .labelsHidden()
+                .disabled(groups.isEmpty)
+                Spacer()
+                Menu {
+                    Button("Add group", systemImage: "plus") { request(.name(.create)) }
+                    if let group = selectedGroup {
+                        Button("Rename group", systemImage: "pencil") { request(.name(.rename(group))) }
+                        Button("Copy group", systemImage: "doc.on.doc") { request(.name(.copy(group))) }
+                        Button("Delete group", systemImage: "trash", role: .destructive) { request(.delete(group)) }
+                            .disabled(group.id == defaultGroup)
+                    }
+                } label: {
+                    Label("Group", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
+            }
+            .padding(.horizontal)
+            .disabled(busy)
+            Divider()
+            if let directoryError {
+                ContentUnavailableView("Group permissions", systemImage: "exclamationmark.triangle",
+                                       description: Text(verbatim: directoryError))
+            } else if selectedGroup == nil && busy {
+                ProgressView().frame(maxHeight: .infinity)
+            } else if groups.isEmpty && actionError == nil {
+                ContentUnavailableView("No groups returned.", systemImage: "person.2")
+            } else {
+                editor
+            }
+        }
+        .navigationTitle("Group permissions")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(!drafts.isEmpty || busy)
+        .interactiveDismissDisabled(!drafts.isEmpty || busy)
+        .onChange(of: !drafts.isEmpty || busy, initial: true) { _, locked in editingGroup = locked }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") { request(.reload) }.disabled(busy)
+                Button("Discard") { drafts.removeAll(); actionError = nil }.disabled(drafts.isEmpty || busy)
+                Button("Apply") { Task { await applyDrafts() } }.disabled(drafts.isEmpty || busy)
+            }
+        }
+    }
+    #endif
+
+    var body: some View {
+        directoryContent
         .task { await reloadDirectory() }
         .alert("Discard unsaved permission changes?", isPresented: Binding(get: { pendingNavigation != nil }, set: { visible in
             if !visible { pendingNavigation = nil }
@@ -213,6 +284,7 @@ private struct LiveGroupPermissionsView: View {
         }
     }
 
+    #if os(macOS)
     private var sidebar: some View {
         VStack(spacing: 0) {
             Picker("Group type", selection: Binding(get: { kind }, set: { request(.kind($0)) })) {
@@ -264,12 +336,15 @@ private struct LiveGroupPermissionsView: View {
         }
     }
 
+    #endif
+
     private var editor: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let selectedGroup {
                 HStack {
                     Text(verbatim: selectedGroup.name).font(.title3.weight(.semibold)).lineLimit(1)
                     Spacer()
+                    #if os(macOS)
                     if !busy, !loadingRules, ruleError == nil,
                        let iconPermission = definitions.values.first(where: { $0.name == "i_icon_id" }) {
                         GroupIconPicker(session: session, generation: generation, current: {
@@ -281,6 +356,11 @@ private struct LiveGroupPermissionsView: View {
                         })
                         .id(selectedGroup.id)
                     }
+                    #else
+                    if selectedGroup.id == defaultGroup {
+                        Text("Default group").font(.caption).foregroundStyle(.secondary)
+                    }
+                    #endif
                     if busy { ProgressView().controlSize(.small) }
                 }
                 .padding(.horizontal, 16)
@@ -432,7 +512,9 @@ private struct LiveGroupPermissionsView: View {
         ruleError = response.error
         rules = Dictionary(response.permissions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         loadingRules = false
+        #if os(macOS)
         await loadRoster(for: group)
+        #endif
     }
 
     private func refreshRoster() async {
@@ -601,7 +683,10 @@ private struct GroupNameSheet: View {
             }
         }
         .padding(16)
+        #if os(macOS)
         .frame(width: 360)
+        #else
+        .presentationDetents([.medium])
+        #endif
     }
 }
-#endif
