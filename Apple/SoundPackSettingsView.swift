@@ -34,6 +34,18 @@ struct SoundPackSettingsView: View {
     var body: some View {
         Form {
             packControls
+            #if os(macOS)
+            Section {
+                LabeledContent("Sound volume") {
+                    volumeSlider.frame(width: 180)
+                    Text(verbatim: library.volume.formatted(.percent))
+                        .monospacedDigit()
+                        .frame(minWidth: 44, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
+            }
+            .disabled(busy)
+            #endif
             ForEach(SoundEventGroup.allCases) { group in
                 sounds(group)
             }
@@ -64,6 +76,22 @@ struct SoundPackSettingsView: View {
         } message: { Text(verbatim: failure ?? "") }
     }
 
+    private var volumeSlider: some View {
+        Slider(value: Binding(
+            get: { library.volume },
+            set: {
+                let volume = ($0 * 100).rounded() / 100
+                if volume != library.volume { library.volume = volume }
+            }
+        ), in: SoundClip.volumeRange) {
+            Text("Sound volume")
+        }
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Sound volume")
+        .accessibilityValue(Text(verbatim: library.volume.formatted(.percent)))
+    }
+
     private var packControls: some View {
         Section {
             Picker("Sound Pack", selection: Binding(get: { library.selected.id }, set: library.select)) {
@@ -81,27 +109,17 @@ struct SoundPackSettingsView: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }
+            #if os(iOS)
             VStack(alignment: .leading) {
                 LabeledContent("Sound volume", value: library.volume.formatted(.percent))
-                Slider(value: Binding(
-                    get: { library.volume },
-                    set: {
-                        let volume = ($0 * 100).rounded() / 100
-                        if volume != library.volume { library.volume = volume }
-                    }
-                ), in: SoundClip.volumeRange) {
-                    Text("Sound volume")
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel("Sound volume")
-                .accessibilityValue(Text(verbatim: library.volume.formatted(.percent)))
+                volumeSlider
                 Capsule()
                     .fill(.secondary)
                     .frame(width: 2, height: 5)
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
             }
+            #endif
             HStack {
                 Menu {
                     Button("Import sound pack…", systemImage: "square.and.arrow.down") { choosingFile = true }

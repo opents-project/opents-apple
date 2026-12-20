@@ -10,11 +10,14 @@ struct MicrophoneTestView: View {
     @Environment(\.dismiss) private var dismiss
     private let settingsAudio: VoiceAudio?
     private let showsAudioSettings: Bool
+    private let embedded: Bool
     @ObservedObject private var playbackVolume = VoicePlaybackVolume.shared
     @AppStorage(VoiceProcessingSettings.automaticGainKey) private var automaticGain = true
     @AppStorage(VoiceProcessingSettings.levelKey) private var duckingLevel = VoiceProcessingSettings.currentLevel
     @AppStorage(VoiceProcessingSettings.adaptiveKey) private var adaptiveDucking = false
-    #if os(iOS)
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #else
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var playbackSliderWidth: CGFloat = 0
     @AppStorage(MicrophoneInputMode.key) private var mobileInputMode = MicrophoneInputMode.systemProcessing
@@ -25,7 +28,8 @@ struct MicrophoneTestView: View {
     @State private var connectedInputMode: MicrophoneInputMode?
     #endif
 
-    init(settingsAudio: VoiceAudio? = nil, showsAudioSettings: Bool = false) {
+    init(settingsAudio: VoiceAudio? = nil, showsAudioSettings: Bool = false, embedded: Bool = false) {
+        self.embedded = embedded
         self.settingsAudio = settingsAudio
         self.showsAudioSettings = showsAudioSettings
         #if os(iOS)
@@ -40,6 +44,15 @@ struct MicrophoneTestView: View {
     }
 
     #if os(macOS)
+    private func refreshMacAudioSettings() {
+        test.refreshInputDevices()
+        guard showsAudioSettings else { return }
+        test.selectInputMode(settingsAudio?.macMicrophoneInputMode ?? MicrophoneInputMode.saved)
+        let selection = settingsAudio?.devices ?? MacDeviceSelection()
+        test.selectInputDevice(selection.preferred[.input])
+        test.selectOutputDevice(selection.preferred[.output])
+    }
+
     private func chooseDevice(_ side: DeviceSide, uid: String?) {
         if showsAudioSettings {
             if let settingsAudio {
@@ -171,7 +184,7 @@ struct MicrophoneTestView: View {
     private var playbackVolumeRow: some View {
         #if os(macOS)
         LabeledContent {
-            playbackSlider.frame(width: 120)
+            playbackSlider.frame(width: 180)
             playbackPercent
         } label: {
             Text("Voice playback volume")
@@ -208,169 +221,12 @@ struct MicrophoneTestView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                #if os(macOS)
-                Section {
-                    microphoneModePicker
-                    let followsSystemInput = test.inputMode == .systemProcessing
-                    Picker(selection: Binding(get: { followsSystemInput ? nil : test.inputUID },
-                                              set: { chooseDevice(.input, uid: $0) })) {
-                        Text("Follow system default").tag(nil as String?)
-                        ForEach(test.inputDevices, id: \.uid) { device in
-                            Text(verbatim: device.name).tag(Optional(device.uid))
-                        }
-                    } label: {
-                        Text("Input device")
-                            .foregroundStyle(followsSystemInput ? .tertiary : .primary)
-                    }
-                    .disabled(followsSystemInput)
-                    if test.inputMode == .systemProcessing, test.actualInputMode != .standard {
-                        voiceProcessingControls
-                    }
-                }
-                Section {
-                    Picker("Output device", selection: Binding(get: { test.outputUID }, set: { chooseDevice(.output, uid: $0) })) {
-                        Text("Follow system default").tag(nil as String?)
-                        ForEach(test.outputDevices, id: \.uid) { device in
-                            Text(verbatim: device.name).tag(Optional(device.uid))
-                        }
-                    }
-                    if showsAudioSettings {
-                        playbackVolumeRow
-                    }
-                }
-                #else
-                if showsAudioSettings {
-                    Section {
-                        microphoneModePicker
-                        Picker("Input device", selection: $preferredInputUID) {
-                            Text("Follow system default").tag("")
-                            if !preferredInputUID.isEmpty, !mobileInputDevices.contains(where: { $0.uid == preferredInputUID }) {
-                                Text("Preferred input unavailable").tag(preferredInputUID)
-                            }
-                            ForEach(mobileInputDevices, id: \.uid) { device in
-                                Text(verbatim: device.localizedPortName).tag(device.uid)
-                            }
-                        }
-                        .disabled(mobileInputDevices.isEmpty)
-                        if let currentMobileInput, test.state != .running {
-                            Text("Current device: \(currentMobileInput)")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        if mobileInputMode == .systemProcessing,
-                           (test.actualInputMode ?? connectedInputMode) != .standard {
-                            voiceProcessingControls
-                        }
-                        if mobileInputMode == .systemProcessing, connectedInputMode == .standard,
-                           test.state != .running {
-                            Text("Voice processing unavailable. Using standard microphone input.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } footer: {
-                        if mobileInputDevices.isEmpty {
-                            Text("Start the microphone test to list available input devices.")
-                        }
-                    }
-                    Section {
-                        if let currentMobileOutput {
-                            LabeledContent("Output device", value: currentMobileOutput)
-                        }
-                        if let settingsAudio { SpeakerOutputSetting(audio: settingsAudio) }
-                        playbackVolumeRow
-                    }
-                }
-                #endif
-                Section {
-                    switch test.state {
-                    case .running:
-                        #if os(iOS)
-                        if let name = currentMobileInput ?? test.inputName {
-                            LabeledContent("Input device", value: name)
-                        }
-                        #else
-                        if let name = test.inputName {
-                            Text("Current device: \(name)")
-                        }
-                        #endif
-                        if requestedInputMode == .systemProcessing, test.actualInputMode == .standard {
-                            Text("Voice processing unavailable. Using standard microphone input.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                        TimelineView(.periodic(from: .now, by: meterRefreshInterval)) { _ in
-                            let db = test.level
-                            LabeledContent("Microphone level") {
-                                if let db { Text(verbatim: "\(Int(db.rounded())) dBFS").monospacedDigit() }
-                                else { Text("Waiting for input…") }
-                            }
-                            Group {
-                                #if os(macOS)
-                                GeometryReader { geometry in
-                                    let fraction = min(1, max(0, ((db ?? -90) + 90) / 90))
-                                    Capsule().fill(.quaternary)
-                                        .overlay(alignment: .leading) {
-                                            Capsule().fill(.tint)
-                                                .frame(width: geometry.size.width * CGFloat(fraction))
-                                        }
-                                }
-                                .frame(height: 6)
-                                .transaction { $0.animation = nil; $0.disablesAnimations = true }
-                                .accessibilityElement(children: .ignore)
-                                #else
-                                ProgressView(value: (db ?? -90) + 90, total: 90)
-                                #endif
-                            }
-                                .accessibilityLabel("Microphone level")
-                                .accessibilityValue(db.map { Text(verbatim: "\(Int($0.rounded())) dBFS") } ?? Text("Waiting for input…"))
-                            if test.receivingOnlyZeros {
-                                Text("The microphone is delivering silence. Speak near it or try another input.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if test.isPlaying {
-                                Label("Playing microphone sample", systemImage: "speaker.wave.2")
-                                Button("Stop playback", action: test.stopPlayback)
-                            } else {
-                                Button("Play last five seconds", action: test.playRecentAudio)
-                                    .disabled(db == nil)
-                            }
-                        }
-                        if let error = test.playbackError {
-                            Text(verbatim: error).foregroundStyle(.red)
-                        }
-                        Button("Stop test", action: test.stop)
-                    case .requesting, .starting:
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small).accessibilityHidden(true)
-                            Text(test.state == .requesting ? LocalizedStringKey("Requesting microphone access…") : "Starting microphone…")
-                            Spacer(minLength: 4)
-                            Button("Cancel", action: test.stop).buttonStyle(.borderless)
-                        }
-                    case .idle, .failed:
-                        if case let .failed(error) = test.state { Text(verbatim: error).foregroundStyle(.red) }
-                        Button("Start test", action: test.start)
-                    }
-                } footer: {
-                    Text("The last five seconds stay in memory for local playback.")
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle(showsAudioSettings ? Text("Audio Settings") : Text("Microphone test"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { test.stop(); dismiss() } } }
-        }
+        presentation
         #if os(macOS)
-        .frame(minWidth: 470, minHeight: showsAudioSettings ? 510 : 400)
-        .onAppear {
-            test.refreshInputDevices()
-            if showsAudioSettings {
-                let selection = settingsAudio?.devices ?? MacDeviceSelection()
-                test.selectInputDevice(selection.preferred[.input])
-                test.selectOutputDevice(selection.preferred[.output])
-            }
+        .onAppear(perform: refreshMacAudioSettings)
+        .onChange(of: appearsActive) { _, active in
+            // Audio settings may also have changed in the other window.
+            if active { refreshMacAudioSettings() }
         }
         #else
         .onAppear(perform: refreshMobileRoutes)
@@ -392,6 +248,184 @@ struct MicrophoneTestView: View {
         .onChange(of: adaptiveDucking) { _, _ in processingChanged() }
         .onDisappear { test.stop() }
         .onChange(of: phase) { _, value in if value == .background { test.stop() } }
+    }
+
+    @ViewBuilder private var presentation: some View {
+        #if os(macOS)
+        if embedded {
+            audioForm
+        } else {
+            sheet
+                .frame(minWidth: 520, minHeight: showsAudioSettings ? 540 : 400)
+        }
+        #else
+        sheet
+        #endif
+    }
+
+    private var sheet: some View {
+        NavigationStack {
+            audioForm
+                .navigationTitle(showsAudioSettings ? Text("Audio Settings") : Text("Microphone test"))
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { test.stop(); dismiss() } } }
+        }
+    }
+
+    private var audioForm: some View {
+        Form {
+            #if os(macOS)
+            Section("Input") {
+                microphoneModePicker
+                let followsSystemInput = test.inputMode == .systemProcessing
+                Picker(selection: Binding(get: { followsSystemInput ? nil : test.inputUID },
+                                          set: { chooseDevice(.input, uid: $0) })) {
+                    Text("Follow system default").tag(nil as String?)
+                    ForEach(test.inputDevices, id: \.uid) { device in
+                        Text(verbatim: device.name).tag(Optional(device.uid))
+                    }
+                } label: {
+                    Text("Input device")
+                        .foregroundStyle(followsSystemInput ? .tertiary : .primary)
+                }
+                .disabled(followsSystemInput)
+            }
+            if test.inputMode == .systemProcessing, test.actualInputMode != .standard {
+                Section("Voice Processing") { voiceProcessingControls }
+            }
+            Section("Output") {
+                Picker("Output device", selection: Binding(get: { test.outputUID }, set: { chooseDevice(.output, uid: $0) })) {
+                    Text("Follow system default").tag(nil as String?)
+                    ForEach(test.outputDevices, id: \.uid) { device in
+                        Text(verbatim: device.name).tag(Optional(device.uid))
+                    }
+                }
+                if showsAudioSettings {
+                    playbackVolumeRow
+                }
+            }
+            #else
+            if showsAudioSettings {
+                Section {
+                    microphoneModePicker
+                    Picker("Input device", selection: $preferredInputUID) {
+                        Text("Follow system default").tag("")
+                        if !preferredInputUID.isEmpty, !mobileInputDevices.contains(where: { $0.uid == preferredInputUID }) {
+                            Text("Preferred input unavailable").tag(preferredInputUID)
+                        }
+                        ForEach(mobileInputDevices, id: \.uid) { device in
+                            Text(verbatim: device.localizedPortName).tag(device.uid)
+                        }
+                    }
+                    .disabled(mobileInputDevices.isEmpty)
+                    if let currentMobileInput, test.state != .running {
+                        Text("Current device: \(currentMobileInput)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if mobileInputMode == .systemProcessing,
+                       (test.actualInputMode ?? connectedInputMode) != .standard {
+                        voiceProcessingControls
+                    }
+                    if mobileInputMode == .systemProcessing, connectedInputMode == .standard,
+                       test.state != .running {
+                        Text("Voice processing unavailable. Using standard microphone input.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    if mobileInputDevices.isEmpty {
+                        Text("Start the microphone test to list available input devices.")
+                    }
+                }
+                Section {
+                    if let currentMobileOutput {
+                        LabeledContent("Output device", value: currentMobileOutput)
+                    }
+                    if let settingsAudio { SpeakerOutputSetting(audio: settingsAudio) }
+                    playbackVolumeRow
+                }
+            }
+            #endif
+            Section {
+                switch test.state {
+                case .running:
+                    #if os(iOS)
+                    if let name = currentMobileInput ?? test.inputName {
+                        LabeledContent("Input device", value: name)
+                    }
+                    #else
+                    if let name = test.inputName {
+                        Text("Current device: \(name)")
+                    }
+                    #endif
+                    if requestedInputMode == .systemProcessing, test.actualInputMode == .standard {
+                        Text("Voice processing unavailable. Using standard microphone input.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    TimelineView(.periodic(from: .now, by: meterRefreshInterval)) { _ in
+                        let db = test.level
+                        LabeledContent("Microphone level") {
+                            if let db { Text(verbatim: "\(Int(db.rounded())) dBFS").monospacedDigit() }
+                            else { Text("Waiting for input…") }
+                        }
+                        Group {
+                            #if os(macOS)
+                            GeometryReader { geometry in
+                                let fraction = min(1, max(0, ((db ?? -90) + 90) / 90))
+                                Capsule().fill(.quaternary)
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(.tint)
+                                            .frame(width: geometry.size.width * CGFloat(fraction))
+                                    }
+                            }
+                            .frame(height: 6)
+                            .transaction { $0.animation = nil; $0.disablesAnimations = true }
+                            .accessibilityElement(children: .ignore)
+                            #else
+                            ProgressView(value: (db ?? -90) + 90, total: 90)
+                            #endif
+                        }
+                            .accessibilityLabel("Microphone level")
+                            .accessibilityValue(db.map { Text(verbatim: "\(Int($0.rounded())) dBFS") } ?? Text("Waiting for input…"))
+                        if test.receivingOnlyZeros {
+                            Text("The microphone is delivering silence. Speak near it or try another input.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        if test.isPlaying {
+                            Label("Playing microphone sample", systemImage: "speaker.wave.2")
+                            Button("Stop playback", action: test.stopPlayback)
+                        } else {
+                            Button("Play last five seconds", action: test.playRecentAudio)
+                                .disabled(db == nil)
+                        }
+                    }
+                    if let error = test.playbackError {
+                        Text(verbatim: error).foregroundStyle(.red)
+                    }
+                    Button("Stop test", action: test.stop)
+                case .requesting, .starting:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text(test.state == .requesting ? LocalizedStringKey("Requesting microphone access…") : "Starting microphone…")
+                        Spacer(minLength: 4)
+                        Button("Cancel", action: test.stop).buttonStyle(.borderless)
+                    }
+                case .idle, .failed:
+                    if case let .failed(error) = test.state { Text(verbatim: error).foregroundStyle(.red) }
+                    Button("Start test", action: test.start)
+                }
+            } header: {
+                #if os(macOS)
+                Text("Microphone test")
+                #endif
+            } footer: {
+                Text("The last five seconds stay in memory for local playback.")
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

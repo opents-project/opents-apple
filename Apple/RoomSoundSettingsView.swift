@@ -12,6 +12,11 @@ struct AppSettingsView: View {
     @State private var requestingAuthorization = false
     @State private var authorizationFailed = false
 
+    #if os(macOS)
+    private enum Pane: String { case general, audio, sounds, notifications, intercom, shortcuts }
+    @AppStorage("mac.settingsPane") private var pane = Pane.general
+    #endif
+
     var body: some View {
         #if os(iOS)
         NavigationStack {
@@ -25,11 +30,25 @@ struct AppSettingsView: View {
                 }
         }
         #else
-        TabView {
-            settingsForm.tabItem { Label("General", systemImage: "gearshape") }
-            SoundPackSettingsView(audio: model.audio).tabItem { Label("Sounds", systemImage: "speaker.wave.2") }
+        TabView(selection: $pane) {
+            settingsForm.tabItem { Label("General", systemImage: "gearshape") }.tag(Pane.general)
+            MicrophoneTestView(settingsAudio: model.connectedSession == nil ? nil : model.audio,
+                               showsAudioSettings: true, embedded: true)
+                .id(model.connectedSession == nil ? nil : ObjectIdentifier(model.audio))
+                .tabItem { Label("Audio", systemImage: "mic") }.tag(Pane.audio)
+            SoundPackSettingsView(audio: model.audio)
+                .tabItem { Label("Sounds", systemImage: "speaker.wave.2") }.tag(Pane.sounds)
+            Form { notificationSettings }
+                .formStyle(.grouped)
+                .tabItem { Label("Notifications", systemImage: "bell") }.tag(Pane.notifications)
+            Form { TalkGroupHistorySettings() }
+                .formStyle(.grouped)
+                .tabItem { Label("Intercom", systemImage: "antenna.radiowaves.left.and.right") }.tag(Pane.intercom)
+            Form { GlobalShortcutSettings(audio: model.audio) }
+                .formStyle(.grouped)
+                .tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag(Pane.shortcuts)
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 580, height: 560)
         #endif
     }
 
@@ -50,25 +69,8 @@ struct AppSettingsView: View {
                 }
                 .disabled(!hasIgnoredHostMessages)
             }
-            Section("System notifications") {
-                Toggle("Show system notifications", isOn: Binding(
-                    get: { notificationsEnabled }, set: changeNotifications
-                ))
-                .disabled(requestingAuthorization)
-                if notificationsEnabled {
-                    ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
-                        ClientNotificationToggle(kind: kind)
-                    }
-                }
-                if authorization == .denied {
-                    Text("Allow OpenTS notifications in System Settings.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else if authorizationFailed {
-                    Text("Could not enable system notifications.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
             #if os(iOS)
+            notificationSettings
             Section {
                 NavigationLink {
                     SoundPackSettingsView(audio: model.audio)
@@ -76,15 +78,33 @@ struct AppSettingsView: View {
                     Label("Sounds", systemImage: "speaker.wave.2")
                 }
             }
-            #endif
             TalkGroupHistorySettings()
-            #if os(macOS)
-            GlobalShortcutSettings(audio: model.audio)
             #endif
         }
         .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             hasIgnoredHostMessages = HostMessagePreferences.hasIgnoredMessages
+        }
+    }
+
+    private var notificationSettings: some View {
+        Section("System notifications") {
+            Toggle("Show system notifications", isOn: Binding(
+                get: { notificationsEnabled }, set: changeNotifications
+            ))
+            .disabled(requestingAuthorization)
+            if notificationsEnabled {
+                ForEach(ClientNotificationKind.allCases, id: \.self) { kind in
+                    ClientNotificationToggle(kind: kind)
+                }
+            }
+            if authorization == .denied {
+                Text("Allow OpenTS notifications in System Settings.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if authorizationFailed {
+                Text("Could not enable system notifications.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .task { await refreshAuthorization() }
         .onChange(of: phase) { _, value in
