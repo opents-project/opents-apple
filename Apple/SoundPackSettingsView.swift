@@ -18,8 +18,28 @@ private struct SoundPackDocument: FileDocument {
     }
 }
 
+#if os(iOS)
+struct PhoneSoundSettingsLink: View {
+    @ObservedObject private var library = SoundPackLibrary.shared
+
+    var body: some View {
+        NavigationLink {
+            SoundPackSettingsView()
+        } label: {
+            LabeledContent {
+                Text(verbatim: library.displayName(for: library.selected)).lineLimit(1)
+            } label: {
+                Label("Sounds", systemImage: "speaker.wave.2")
+            }
+        }
+    }
+}
+#endif
+
 struct SoundPackSettingsView: View {
+    #if os(macOS)
     let audio: VoiceAudio
+    #endif
     @ObservedObject private var library = SoundPackLibrary.shared
     @State private var choosingFile = false
     @State private var confirmingDelete = false

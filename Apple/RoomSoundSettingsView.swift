@@ -43,7 +43,7 @@ struct AppSettingsView: View {
             .mobileManagementPage()
         } else {
             NavigationStack {
-                settingsForm
+                phoneIndex
                     .navigationTitle("Settings")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { doneButton }
@@ -88,43 +88,88 @@ struct AppSettingsView: View {
         case .notifications:
             Form { notificationSettings }.navigationTitle("Notifications")
         case .sounds:
-            SoundPackSettingsView(audio: model.audio)
+            SoundPackSettingsView()
         case .intercom:
             Form { TalkGroupHistorySettings() }.navigationTitle("Intercom")
+        }
+    }
+
+    private var phoneIndex: some View {
+        List {
+            Section {
+                PhoneSoundSettingsLink()
+                NavigationLink {
+                    Form {
+                        notificationSettings
+                        Section {
+                            PhoneSoundSettingsLink()
+                        } footer: {
+                            Text("Manage notification sounds in Sounds.")
+                        }
+                    }
+                    .navigationTitle("Notifications")
+                } label: {
+                    Label("Notifications", systemImage: "bell")
+                }
+            }
+            Section {
+                NavigationLink {
+                    Form { awaySettings }.navigationTitle("Away Status")
+                } label: {
+                    Label("Away Status", systemImage: "moon")
+                }
+                NavigationLink {
+                    Form { hostMessageSettings }.navigationTitle("Host Message")
+                } label: {
+                    Label("Host Message", systemImage: "megaphone")
+                }
+                PhoneHistoryLink()
+            }
+            Section {
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+                NavigationLink {
+                    Form {
+                        LabeledContent("Version", value: "\(version) (\(build))")
+                    }
+                    .navigationTitle("About OpenTS")
+                } label: {
+                    LabeledContent {
+                        Text(verbatim: version)
+                    } label: {
+                        Label("About OpenTS", systemImage: "info.circle")
+                    }
+                }
+            }
         }
     }
     #endif
 
     private var settingsForm: some View {
         Form {
-            Section("Away Status") {
-                Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
-                TextField("Default away reason for OpenTS", text: $defaultAwayReason)
-            }
-            Section("Host Message") {
-                Text("Show previously ignored host messages the next time you connect.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("Restore Host Message Prompts") {
-                    UserDefaults.standard.removeObject(forKey: HostMessagePreferences.key)
-                    hasIgnoredHostMessages = false
-                }
-                .disabled(!hasIgnoredHostMessages)
-            }
-            #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom != .pad {
-                notificationSettings
-                Section {
-                    NavigationLink {
-                        SoundPackSettingsView(audio: model.audio)
-                    } label: {
-                        Label("Sounds", systemImage: "speaker.wave.2")
-                    }
-                }
-                TalkGroupHistorySettings()
-            }
-            #endif
+            awaySettings
+            hostMessageSettings
         }
         .formStyle(.grouped)
+    }
+
+    private var awaySettings: some View {
+        Section("Away Status") {
+            Toggle("Ask for a reason when setting Away", isOn: $asksForAwayReason)
+            TextField("Default away reason for OpenTS", text: $defaultAwayReason)
+        }
+    }
+
+    private var hostMessageSettings: some View {
+        Section("Host Message") {
+            Text("Show previously ignored host messages the next time you connect.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Restore Host Message Prompts") {
+                UserDefaults.standard.removeObject(forKey: HostMessagePreferences.key)
+                hasIgnoredHostMessages = false
+            }
+            .disabled(!hasIgnoredHostMessages)
+        }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             hasIgnoredHostMessages = HostMessagePreferences.hasIgnoredMessages
         }
@@ -180,6 +225,24 @@ struct AppSettingsView: View {
         if settings.authorizationStatus == .denied { notificationsEnabled = false }
     }
 }
+
+#if os(iOS)
+private struct PhoneHistoryLink: View {
+    @ObservedObject private var history = TalkGroupHistory.shared
+
+    var body: some View {
+        NavigationLink {
+            Form { TalkGroupHistorySettings() }.navigationTitle("Talk History")
+        } label: {
+            LabeledContent {
+                Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(history.usedStorageBytes), countStyle: .file))
+            } label: {
+                Label("Talk History", systemImage: "clock")
+            }
+        }
+    }
+}
+#endif
 
 enum AwayPreferences {
     static let asksForReasonKey = "asksForAwayReason.v1"

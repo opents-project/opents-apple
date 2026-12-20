@@ -345,6 +345,10 @@ struct MicrophoneTestView: View {
                     if let settingsAudio { SpeakerOutputSetting(audio: settingsAudio) }
                     playbackVolumeRow
                 }
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    Section { PhoneSoundSettingsLink() }
+                        .disabled(test.state == .requesting || test.state == .starting || test.state == .running)
+                }
             }
             #endif
             Section {
