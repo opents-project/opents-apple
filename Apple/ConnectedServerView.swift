@@ -120,6 +120,9 @@ struct ConnectedServerView: View {
     @State private var findingRoom = false
     #if os(iOS)
     @FocusState private var sidebarSearchFocused: Bool
+    @State private var roomSearchCollapsed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceRoomSearchMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var roomVoiceOver
     #endif
     @State private var savedExpansion = RoomExpansion()
     @State private var revealedRooms: Set<UInt64> = []
@@ -313,41 +316,59 @@ struct ConnectedServerView: View {
             .padding(.leading, 10)
             .frame(minHeight: 44)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-            if !isPad {
-                if sidebarSearchFocused {
-                    Button("Cancel", action: dismissRoomSearch)
-                } else {
-                    mobileDetailRoomActions.frame(width: 44, height: 44)
-                }
+            if sidebarSearchFocused {
+                Button("Cancel", action: dismissRoomSearch)
+            } else {
+                mobileDetailRoomActions.frame(width: 44, height: 44)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
     }
 
+    private func mobileRoomList(tiled: Bool) -> some View {
+        let pinned = sidebarSearchFocused || !roomQuery.isEmpty || roomVoiceOver
+        let hidden = roomSearchCollapsed && !pinned
+        return VStack(spacing: 0) {
+            // Keep the field mounted so Command-F can focus it while collapsed.
+            roomSearchBar
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: hidden ? 0 : nil, alignment: .bottom)
+                .clipped()
+                .allowsHitTesting(!hidden)
+                .accessibilityHidden(hidden)
+            sidebar(tiled: tiled)
+                .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global)
+                    .onChanged { value in
+                        guard !pinned, abs(value.translation.height) > abs(value.translation.width) else { return }
+                        let delta = value.translation.height
+                        if delta >= 16 {
+                            roomSearchCollapsed = false
+                        } else if delta <= -16 && roomViewport.canScroll {
+                            roomSearchCollapsed = true
+                        }
+                    })
+        }
+        .animation(reduceRoomSearchMotion ? nil : .easeOut(duration: 0.18), value: hidden)
+        .onChange(of: pinned) { _, active in
+            if active { roomSearchCollapsed = false }
+        }
+        .onDisappear { roomSearchCollapsed = false }
+    }
+
     private func mobileSidebar(tiled: Bool, availableWidth: CGFloat) -> some View {
         Group {
             if tiled {
-                VStack(spacing: 0) {
-                    roomSearchBar
-                    sidebar(tiled: true)
-                }
+                mobileRoomList(tiled: true)
             } else {
                 let auxiliaryVisible = mobilePage != .overview && compactColumn == .sidebar
                 VStack(spacing: 0) {
                     if !fullScreenIntercom { mobileSections(tiled: false) }
-                    // A hidden searchable list still installs its navigation bar search field.
-                    // The room viewport restores the list anchor when returning to Rooms.
                     Group {
                         if auxiliaryVisible {
                             mobileAuxiliaryPage
-                        } else if !isPad {
-                            roomSearchBar
-                            sidebar().scrollDismissesKeyboard(.interactively)
                         } else {
-                            sidebar()
-                                .searchable(text: $roomQuery, isPresented: $findingRoom,
-                                            placement: .navigationBarDrawer(displayMode: .automatic),
-                                            prompt: "Find rooms or members")
+                            mobileRoomList(tiled: false)
                         }
                     }
                     .overlay(alignment: .top) {
@@ -366,9 +387,8 @@ struct ConnectedServerView: View {
             if tabSelected && !tiled {
                 mobileActions(vertical: vertical, column: .sidebar)
             } else if tabSelected && tiled && isPad {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
-                    mobileDetailRoomActions
+                if let inbox = pendingPokes {
+                    ToolbarItem(placement: .topBarTrailing) { PokeToolbarButton(inbox: inbox, wide: true) }
                 }
             }
         }
@@ -439,11 +459,6 @@ struct ConnectedServerView: View {
                                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                             }
                         }
-                    } else if #available(iOS 27.1, *), vertical {
-                        ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailRoomActions }
-                            .axisBehavior(.verticalPreferred)
-                    } else {
-                        ToolbarItem(placement: .topBarTrailing) { mobileDetailRoomActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if !isPad, let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
@@ -868,8 +883,7 @@ struct ConnectedServerView: View {
                         pageOpenedFromCompactDetail = false
                         mobilePage = .overview
                         compactColumn = .sidebar
-                        if isPad { findingRoom = true }
-                        else { sidebarSearchFocused = true }
+                        sidebarSearchFocused = true
                     }
                 }
                 .keyboardShortcut("f", modifiers: .command)
@@ -1497,6 +1511,7 @@ struct ConnectedServerView: View {
             .environment(\.sidebarMemberHover, onSidebarMemberHover)
             #else
             .environment(\.mobileRoomViewport, roomViewport)
+            .trackRoomScrollability(roomViewport)
             #endif
             .contextMenu(forSelectionType: SidebarSelection.self, menu: sidebarContextMenu, primaryAction: hasRoomQuery ? nil : sidebarPrimaryAction)
             #if os(macOS)
@@ -2247,10 +2262,7 @@ struct ConnectedServerView: View {
                     GlobalAwayButton(tabs: mobileTabs)
                 }
             }
-            if #available(iOS 27.1, *), vertical {
-                ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailRoomActions }
-                    .axisBehavior(.verticalPreferred)
-            } else {
+            if column == .detail {
                 ToolbarItem(placement: .topBarTrailing) { mobileDetailRoomActions }
             }
             ToolbarOverflowMenu { moreActions() }
@@ -2258,7 +2270,7 @@ struct ConnectedServerView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if !isPad, let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                 if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
-                mobileDetailRoomActions
+                if column == .detail { mobileDetailRoomActions }
                 Menu {
                     moreActions()
                 } label: { Label("More", systemImage: "ellipsis.circle") }

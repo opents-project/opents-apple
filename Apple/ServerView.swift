@@ -134,7 +134,23 @@ extension RoomNode {
 }
 
 #if os(iOS)
+extension View {
+    @ViewBuilder func trackRoomScrollability(_ viewport: MobileRoomViewport) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+                    > geometry.containerSize.height + 1
+            } action: { _, scrollable in
+                viewport.canScroll = scrollable
+            }
+        } else {
+            self
+        }
+    }
+}
+
 final class MobileRoomViewport {
+    var canScroll = true
     private var rows: [UInt64: CGFloat] = [:]
     private(set) var anchor: UInt64?
     var lastReveal: UUID?
