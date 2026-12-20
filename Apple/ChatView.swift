@@ -31,6 +31,9 @@ struct ChatView: View {
     @State private var recipientSearch = ""
 
     #if os(iOS)
+    @State private var choosingConversation = false
+    @State private var conversationSearch = ""
+    @State private var startPrivateAfterDismiss = false
     let scrollPositions: ChatScrollPositions
     @Environment(\.isEnabled) private var enabled
     @Environment(\.verticalSizeClass) private var heightClass
@@ -106,7 +109,133 @@ struct ChatView: View {
         .buttonStyle(.borderless)
     }
 
+    @ViewBuilder
     private var destinations: some View {
+        #if os(iOS)
+        if isPad {
+            destinationMenu
+        } else {
+            Button {
+                composing = false
+                searchFocused = false
+                conversationSearch = ""
+                choosingConversation = true
+            } label: {
+                HStack {
+                    destinationLabel
+                    Image(systemName: "chevron.down").font(.caption)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Chat destination")
+            .accessibilityValue(Text("\(Text(recipientLabel)), \(model.unreadChatCount) unread messages"))
+        }
+        #else
+        destinationMenu
+        #endif
+    }
+
+    private var destinationLabel: some View {
+        destinationTitle(Label(recipientLabel, systemImage: "bubble.left.and.bubble.right"),
+                         count: model.unreadChatCount)
+            .lineLimit(1).truncationMode(.middle)
+    }
+
+    #if os(iOS)
+    private var conversationPicker: some View {
+        let current = model.currentRoomID.map { ChatConversation.room(id: $0) }
+        let term = conversationSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pinned = [current, ChatConversation.server].compactMap { $0 }.filter {
+            let title = $0 == .server ? String(localized: "Server") : String(localized: "Current room")
+            return term.isEmpty || name($0).localizedStandardContains(term) || title.localizedStandardContains(term)
+        }
+        let saved = model.chat.threads.keys.filter {
+            $0 != current && $0 != .server && (term.isEmpty || name($0).localizedStandardContains(term))
+        }.sorted {
+            let lhs = model.chat[$0].lines.last?.receivedAt ?? .distantPast
+            let rhs = model.chat[$1].lines.last?.receivedAt ?? .distantPast
+            return lhs == rhs ? name($0).localizedStandardCompare(name($1)) == .orderedAscending : lhs > rhs
+        }
+        let peers = saved.filter {
+            if case .direct = $0 { return true }
+            return false
+        }
+        let rooms = saved.filter {
+            if case .room = $0 { return true }
+            return false
+        }
+        return NavigationStack {
+            List {
+                Button("Start Private Chat…", systemImage: "square.and.pencil") {
+                    recipientSearch = ""
+                    startPrivateAfterDismiss = true
+                    choosingConversation = false
+                }
+                .disabled(model.connectedSession == nil || model.chatAccount == nil)
+                if pinned.isEmpty && saved.isEmpty {
+                    Text("No matching conversations.").foregroundStyle(.secondary)
+                }
+                if !pinned.isEmpty {
+                    Section { conversationRows(pinned, current: current) }
+                }
+                if !peers.isEmpty {
+                    Section("Private messages") { conversationRows(peers, current: current) }
+                }
+                if !rooms.isEmpty {
+                    Section("Other rooms") { conversationRows(rooms, current: current) }
+                }
+            }
+            .navigationTitle("Conversations")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $conversationSearch, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Search conversations")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { choosingConversation = false }
+                }
+            }
+        }
+    }
+
+    private func conversationRows(_ conversations: [ChatConversation], current: ChatConversation?) -> some View {
+        ForEach(conversations, id: \.self) { conversation in
+            let thread = model.chat[conversation]
+            Button {
+                selection = conversation == current ? nil : conversation
+                choosingConversation = false
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if conversation == current || conversation == .server {
+                            Text(conversation == .server ? String(localized: "Server") : String(localized: "Current room"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(verbatim: name(conversation)).lineLimit(1)
+                        if let line = thread.lines.last {
+                            Text(verbatim: line.sender + " · " + line.text)
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    if thread.unread > 0 {
+                        Text(thread.unread.formatted()).font(.caption.bold())
+                            .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Color.accentColor, in: Capsule())
+                    }
+                    if conversation == scope {
+                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                    }
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(conversation == scope ? .isSelected : [])
+        }
+    }
+    #endif
+
+    private var destinationMenu: some View {
         let currentRoom = model.currentRoomID.map { ChatConversation.room(id: $0) }
         let saved = model.chat.threads.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
         let rooms = saved.filter {
@@ -138,9 +267,7 @@ struct ChatView: View {
                 .disabled(model.connectedSession == nil || model.chatAccount == nil)
             }
         } label: {
-            destinationTitle(Label(recipientLabel, systemImage: "bubble.left.and.bubble.right"),
-                             count: model.unreadChatCount)
-                .lineLimit(1).truncationMode(.middle)
+            destinationLabel
         }
         .accessibilityLabel("Chat destination")
         .accessibilityValue(Text("\(Text(recipientLabel)), \(model.unreadChatCount) unread messages"))
@@ -252,6 +379,23 @@ struct ChatView: View {
         searchContext = nil
     }
 
+    private var phoneLayout: Bool {
+        #if os(iOS)
+        !isPad
+        #else
+        false
+        #endif
+    }
+
+    private var readingTranscript: Bool {
+        #if os(iOS)
+        if phoneLayout && (choosingConversation || choosingPrivateRecipient || startPrivateAfterDismiss) {
+            return false
+        }
+        #endif
+        return scenePhase == .active && !searching
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !shortLayout {
@@ -270,7 +414,7 @@ struct ChatView: View {
                 if searching { searchField }
                 ZStack {
                     ChatTranscript(lines: thread.lines, unread: thread.unread,
-                                   active: scenePhase == .active && !searching,
+                                   active: readingTranscript,
                                    searching: searching,
                                    position: readingPosition(scope, account: account)) { reading in
                         model.setChatReading(scope, account: account, reading: reading)
@@ -291,16 +435,24 @@ struct ChatView: View {
                         destinations.frame(maxWidth: 140)
                         searchButton
                     }
-                    TextField("Message to \(destination)", text: Binding(
+                    let draft = Binding(
                         get: { model.chat[scope].draft ?? "" },
                         set: { model.setChatDraft($0, for: scope, account: account) }
-                    ))
+                    )
+                    Group {
+                        if phoneLayout {
+                            TextField("Message to \(destination)", text: draft, axis: .vertical)
+                                .lineLimit(1...4)
+                        } else {
+                            TextField("Message to \(destination)", text: draft)
+                                .onSubmit { if canSend { model.sendChat(scope, account: account) } }
+                                #if os(macOS)
+                                .controlSize(.large)
+                                #endif
+                        }
+                    }
                     .textFieldStyle(.roundedBorder)
-                    #if os(macOS)
-                    .controlSize(.large)
-                    #endif
                     .focused($composing)
-                    .onSubmit { if canSend { model.sendChat(scope, account: account) } }
                     .id(scope)
                     #if os(iOS)
                     if composing {
@@ -309,11 +461,17 @@ struct ChatView: View {
                             .accessibilityIdentifier("chat.hideKeyboard")
                     }
                     #endif
-                    Button("Send", systemImage: "paperplane.fill") {
+                    Button {
                         model.sendChat(scope, account: account)
                         #if os(macOS)
                         composing = true
                         #endif
+                    } label: {
+                        Label("Send", systemImage: "paperplane.fill")
+                            #if os(iOS)
+                            .frame(minWidth: isPad ? nil : 44, minHeight: isPad ? nil : 44)
+                            .contentShape(Rectangle())
+                            #endif
                     }
                         #if os(macOS)
                         .controlSize(.large)
@@ -338,6 +496,12 @@ struct ChatView: View {
         .sheet(isPresented: $choosingPrivateRecipient) { privateRecipientPicker }
         .padding(.horizontal, 12).padding(.vertical, shortLayout ? 2 : 6)
         #if os(iOS)
+        .sheet(isPresented: $choosingConversation, onDismiss: {
+            if startPrivateAfterDismiss {
+                startPrivateAfterDismiss = false
+                choosingPrivateRecipient = true
+            }
+        }) { conversationPicker }
         .frame(maxWidth: isPad ? 800 : nil)
         .toolbar(shortLayout && (composing || searchFocused) ? .hidden : .automatic, for: .navigationBar)
         #endif
