@@ -151,6 +151,7 @@ struct ConnectedServerView: View {
     @State private var expandedPages: Set<MobilePage> = [.chat]
     @State private var logPanel: MobileManagementTarget?
     @State private var logSheet: MobileManagementTarget?
+    @State private var fitsPagePicker = false
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var detailsVisible: Bool {
@@ -343,7 +344,7 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: tiled ? String(localized: "Rooms") : model.server)
+                                       navigationTitle: tiled && !isPad ? String(localized: "Rooms") : model.server)
         .mobileAxisToolbar { vertical in
             if tabSelected && !tiled {
                 mobileActions(vertical: vertical, availableWidth: availableWidth, column: .sidebar)
@@ -359,9 +360,12 @@ struct ConnectedServerView: View {
 
     private func mobileDetail(tiled: Bool, availableWidth: CGFloat) -> some View {
         let auxiliaryVisible = mobilePage != .overview && (tiled || compactColumn == .detail)
+        let inlinePages = tiled && isPad && fitsPagePicker && mobileTabs != nil && tabSelected
         let title = auxiliaryVisible ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
-            if !fullScreenIntercom && (tiled || auxiliaryVisible) { mobileSections(tiled: tiled) }
+            if !fullScreenIntercom && !inlinePages && (tiled || auxiliaryVisible) {
+                mobileSections(tiled: tiled)
+            }
             HStack(spacing: 0) {
                 if auxiliaryVisible {
                     mobileAuxiliaryPage
@@ -387,14 +391,22 @@ struct ConnectedServerView: View {
                 }
             }
         }
+        // The sidebar is resizable independently of the window.
+        .onGeometryChange(for: Bool.self, of: { $0.size.width >= 460 }) { fitsPagePicker = $0 }
         .onGeometryChange(for: Bool.self, of: { $0.size.width >= 720 }) { detailFitsAlongside = $0 }
         .navigationBarTitleDisplayMode(.inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: title)
+                                       navigationTitle: inlinePages ? "" : title)
         .mobileAxisToolbar { vertical in
             if tabSelected {
                 if tiled, let mobileTabs {
                     if isPad {
+                        if inlinePages {
+                            ToolbarItem(placement: .topBarLeading) {
+                                mobilePagePicker(tiled: true)
+                                    .frame(width: showsInspector ? 300 : 232)
+                            }
+                        }
                         if showsInspector {
                             ToolbarItemGroup(placement: .topBarTrailing) {
                                 detailPanelToggle
@@ -438,7 +450,7 @@ struct ConnectedServerView: View {
         }
     }
 
-    private func mobileSections(tiled: Bool) -> some View {
+    private func mobilePagePicker(tiled: Bool) -> some View {
         let count = model.unreadChatCount
         let page = Binding(get: { mobilePage }, set: { selectPage($0, tiled: tiled) })
         let picker = Picker("Server page", selection: page) {
@@ -461,6 +473,10 @@ struct ConnectedServerView: View {
                         .accessibilityLabel(Text("\(count) unread messages"))
                 }
             }
+    }
+
+    private func mobileSections(tiled: Bool) -> some View {
+        mobilePagePicker(tiled: tiled)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
