@@ -1424,7 +1424,8 @@ struct ConnectedServerView: View {
         if hasRoomQuery {
             let results = RoomSearchMatch.find(roomQuery, in: model.rooms, generation: model.generation)
             if results.isEmpty {
-                Text("No matching rooms or members").foregroundStyle(.secondary)
+                Label("No matching rooms or members", systemImage: "magnifyingglass")
+                    .foregroundStyle(.secondary)
             }
             ForEach(results) { result in
                 Button {
@@ -1457,6 +1458,9 @@ struct ConnectedServerView: View {
                 .buttonStyle(.plain)
                 .disabled(model.reconnecting)
             }
+        } else if model.rooms.isEmpty && !model.reconnecting {
+            Label("No visible rooms", systemImage: "bubble.left")
+                .foregroundStyle(.secondary)
         } else {
             roomRows
         }
@@ -2140,7 +2144,7 @@ struct ConnectedServerView: View {
         .disabled(model.reconnecting || model.fileSession == nil)
     }
 
-    @ViewBuilder private func roomManagementActions(_ room: Room, includesDeletion: Bool = true) -> some View {
+    @ViewBuilder private func roomManagementActions(_ room: Room) -> some View {
         let generation = model.generation
         Button("Edit room", systemImage: "pencil") {
             guard let current = liveRoom(room.id, generation: generation) else { return }
@@ -2164,7 +2168,10 @@ struct ConnectedServerView: View {
                                            subject: .room(roomId: current.id), name: current.name)
         }
         .disabled(model.reconnecting || model.connectedSession == nil)
-        if includesDeletion { roomDeleteAction(room) }
+        #if os(macOS)
+        Divider()
+        #endif
+        roomDeleteAction(room)
     }
 
     private func roomDeleteAction(_ room: Room) -> some View {
@@ -2179,11 +2186,13 @@ struct ConnectedServerView: View {
     #if os(macOS)
     @ViewBuilder private func roomRowActions(_ room: Room) -> some View {
         roomJoinAction(room)
-        roomSubscriptionMenu(room)
-        roomManagementActions(room, includesDeletion: false)
         if !model.reconnecting { roomInvite(room) }
         roomFilesAction(room)
-        roomDeleteAction(room)
+        roomSubscriptionMenu(room)
+        Divider()
+        Menu("Room Management", systemImage: "gearshape") {
+            roomManagementActions(room)
+        }
     }
     #endif
 

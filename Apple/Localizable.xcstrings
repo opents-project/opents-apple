@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "No visible rooms": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可见房间"
+          }
+        }
+      }
+    },
+    "No messages yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无消息"
+          }
+        }
+      }
+    },
     "Invite": {
       "localizations": {
         "zh-Hans": {
