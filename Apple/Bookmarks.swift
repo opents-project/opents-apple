@@ -83,6 +83,38 @@ struct ServerBookmark: Identifiable, Codable, Equatable {
     }
 }
 
+struct BookmarkSummary {
+    let name: String?
+    let address: String?
+    let nickname: String
+
+    init(_ bookmark: ServerBookmark) {
+        let storedName = bookmark.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedAddress = bookmark.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = Self.displayEndpoint(storedAddress)
+        if storedName.isEmpty || storedName == storedAddress {
+            name = endpoint
+        } else if ServerInvite.matches(storedName) {
+            name = ServerInvite(storedName)?.address ?? endpoint
+        } else {
+            name = storedName
+        }
+        address = endpoint == name ? nil : endpoint
+        nickname = bookmark.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var subtitle: String {
+        [address, nickname.isEmpty ? nil : nickname].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private static func displayEndpoint(_ address: String) -> String? {
+        if ServerInvite.matches(address) { return ServerInvite(address)?.address }
+        let endpoint = address.prefix { !"?#".contains($0) }
+        guard !endpoint.isEmpty, !endpoint.contains("@"), !endpoint.contains("/") else { return nil }
+        return String(endpoint)
+    }
+}
+
 #if os(iOS)
 enum MobileBookmarkRowLayout {
     static let iconWidth: CGFloat = 36
@@ -102,15 +134,17 @@ struct BookmarkRowLabel: View {
         #endif
         HStack(spacing: spacing) {
             Image(systemName: "bookmark")
-                .foregroundStyle(.secondary)
                 #if os(iOS)
+                .foregroundStyle(Color.accentColor)
                 .frame(width: MobileBookmarkRowLayout.iconWidth)
+                #else
+                .foregroundStyle(.secondary)
                 #endif
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 #if os(macOS)
                 if inSidebar {
-                    let summary = MacBookmarkSummary(bookmark)
+                    let summary = BookmarkSummary(bookmark)
                     Group {
                         if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
                     }
@@ -121,8 +155,22 @@ struct BookmarkRowLabel: View {
                     subtitle("\(bookmark.address) · \(bookmark.nickname)")
                 }
                 #else
-                Text(verbatim: bookmark.name)
-                subtitle("\(bookmark.address) · \(bookmark.nickname)")
+                let summary = BookmarkSummary(bookmark)
+                Group {
+                    if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
+                }
+                .font(.body.weight(.medium))
+                .lineLimit(1)
+                let room = bookmark.defaultRoom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let details = [summary.nickname, room].filter { !$0.isEmpty && $0 != summary.name }
+                if !details.isEmpty { subtitle(details.joined(separator: " · ")) }
+                if let address = summary.address, !details.contains(address) {
+                    Text(verbatim: address)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 #endif
             }
             Spacer(minLength: 0)
@@ -537,7 +585,21 @@ struct BookmarkSection: View {
         #else
         rootRows(root, grouped: grouped, folders: folders, order: order)
         if showsManagementActions {
-            Section { managementActions }
+            if root.isEmpty && managesOrder {
+                ContentUnavailableView {
+                    Label("No Bookmarks", systemImage: "bookmark")
+                } description: {
+                    Text("Your saved servers will appear here.")
+                } actions: {
+                    Button("Add Bookmark", systemImage: "plus", action: addBookmark)
+                        .buttonStyle(.borderedProminent)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .listRowBackground(Color.clear)
+                Section { managementButton("New Group", symbol: "folder") { editFolderName(nil) } }
+            } else {
+                Section { managementActions }
+            }
         }
         #endif
     }
@@ -573,12 +635,14 @@ struct BookmarkSection: View {
         }
     }
 
+    private func addBookmark() {
+        let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
+                                      identity: .init(uid: identityUID))
+        edit(bookmark, login: login.withoutInvitePrivilegeKey)
+    }
+
     @ViewBuilder private var managementActions: some View {
-        managementButton("Add Bookmark", symbol: "bookmark") {
-            let bookmark = ServerBookmark(name: "", address: address, nickname: nickname,
-                                          identity: .init(uid: identityUID))
-            edit(bookmark, login: login.withoutInvitePrivilegeKey)
-        }
+        managementButton("Add Bookmark", symbol: "bookmark", action: addBookmark)
         managementButton("New Group", symbol: "folder") { editFolderName(nil) }
     }
 
@@ -616,7 +680,11 @@ struct BookmarkSection: View {
                     Text(verbatim: folder.name)
                     #endif
                 } icon: {
+                    #if os(iOS)
+                    Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                    #else
                     Image(systemName: "folder")
+                    #endif
                 }
                 .lineLimit(1)
                 .font(.subheadline.weight(.semibold))
@@ -698,6 +766,7 @@ struct BookmarkSection: View {
         if connect != nil || openEditor != nil {
             #if os(iOS)
             let label = BookmarkRowLabel(bookmark: bookmark, inSidebar: inSidebar)
+                .padding(.leading, folderID == nil || inSidebar ? 0 : 12)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             orderableRow(.bookmark(bookmark.id), order: order, folderID: folderID) {
                 HStack(spacing: 8) {

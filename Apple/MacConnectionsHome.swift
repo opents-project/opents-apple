@@ -76,7 +76,7 @@ struct MacConnectionsHome: View {
     private var detail: some View {
         VStack(spacing: 24) {
             if let bookmark = selectedBookmark {
-                let summary = MacBookmarkSummary(bookmark)
+                let summary = BookmarkSummary(bookmark)
                 connectionHeading(summary.name.map { Text(verbatim: $0) } ?? Text("Bookmark"))
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     if let address = summary.address {
@@ -183,38 +183,6 @@ struct MacConnectionsHome: View {
         case .offlinePermissions: OfflinePermissionsView()
         #endif
         }
-    }
-}
-
-struct MacBookmarkSummary {
-    let name: String?
-    let address: String?
-    let nickname: String
-
-    init(_ bookmark: ServerBookmark) {
-        let storedName = bookmark.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let storedAddress = bookmark.address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let endpoint = Self.displayEndpoint(storedAddress)
-        if storedName.isEmpty || storedName == storedAddress {
-            name = endpoint
-        } else if ServerInvite.matches(storedName) {
-            name = ServerInvite(storedName)?.address ?? endpoint
-        } else {
-            name = storedName
-        }
-        address = endpoint == name ? nil : endpoint
-        nickname = bookmark.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var subtitle: String {
-        [address, nickname.isEmpty ? nil : nickname].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private static func displayEndpoint(_ address: String) -> String? {
-        if ServerInvite.matches(address) { return ServerInvite(address)?.address }
-        let endpoint = address.prefix { !"?#".contains($0) }
-        guard !endpoint.isEmpty, !endpoint.contains("@"), !endpoint.contains("/") else { return nil }
-        return String(endpoint)
     }
 }
 #endif
