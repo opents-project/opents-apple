@@ -81,6 +81,11 @@ struct TalkGroupsCheck {
                                         allowsContinuousTalk: true, completed: false))
         precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(350)),
                                         allowsContinuousTalk: true, completed: true))
+        // A fast swipe can first cross the threshold in the final pointer sample.
+        precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                        allowsContinuousTalk: true, completed: true, releaseDistance: 13))
+        precondition(press.keepsSending(at: started.advanced(by: .milliseconds(120)),
+                                       allowsContinuousTalk: true, completed: true, releaseDistance: 12))
         press.trackMovement(13)
         precondition(!press.keepsSending(at: started.advanced(by: .milliseconds(120)),
                                         allowsContinuousTalk: true, completed: true))

@@ -49,17 +49,20 @@ struct TalkGroup: Codable, Identifiable, Equatable {
 
 struct TalkGroupPress {
     static let activationDelay: Duration = .milliseconds(150)
+    private static let tapSlop: CGFloat = 12
     private static let continuousTapLimit: Duration = .milliseconds(350)
     let token: UUID
     let startedAt: ContinuousClock.Instant
     private(set) var moved = false
 
     mutating func trackMovement(_ distance: CGFloat) {
-        if distance > 12 { moved = true }
+        if distance > Self.tapSlop { moved = true }
     }
 
-    func keepsSending(at release: ContinuousClock.Instant, allowsContinuousTalk: Bool, completed: Bool) -> Bool {
-        completed && allowsContinuousTalk && !moved && startedAt.duration(to: release) < Self.continuousTapLimit
+    func keepsSending(at release: ContinuousClock.Instant, allowsContinuousTalk: Bool, completed: Bool,
+                      releaseDistance: CGFloat = 0) -> Bool {
+        completed && allowsContinuousTalk && !moved && releaseDistance <= Self.tapSlop
+            && startedAt.duration(to: release) < Self.continuousTapLimit
     }
 }
 

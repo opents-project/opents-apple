@@ -732,7 +732,10 @@ private struct TalkGroupPad: View {
                 startInput(.pointer)
                 input?.press?.trackMovement(hypot(value.translation.width, value.translation.height))
             }
-            .onEnded { _ in completeInput(.pointer, completed: true) },
+            .onEnded { value in
+                completeInput(.pointer, completed: true,
+                              releaseDistance: hypot(value.translation.width, value.translation.height))
+            },
             including: canTransmit ? .all : .none)
         .onChange(of: pointerDown) { _, down in
             guard !down, let current = input, current.kind == .pointer else { return }
@@ -810,12 +813,13 @@ private struct TalkGroupPad: View {
         input = Input(kind: kind, press: press)
     }
 
-    private func completeInput(_ kind: InputKind, completed: Bool) {
+    private func completeInput(_ kind: InputKind, completed: Bool, releaseDistance: CGFloat = 0) {
         guard let current = input, current.kind == kind else { return }
         input = nil
         if let press = current.press {
             let keepsSending = press.keepsSending(at: .now, allowsContinuousTalk: allowsContinuousTalk,
-                                                 completed: completed && canTransmit)
+                                                 completed: completed && canTransmit,
+                                                 releaseDistance: releaseDistance)
             finish(press.token, keepsSending)
         }
     }
