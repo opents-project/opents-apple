@@ -345,7 +345,14 @@ struct ConnectedServerView: View {
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
                                        navigationTitle: tiled ? String(localized: "Rooms") : model.server)
         .mobileAxisToolbar { vertical in
-            if tabSelected && !tiled { mobileActions(vertical: vertical, availableWidth: availableWidth, column: .sidebar) }
+            if tabSelected && !tiled {
+                mobileActions(vertical: vertical, availableWidth: availableWidth, column: .sidebar)
+            } else if tabSelected && tiled && isPad {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
+                    mobileDetailRoomActions
+                }
+            }
         }
         .toolbar(fullScreenIntercom ? .hidden : .automatic, for: .navigationBar)
     }
@@ -387,17 +394,24 @@ struct ConnectedServerView: View {
         .mobileAxisToolbar { vertical in
             if tabSelected {
                 if tiled, let mobileTabs {
-                    if #available(iOS 27.1, *), vertical {
+                    if isPad {
+                        if showsInspector {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                detailPanelToggle
+                                logPanelToggle
+                            }
+                            if #available(iOS 26.0, *) {
+                                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                            }
+                        }
+                    } else if #available(iOS 27.1, *), vertical {
                         ToolbarItem(placement: .topBarPinnedTrailing) { mobileDetailRoomActions }
                             .axisBehavior(.verticalPreferred)
                     } else {
                         ToolbarItem(placement: .topBarTrailing) { mobileDetailRoomActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if isPad {
-                            PokeToolbarButton(inbox: pokeInbox, wide: true)
-                                .disabled(pendingPokes == nil)
-                        } else if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
+                        if !isPad, let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
                         GlobalAwayButton(tabs: mobileTabs)
                         NewConnectionToolbarButton(tabs: mobileTabs)
                         Menu { moreActions() } label: {
@@ -435,48 +449,48 @@ struct ConnectedServerView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .accessibilityIdentifier("server.sections")
-        return HStack(spacing: 4) {
-            picker
-                .frame(maxWidth: isPad && tiled ? 440 : .infinity)
-                .overlay(alignment: .top) {
-                    if isPad && count > 0 {
-                        Text(count > 99 ? "99+" : count.formatted())
-                            .font(.caption2.bold()).monospacedDigit()
-                            .foregroundStyle(.white).padding(.horizontal, 5).frame(minHeight: 16)
-                            .background(.red, in: Capsule()).offset(x: 26, y: -7)
-                            .allowsHitTesting(false)
-                            .accessibilityLabel(Text("\(count) unread messages"))
-                    }
+        return picker
+            .frame(maxWidth: isPad && tiled ? 440 : .infinity)
+            .overlay(alignment: .top) {
+                if isPad && count > 0 {
+                    Text(count > 99 ? "99+" : count.formatted())
+                        .font(.caption2.bold()).monospacedDigit()
+                        .foregroundStyle(.white).padding(.horizontal, 5).frame(minHeight: 16)
+                        .background(.red, in: Capsule()).offset(x: 26, y: -7)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel(Text("\(count) unread messages"))
                 }
-            if tiled && isPad {
-                Spacer(minLength: 0)
-                let selected = showsInspector && mobilePage != .overview && detailsVisible
-                    && logPanel == nil && selection != nil
-                panelButton("Details", icon: "sidebar.right", selected: selected) {
-                    logPanel = nil
-                    detailsVisible = !selected
-                }
-                .disabled(!showsInspector || mobilePage == .overview || selection == nil)
-                panelButton("Server log", icon: "list.bullet.rectangle", selected: logPanel != nil,
-                            action: toggleLog)
-                    .disabled(model.connectedSession == nil)
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, isPad && tiled ? 4 : 8)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
     }
 
-    private func panelButton(_ label: LocalizedStringKey, icon: String, selected: Bool,
-                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(label, systemImage: icon).labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .background(selected ? Color.accentColor.opacity(0.15) : .clear, in: Circle())
-                .contentShape(Rectangle())
+    private var detailPanelToggle: some View {
+        let available = mobilePage != .overview && selection != nil
+        let selected = available && detailsVisible && logPanel == nil
+        return Toggle(isOn: Binding(get: { selected }, set: { visible in
+            logPanel = nil
+            detailsVisible = visible
+        })) {
+            Label("Details", systemImage: "sidebar.right")
         }
-        .hoverEffect(.highlight)
-        .help(Text(label))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .toggleStyle(.button)
+        .disabled(!available)
+        .help(selected ? Text("Hide Details") : Text("Show Details"))
+        .accessibilityIdentifier("ipad.details")
+    }
+
+    private var logPanelToggle: some View {
+        Toggle(isOn: Binding(get: { logPanel != nil }, set: { visible in
+            if visible != (logPanel != nil) { toggleLog() }
+        })) {
+            Label("Server log", systemImage: "list.bullet.rectangle")
+        }
+        .toggleStyle(.button)
+        .disabled(model.connectedSession == nil)
+        .help("Server log")
+        .accessibilityIdentifier("ipad.server-log")
     }
 
     private func isCurrentLog(_ target: MobileManagementTarget) -> Bool {
@@ -2136,12 +2150,15 @@ struct ConnectedServerView: View {
     }
 
     @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat, column: NavigationSplitViewColumn) -> some ToolbarContent {
-        let inbox = column == compactColumn ? (isPad ? pokeInbox : pendingPokes) : nil
+        let inbox = column == compactColumn ? pendingPokes : nil
+        if isPad, let inbox {
+            ToolbarItem(placement: .topBarLeading) { PokeToolbarButton(inbox: inbox, wide: false) }
+        }
         if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
             let showsRoomActions = availableWidth >= phoneToolbarMinimumWidth + (inbox == nil ? 0 : 44)
             ToolbarItem(placement: phoneActionsPlacement) {
                 HStack(spacing: 0) {
-                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
+                    if !isPad, let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                     if showsRoomActions {
                         Menu { roomTreeActions } label: {
                             Image(systemName: "list.bullet").frame(width: 44, height: 44)
@@ -2163,7 +2180,7 @@ struct ConnectedServerView: View {
         } else if #available(iOS 27.0, *) {
             if let mobileTabs {
                 ToolbarItemGroup(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
-                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
+                    if !isPad, let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                     GlobalAwayButton(tabs: mobileTabs)
                 }
             }
@@ -2176,7 +2193,7 @@ struct ConnectedServerView: View {
             ToolbarOverflowMenu { moreActions() }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
+                if !isPad, let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
                 if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
                 mobileDetailRoomActions
                 Menu {
@@ -2307,7 +2324,7 @@ struct ConnectedServerView: View {
             if model.connectedSession != nil {
                 Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
                 Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
-                if isPad && usesCompactNavigation {
+                if isPad && !showsInspector {
                     Button("Server log", systemImage: "list.bullet.rectangle", action: toggleLog)
                 }
                 Button("Server Management", systemImage: "server.rack") {
