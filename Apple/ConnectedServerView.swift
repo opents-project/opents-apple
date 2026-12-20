@@ -121,8 +121,8 @@ struct ConnectedServerView: View {
     #if os(iOS)
     @FocusState private var sidebarSearchFocused: Bool
     #endif
-    @State private var savedExpansion: Set<UInt64> = []
-    @State private var revealedAncestors: Set<UInt64> = []
+    @State private var savedExpansion = RoomExpansion()
+    @State private var revealedRooms: Set<UInt64> = []
     @State private var confirmedRoom: UInt64?
     @State private var scrollRequest: RoomScrollRequest?
     #if os(iOS)
@@ -1496,7 +1496,7 @@ struct ConnectedServerView: View {
                 guard !Task.isCancelled, !model.reconnecting else { return }
                 if let request = scrollRequest, request.serverKey == model.roomTreeServerKey,
                    let path = RoomNode.path(to: request.room, in: model.rooms),
-                   path.dropLast().allSatisfy(expanded.contains) {
+                   path.dropLast().allSatisfy(isRoomExpanded) {
                     #if os(iOS)
                     if roomViewport.lastReveal != request.nonce {
                         roomViewport.lastReveal = request.nonce
@@ -1509,7 +1509,7 @@ struct ConnectedServerView: View {
                 }
                 #if os(iOS)
                 if let anchor, let path = RoomNode.path(to: anchor, in: model.rooms),
-                   path.dropLast().allSatisfy(expanded.contains) {
+                   path.dropLast().allSatisfy(isRoomExpanded) {
                     proxy.scrollTo(anchor, anchor: .top)
                 }
                 #endif
@@ -2604,18 +2604,17 @@ struct ConnectedServerView: View {
         )
     }
 
-    private var expanded: Set<UInt64> { savedExpansion.union(revealedAncestors) }
+    private func isRoomExpanded(_ id: UInt64) -> Bool {
+        savedExpansion.contains(id) || revealedRooms.contains(id)
+    }
 
-    private var roomExpansion: Binding<Set<UInt64>> {
+    private func roomExpansion(_ id: UInt64) -> Binding<Bool> {
         let key = expansionServerKey
-        return Binding(get: { expanded }, set: { next in
-            guard key == expansionServerKey, key == model.roomTreeServerKey else { return }
-            let previous = expanded
-            guard next != previous else { return }
-            let closed = previous.subtracting(next).filter { model.room($0) != nil }
-            savedExpansion.formUnion(next.subtracting(previous))
-            savedExpansion.subtract(closed)
-            revealedAncestors.subtract(closed)
+        return Binding(get: { isRoomExpanded(id) }, set: { open in
+            guard key == expansionServerKey, key == model.roomTreeServerKey,
+                  open != isRoomExpanded(id), model.room(id) != nil else { return }
+            revealedRooms.remove(id)
+            savedExpansion.setOpen(open, for: id)
             saveExpansion(for: key)
         })
     }
@@ -2625,21 +2624,14 @@ struct ConnectedServerView: View {
         return Section {
             Button("Expand All Rooms", systemImage: "chevron.down") {
                 guard key == expansionServerKey, key == model.roomTreeServerKey else { return }
-                var branches = Set<UInt64>()
-                func expand(_ nodes: [RoomNode]) {
-                    for node in nodes {
-                        if node.isExpandable { branches.insert(node.id) }
-                        if let children = node.children { expand(children) }
-                    }
-                }
-                expand(model.rooms)
-                savedExpansion.formUnion(branches)
+                savedExpansion = RoomExpansion()
+                revealedRooms.removeAll()
                 saveExpansion(for: key)
             }
             Button("Collapse All Rooms", systemImage: "chevron.up") {
                 guard key == expansionServerKey, key == model.roomTreeServerKey else { return }
-                savedExpansion.removeAll()
-                revealedAncestors.removeAll()
+                savedExpansion = RoomExpansion(defaultOpen: false)
+                revealedRooms.removeAll()
                 scrollRequest = nil
                 saveExpansion(for: key)
             }
@@ -2655,8 +2647,8 @@ struct ConnectedServerView: View {
         if expansionServerKey != location.serverKey {
             dismissRoomSearch()
             expansionServerKey = location.serverKey
-            savedExpansion = location.serverKey.flatMap { model.savedRoomExpansion(for: $0) } ?? []
-            revealedAncestors = []
+            savedExpansion = location.serverKey.flatMap { model.savedRoomExpansion(for: $0) } ?? RoomExpansion()
+            revealedRooms = []
             confirmedRoom = nil
             scrollRequest = nil
             #if os(iOS)
@@ -2677,7 +2669,7 @@ struct ConnectedServerView: View {
 
     private func locate(_ id: UInt64, select: Bool = true) {
         guard let path = RoomNode.path(to: id, in: model.rooms) else { return }
-        revealedAncestors.formUnion(path)
+        revealedRooms.formUnion(path)
         if select { selection = .room(id) }
         scrollRequest = RoomScrollRequest(serverKey: expansionServerKey, room: id)
     }

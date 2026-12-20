@@ -5,6 +5,21 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Store only exceptions so newly populated rooms follow the server's default.
+struct RoomExpansion: Codable, Equatable {
+    var defaultOpen = true
+    var exceptions: Set<UInt64> = []
+
+    func contains(_ id: UInt64) -> Bool {
+        defaultOpen != exceptions.contains(id)
+    }
+
+    mutating func setOpen(_ open: Bool, for id: UInt64) {
+        if open == defaultOpen { exceptions.remove(id) }
+        else { exceptions.insert(id) }
+    }
+}
+
 struct RoomNode: Identifiable {
     let room: Room
     let children: [RoomNode]?
@@ -196,14 +211,17 @@ final class ServerModel: ObservableObject {
         reconcilePresence()
     }
 
-    func savedRoomExpansion(for serverKey: String) -> Set<UInt64>? {
-        guard let data = roomTreeDefaults.data(forKey: Self.roomExpansionKeyPrefix + serverKey),
-              let ids = try? JSONDecoder().decode([UInt64].self, from: data) else { return nil }
-        return Set(ids)
+    func savedRoomExpansion(for serverKey: String) -> RoomExpansion? {
+        guard let data = roomTreeDefaults.data(forKey: Self.roomExpansionKeyPrefix + serverKey) else { return nil }
+        let decoder = JSONDecoder()
+        if let preference = try? decoder.decode(RoomExpansion.self, from: data) { return preference }
+        // Legacy arrays list expanded IDs. An empty array means an explicit collapse-all.
+        guard let ids = try? decoder.decode(Set<UInt64>.self, from: data) else { return nil }
+        return RoomExpansion(defaultOpen: false, exceptions: ids)
     }
 
-    func saveRoomExpansion(_ ids: Set<UInt64>, for serverKey: String) {
-        guard let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+    func saveRoomExpansion(_ preference: RoomExpansion, for serverKey: String) {
+        guard let data = try? JSONEncoder().encode(preference) else { return }
         roomTreeDefaults.set(data, forKey: Self.roomExpansionKeyPrefix + serverKey)
     }
 

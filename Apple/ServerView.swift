@@ -171,7 +171,7 @@ enum RoomTreeRowLayout {
 struct RoomRows<RoomMenu: View>: View {
     let nodes: [RoomNode]
     let current: UInt64?
-    @Binding var expanded: Set<UInt64>
+    let expanded: (UInt64) -> Binding<Bool>
     let audio: VoiceAudio
     let generation: UInt64
     @Binding var selection: SidebarSelection?
@@ -184,16 +184,14 @@ struct RoomRows<RoomMenu: View>: View {
     var body: some View {
         ForEach(nodes) { node in
             if node.isExpandable {
-                DisclosureGroup(isExpanded: Binding(get: { expanded.contains(node.id) }, set: { open in
-                    if open { expanded.insert(node.id) } else { expanded.remove(node.id) }
-                })) {
+                DisclosureGroup(isExpanded: expanded(node.id)) {
                     if !node.room.memberDetails.isEmpty {
                         MemberPlaybackList(members: node.room.memberDetails, audio: audio,
                                            generation: generation, selection: $selection,
                                            room: node.id, memberDragScope: memberDragScope)
                     }
                     if let children = node.children {
-                        RoomRows(nodes: children, current: current, expanded: $expanded, audio: audio,
+                        RoomRows(nodes: children, current: current, expanded: expanded, audio: audio,
                                     generation: generation, selection: $selection, memberDragScope: memberDragScope,
                                     roomMenu: roomMenu)
                     }
