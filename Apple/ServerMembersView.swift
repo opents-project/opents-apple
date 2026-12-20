@@ -70,7 +70,6 @@ struct ServerMembersView: View {
         }
     }
 
-    #if os(macOS)
     @State private var selection = Set<UInt64>()
 
     @State private var sortOrder: [KeyPathComparator<MemberRow>] = []
@@ -87,6 +86,21 @@ struct ServerMembersView: View {
     }
 
     private func memberList(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
+        #if os(macOS)
+        memberTable(results, onlineIDs: onlineIDs)
+        #else
+        AdaptiveManagementResults(minimumWidth: 560) {
+            VStack(spacing: 0) {
+                Toggle("Offline or Not Visible", isOn: $hideVisibleOnline).padding(10)
+                memberTable(results, onlineIDs: onlineIDs)
+            }
+        } list: {
+            compactList(results, onlineIDs: onlineIDs)
+        }
+        #endif
+    }
+
+    private func memberTable(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
         var rows = results.map { MemberRow(online: onlineIDs.contains($0.databaseId) ? 1 : 0, member: $0) }
         if !sortOrder.isEmpty { rows.sort(using: sortOrder) }
         return VStack(spacing: 0) {
@@ -133,8 +147,8 @@ struct ServerMembersView: View {
             }
         }
     }
-    #else
-    private func memberList(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
+    #if os(iOS)
+    private func compactList(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
         List {
             Toggle("Offline or Not Visible", isOn: $hideVisibleOnline)
             if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }

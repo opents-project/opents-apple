@@ -306,16 +306,19 @@ struct PermissionRuleEditorPane: View {
                 #if os(macOS)
                 permissionTable(matches)
                 #else
-                List(matches, id: \.id) { permission in
-                    advancedRow(permission)
+                AdaptiveManagementResults(minimumWidth: 440) {
+                    permissionTable(matches)
+                } list: {
+                    List(matches, id: \.id) { permission in
+                        advancedRow(permission)
+                    }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
                 #endif
             }
         }
     }
 
-    #if os(macOS)
     @State private var selectedPermissions = Set<UInt32>()
 
     private struct RuleRow: Identifiable {
@@ -367,7 +370,6 @@ struct PermissionRuleEditorPane: View {
             .frame(maxHeight: 88)
         }
     }
-    #endif
 
     private func advancedRow(_ permission: GroupPermission) -> some View {
         let definition = definitions[permission.id]
