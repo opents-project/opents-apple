@@ -11,6 +11,7 @@ import Foundation
     @MainActor static func main() throws {
         let arguments = CommandLine.arguments
         precondition(arguments.count == 3, "Usage: ChatStateCheck write|read history-directory")
+        checkConversationOrder()
         let directory = URL(fileURLWithPath: arguments[2], isDirectory: true)
         let store = ChatHistoryStore(directory: directory)
         switch arguments[1] {
@@ -18,6 +19,28 @@ import Foundation
         case "read": try read(store)
         default: preconditionFailure("Expected write or read")
         }
+    }
+
+    private static func checkConversationOrder() {
+        var state = ChatState()
+        let first = ChatConversation.direct(uid: "a")
+        let second = ChatConversation.direct(uid: "b")
+        state.receive([
+            line(1, .direct(clientId: 10, uid: "b"), "one", sender: "Élise"),
+            line(2, .direct(clientId: 11, uid: "a"), "two", sender: "Élise"),
+            line(3, .room(id: 17), "current"),
+            line(4, .server, "server"),
+        ], reading: nil, names: [:], receivedAt: firstReceivedAt)
+        state.receive([line(5, .room(id: 18), "latest")], reading: nil, names: [other: "Zulu"],
+                      receivedAt: firstReceivedAt.addingTimeInterval(1))
+        state.setDraft("unfinished", for: second)
+        func saved(_ query: String) -> [ChatConversation] {
+            state.recentConversations(excluding: room, matching: query) { state[$0].name ?? "" }
+        }
+        precondition(saved("") == [other, first, second])
+        precondition(saved("elise") == [first, second])
+        precondition(saved("missing").isEmpty)
+        precondition(state.unreadCount == 5 && state[second].draft == "unfinished")
     }
 
     @MainActor private static func write(_ store: ChatHistoryStore) {

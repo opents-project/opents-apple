@@ -73,6 +73,26 @@ struct ChatState: Codable {
         threads[conversation] ?? Thread()
     }
 
+    func recentConversations(excluding current: ChatConversation?, matching term: String,
+                             name: (ChatConversation) -> String) -> [ChatConversation] {
+        threads.keys.filter {
+            $0 != current && $0 != .server && (term.isEmpty || name($0).localizedStandardContains(term))
+        }.sorted {
+            let lhs = self[$0].lines.last?.receivedAt ?? .distantPast
+            let rhs = self[$1].lines.last?.receivedAt ?? .distantPast
+            if lhs != rhs { return lhs > rhs }
+            let order = name($0).localizedStandardCompare(name($1))
+            if order != .orderedSame { return order == .orderedAscending }
+            // A receive batch shares a timestamp and different members can share a nickname.
+            switch ($0, $1) {
+            case let (.direct(a), .direct(b)): return a < b
+            case let (.room(a), .room(b)): return a < b
+            case (.direct, .room): return true
+            default: return false
+            }
+        }
+    }
+
     mutating func receive(_ batch: [ChatLine], reading: ChatConversation?, names: [ChatConversation: String],
                           receivedAt: Date = .now) {
         for line in batch {

@@ -42,9 +42,10 @@ struct ChatView: View {
 
     private func readingPosition(_ scope: ChatConversation, account: ChatAccount) -> Binding<UUID?>? {
         #if os(iOS)
-        if isPad { return scrollPositions.position(for: scope, account: account) }
-        #endif
+        return scrollPositions.position(for: scope, account: account)
+        #else
         return nil
+        #endif
     }
 
     private var shortLayout: Bool {
@@ -150,13 +151,7 @@ struct ChatView: View {
             let title = $0 == .server ? String(localized: "Server") : String(localized: "Current room")
             return term.isEmpty || name($0).localizedStandardContains(term) || title.localizedStandardContains(term)
         }
-        let saved = model.chat.threads.keys.filter {
-            $0 != current && $0 != .server && (term.isEmpty || name($0).localizedStandardContains(term))
-        }.sorted {
-            let lhs = model.chat[$0].lines.last?.receivedAt ?? .distantPast
-            let rhs = model.chat[$1].lines.last?.receivedAt ?? .distantPast
-            return lhs == rhs ? name($0).localizedStandardCompare(name($1)) == .orderedAscending : lhs > rhs
-        }
+        let saved = model.chat.recentConversations(excluding: current, matching: term, name: name)
         let peers = saved.filter {
             if case .direct = $0 { return true }
             return false
@@ -398,7 +393,7 @@ struct ChatView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !shortLayout {
+            if !shortLayout || (phoneLayout && searching) {
                 HStack {
                     destinations
                     Spacer(minLength: 0)
@@ -423,72 +418,77 @@ struct ChatView: View {
                     .allowsHitTesting(!filtering)
                     .accessibilityHidden(filtering)
 
+                    if thread.lines.isEmpty && !filtering {
+                        Text("No messages yet").foregroundStyle(.secondary)
+                    }
                     if filtering {
                         ChatSearchResults(lines: thread.messages(matching: query))
                             .id(query)
                     }
                 }
                 .id(scope)
-                if let error = model.chatErrors[scope] { Text(error).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    if shortLayout {
-                        destinations.frame(maxWidth: 140)
-                        searchButton
-                    }
-                    let draft = Binding(
-                        get: { model.chat[scope].draft ?? "" },
-                        set: { model.setChatDraft($0, for: scope, account: account) }
-                    )
-                    Group {
-                        if phoneLayout {
-                            TextField("Message to \(destination)", text: draft, axis: .vertical)
-                                .lineLimit(1...4)
-                        } else {
-                            TextField("Message to \(destination)", text: draft)
-                                .onSubmit { if canSend { model.sendChat(scope, account: account) } }
-                                #if os(macOS)
-                                .controlSize(.large)
+                if !phoneLayout || !searching {
+                    if let error = model.chatErrors[scope] { Text(error).font(.caption).foregroundStyle(.red) }
+                    HStack {
+                        if shortLayout {
+                            destinations.frame(maxWidth: 140)
+                            searchButton
+                        }
+                        let draft = Binding(
+                            get: { model.chat[scope].draft ?? "" },
+                            set: { model.setChatDraft($0, for: scope, account: account) }
+                        )
+                        Group {
+                            if phoneLayout {
+                                TextField("Message to \(destination)", text: draft, axis: .vertical)
+                                    .lineLimit(1...4)
+                            } else {
+                                TextField("Message to \(destination)", text: draft)
+                                    .onSubmit { if canSend { model.sendChat(scope, account: account) } }
+                                    #if os(macOS)
+                                    .controlSize(.large)
+                                    #endif
+                            }
+                        }
+                        .textFieldStyle(.roundedBorder)
+                        .focused($composing)
+                        .id(scope)
+                        #if os(iOS)
+                        if composing {
+                            Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { composing = false }
+                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                .accessibilityIdentifier("chat.hideKeyboard")
+                        }
+                        #endif
+                        Button {
+                            model.sendChat(scope, account: account)
+                            #if os(macOS)
+                            composing = true
+                            #endif
+                        } label: {
+                            Label("Send", systemImage: "paperplane.fill")
+                                #if os(iOS)
+                                .frame(minWidth: isPad ? nil : 44, minHeight: isPad ? nil : 44)
+                                .contentShape(Rectangle())
                                 #endif
                         }
-                    }
-                    .textFieldStyle(.roundedBorder)
-                    .focused($composing)
-                    .id(scope)
-                    #if os(iOS)
-                    if composing {
-                        Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { composing = false }
-                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("chat.hideKeyboard")
-                    }
-                    #endif
-                    Button {
-                        model.sendChat(scope, account: account)
-                        #if os(macOS)
-                        composing = true
-                        #endif
-                    } label: {
-                        Label("Send", systemImage: "paperplane.fill")
-                            #if os(iOS)
-                            .frame(minWidth: isPad ? nil : 44, minHeight: isPad ? nil : 44)
-                            .contentShape(Rectangle())
+                            #if os(macOS)
+                            .controlSize(.large)
+                            .buttonStyle(.borderedProminent)
+                            .help("Send")
+                            #else
+                            .keyboardShortcut(isPad && enabled && composing ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                            .hoverEffect(.highlight, isEnabled: isPad)
                             #endif
+                            .labelStyle(.iconOnly)
+                            .disabled(!canSend || model.chatSending != nil ||
+                                      (model.chat[scope].draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                        #if os(macOS)
-                        .controlSize(.large)
-                        .buttonStyle(.borderedProminent)
-                        .help("Send")
-                        #else
-                        .keyboardShortcut(isPad && enabled && composing ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                        .hoverEffect(.highlight, isEnabled: isPad)
-                        #endif
-                        .labelStyle(.iconOnly)
-                        .disabled(!canSend || model.chatSending != nil ||
-                                  (model.chat[scope].draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(Text("Message to \(destination)"))
-                if !canSend && !model.reconnecting {
-                    unavailableActions(scope)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text("Message to \(destination)"))
+                    if !canSend && !model.reconnecting {
+                        unavailableActions(scope)
+                    }
                 }
             }
         }
