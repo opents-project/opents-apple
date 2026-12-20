@@ -2136,12 +2136,12 @@ struct ConnectedServerView: View {
     }
 
     @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat, column: NavigationSplitViewColumn) -> some ToolbarContent {
-        let inbox = column == compactColumn ? pendingPokes : nil
+        let inbox = column == compactColumn ? (isPad ? pokeInbox : pendingPokes) : nil
         if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
             let showsRoomActions = availableWidth >= phoneToolbarMinimumWidth + (inbox == nil ? 0 : 44)
             ToolbarItem(placement: phoneActionsPlacement) {
                 HStack(spacing: 0) {
-                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
+                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
                     if showsRoomActions {
                         Menu { roomTreeActions } label: {
                             Image(systemName: "list.bullet").frame(width: 44, height: 44)
@@ -2163,7 +2163,7 @@ struct ConnectedServerView: View {
         } else if #available(iOS 27.0, *) {
             if let mobileTabs {
                 ToolbarItemGroup(placement: vertical ? .primaryAction : .topBarPinnedTrailing) {
-                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
+                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
                     GlobalAwayButton(tabs: mobileTabs)
                 }
             }
@@ -2176,7 +2176,7 @@ struct ConnectedServerView: View {
             ToolbarOverflowMenu { moreActions() }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
-                if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
+                if let inbox { PokeToolbarButton(inbox: inbox, wide: false).disabled(inbox.items.isEmpty) }
                 if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
                 mobileDetailRoomActions
                 Menu {
