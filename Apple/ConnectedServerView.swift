@@ -402,9 +402,14 @@ struct ConnectedServerView: View {
                 if tiled, let mobileTabs {
                     if isPad {
                         if inlinePages {
-                            ToolbarItem(placement: .topBarLeading) {
+                            let pages = ToolbarItem(placement: .topBarLeading) {
                                 mobilePagePicker(tiled: true)
                                     .frame(width: showsInspector ? 300 : 232)
+                            }
+                            if #available(iOS 26.0, *) {
+                                pages.sharedBackgroundVisibility(.hidden)
+                            } else {
+                                pages
                             }
                         }
                         if showsInspector {
