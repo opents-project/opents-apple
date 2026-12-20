@@ -64,6 +64,8 @@ private struct TalkGroupPanelContent: View {
     let expanded: Binding<Bool>?
     #if os(iOS)
     @ScaledMetric(relativeTo: .body) private var mobilePadHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var largePadHeight: CGFloat = 132
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     #endif
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
@@ -309,7 +311,7 @@ private struct TalkGroupPanelContent: View {
             HStack(spacing: 8) {
                 // The iPad window controls remain at the leading edge even
                 // when the full-screen pads hide the navigation bar.
-                if UIDevice.current.userInterfaceIdiom == .pad { Spacer(minLength: 64) }
+                if isPad { Spacer().frame(width: 64) }
                 Button(action: leave) {
                     Label("Back to Talk History", systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
@@ -337,7 +339,7 @@ private struct TalkGroupPanelContent: View {
             .padding(.leading, 4)
             .padding(.trailing, 16)
             GeometryReader { available in
-                largePads(size: available.size, minimumHeight: mobilePadHeight)
+                largePads(size: available.size, minimumHeight: isPad ? max(112, largePadHeight) : mobilePadHeight)
             }
             // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
             .overlay(alignment: .leading) {
@@ -405,8 +407,10 @@ private struct TalkGroupPanelContent: View {
         let ideal = Int(sqrt(CGFloat(count) * width / (height * 1.45)).rounded())
         let columns = max(1, min(count, ideal, Int((width + gap) / (168 + gap))))
         #else
-        let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / height).rounded())
-        let columns = max(1, min(count, ideal, Int((width + gap) / (104 + gap))))
+        let aspect: CGFloat = isPad ? 1.45 : 1
+        let minimumWidth: CGFloat = isPad ? 180 : 104
+        let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / (height * aspect)).rounded())
+        let columns = max(1, min(count, ideal, Int((width + gap) / (minimumWidth + gap))))
         #endif
         let rows = max(1, (count + columns - 1) / columns)
         let padHeight = max(minimumHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
@@ -669,9 +673,11 @@ private struct TalkGroupPad: View {
                         .font(.callout).lineLimit(2)
                         .foregroundStyle(isTransmitting ? Color.white : Color.secondary)
                     #else
-                    actionIcon.font(.title2)
-                    Text(verbatim: title).font(.headline).lineLimit(2)
-                    Text(continuous ? "Tap to Stop" : accessibilityStatus).font(.caption).lineLimit(1)
+                    let roomy = UIDevice.current.userInterfaceIdiom == .pad && height >= 180
+                    actionIcon.font(roomy ? .largeTitle : .title2)
+                    Text(verbatim: title).font(roomy ? .title2.weight(.semibold) : .headline).lineLimit(2)
+                    Text(continuous ? "Tap to Stop" : accessibilityStatus)
+                        .font(roomy ? .callout : .caption).lineLimit(roomy ? 2 : 1)
                     #endif
                 }
                 .multilineTextAlignment(.center)
@@ -691,6 +697,10 @@ private struct TalkGroupPad: View {
         .background(isTransmitting ? Color.green : continuous ? Color.accentColor.opacity(0.24)
                     : Color.secondary.opacity(canTransmit ? 0.12 : 0.08), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
+        #if os(iOS)
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8))
+        .hoverEffect(.highlight, isEnabled: UIDevice.current.userInterfaceIdiom == .pad && canTransmit)
+        #endif
         // Disable only the send gesture so a muted or occupied pad still supports editing.
         .gesture(DragGesture(minimumDistance: 0)
             .updating($pointerDown) { _, value, _ in value = true }
