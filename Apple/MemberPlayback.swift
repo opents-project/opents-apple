@@ -414,6 +414,54 @@ private struct MemberGroupBadge: View {
     }
 }
 
+#if os(macOS)
+struct MemberVolumeRow: View {
+    let member: RoomMember
+    let voice: Voice
+    let model: ServerModel
+    let editingDetails: Bool
+    let openSettings: () -> Void
+    @State private var mix = SpeakerMix(gain: 1, pan: 0, muted: false)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Member Volume")
+                Spacer()
+                Text(Double(mix.gain), format: .percent.precision(.fractionLength(0)))
+                    .foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack(spacing: 10) {
+                Toggle(isOn: binding(\.muted)) {
+                    Label("Mute locally", systemImage: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                }
+                .toggleStyle(.button).labelStyle(.iconOnly).help("Mute locally")
+                Slider(value: binding(\.gain), in: 0...2)
+                    .accessibilityLabel("Member Volume")
+                    .accessibilityValue(Double(mix.gain).formatted(.percent))
+                Button("Playback settings", systemImage: "slider.horizontal.3", action: openSettings)
+                    .labelStyle(.iconOnly).help("Playback settings")
+            }
+        }
+        .padding(.vertical, 3)
+        .onChange(of: editingDetails, initial: true) {
+            mix = voice.speakerMix(databaseId: member.databaseId)
+        }
+    }
+
+    private func binding<T>(_ path: WritableKeyPath<SpeakerMix, T>) -> Binding<T> {
+        Binding(get: { mix[keyPath: path] }, set: { value in
+            var next = voice.speakerMix(databaseId: member.databaseId)
+            next[keyPath: path] = value
+            next.gain = (next.gain * 20).rounded() / 20
+            guard next != mix else { return }
+            model.setMemberMix(next, for: member, voice: voice)
+            mix = next
+        })
+    }
+}
+#endif
+
 struct MemberPlaybackSettings: View {
     let member: RoomMember
     let voice: Voice
@@ -463,11 +511,22 @@ struct MemberPlaybackSettings: View {
         }
     }
 
+    private func playbackSlider(value: Binding<Float>, in range: ClosedRange<Float>, step: Float) -> some View {
+        #if os(macOS)
+        Slider(value: Binding(get: { value.wrappedValue }, set: {
+            let rounded = ($0 / step).rounded() * step
+            if rounded != value.wrappedValue { value.wrappedValue = rounded }
+        }), in: range)
+        #else
+        Slider(value: value, in: range, step: step)
+        #endif
+    }
+
     private var playbackControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Mute locally", isOn: control(\.muted))
             LabeledContent("Playback volume", value: Double(mix.gain).formatted(.percent))
-            Slider(value: control(\.gain), in: 0...2, step: 0.05)
+            playbackSlider(value: control(\.gain), in: 0...2, step: 0.05)
                 .accessibilityLabel("Playback volume")
             if spatialPosition == nil {
                 LabeledContent("Stereo balance") {
@@ -475,7 +534,7 @@ struct MemberPlaybackSettings: View {
                     else if mix.pan < 0 { Text("Left \(Int((-mix.pan * 100).rounded()))%") }
                     else { Text("Right \(Int((mix.pan * 100).rounded()))%") }
                 }
-                Slider(value: control(\.pan), in: -1...1, step: 0.05)
+                playbackSlider(value: control(\.pan), in: -1...1, step: 0.05)
                     .accessibilityLabel("Stereo balance")
             }
             Button("Reset playback") {
@@ -494,15 +553,15 @@ struct MemberPlaybackSettings: View {
                 else if direction < 0 { Text("Left \(-direction)°") }
                 else { Text("Right \(direction)°") }
             }
-            Slider(value: spatialControl(\.azimuth, value: position.azimuth), in: -180...180, step: 5)
+            playbackSlider(value: spatialControl(\.azimuth, value: position.azimuth), in: -180...180, step: 5)
                 .accessibilityLabel("Direction")
             LabeledContent("Elevation", value: Measurement(value: Double(position.elevation), unit: UnitAngle.degrees)
                 .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
-            Slider(value: spatialControl(\.elevation, value: position.elevation), in: -45...45, step: 5)
+            playbackSlider(value: spatialControl(\.elevation, value: position.elevation), in: -45...45, step: 5)
                 .accessibilityLabel("Elevation")
             LabeledContent("Distance", value: Measurement(value: Double(position.distance), unit: UnitLength.meters)
                 .formatted(.measurement(width: .abbreviated, usage: .asProvided)))
-            Slider(value: spatialControl(\.distance, value: position.distance), in: 1...8, step: 0.5)
+            playbackSlider(value: spatialControl(\.distance, value: position.distance), in: 1...8, step: 0.5)
                 .accessibilityLabel("Distance")
         }
     }
@@ -544,6 +603,20 @@ struct ServerMemberDetails<Actions: View>: View {
     var body: some View {
         Form {
             Section {
+                #if os(macOS)
+                HStack(spacing: 12) {
+                    ServerArtworkImage(source: avatar, size: 44, fallback: "person.crop.circle")
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(verbatim: member.name).font(.title2.weight(.semibold)).textSelection(.enabled)
+                            if member.isSelf { Text("You").foregroundStyle(.tint) }
+                        }
+                        Text(verbatim: room).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }.padding(.vertical, 5)
+                avatarControls
+                actions()
+                #else
                 Label {
                     HStack {
                         Text(verbatim: member.name).font(.title2.weight(.semibold))
@@ -553,15 +626,13 @@ struct ServerMemberDetails<Actions: View>: View {
                     ServerArtworkImage(source: avatar, size: 44,
                                        fallback: "person.crop.circle")
                 }
-                #if os(macOS)
-                avatarControls
-                actions()
-                memberFields
                 #endif
             }
             #if os(iOS)
             actions()
             Section { memberFields }
+            #else
+            Section("Connection Info") { memberFields }
             #endif
             Section("Groups") {
                 LabeledContent("Server groups") { groupBadges(member.serverGroups) }
@@ -572,6 +643,9 @@ struct ServerMemberDetails<Actions: View>: View {
             }
         }
         .formStyle(.grouped)
+        #if os(macOS)
+        .frame(maxWidth: 720)
+        #endif
     }
 
     @ViewBuilder private var memberFields: some View {

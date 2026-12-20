@@ -1468,7 +1468,14 @@ struct ConnectedServerView: View {
 
     @ViewBuilder private func memberPlaybackAction(_ member: RoomMember, target: MemberSelection) -> some View {
         if canAdjustMemberPlayback(member) {
-            Button("Playback settings", systemImage: "slider.horizontal.3") {
+            #if os(macOS)
+            let label: LocalizedStringKey = "Member Volume…"
+            let icon = "speaker.wave.2"
+            #else
+            let label: LocalizedStringKey = "Playback settings"
+            let icon = "slider.horizontal.3"
+            #endif
+            Button(label, systemImage: icon) {
                 if findMember(target) != nil { playbackTarget = target }
             }
         }
@@ -1494,6 +1501,18 @@ struct ConnectedServerView: View {
             moveTarget = target
         }
         .disabled(moderatingMember || model.reconnecting || (model.rooms.count == 1 && model.rooms.first?.children == nil))
+        #if os(macOS)
+        Menu("Member Management", systemImage: "person.badge.minus") {
+            moderationActions(target, name: name)
+            Divider()
+            banListButton
+        }
+        #else
+        moderationActions(target, name: name)
+        #endif
+    }
+
+    @ViewBuilder private func moderationActions(_ target: MemberGroupAssignmentTarget, name: String) -> some View {
         moderationButton(.kickRoom, target: target, name: name)
         moderationButton(.kickServer, target: target, name: name)
         moderationButton(.banOneHour, target: target, name: name)
@@ -1612,10 +1631,13 @@ struct ConnectedServerView: View {
     #else
     @ViewBuilder private func memberActions(for member: RoomMember, in room: Room, target: MemberSelection,
                                             inContextMenu: Bool) -> some View {
-        if inContextMenu, !member.isSelf, member.uid != nil { privateMessageButton(target) }
-        memberPokeAction(member, target: target)
+        if inContextMenu, !member.isSelf {
+            if member.uid != nil { privateMessageButton(target) }
+            memberPokeAction(member, target: target)
+            memberPlaybackAction(member, target: target)
+            Divider()
+        }
         memberOfflineMessageAction(member, target: target)
-        memberPlaybackAction(member, target: target)
         contactActions(for: member, target: target)
         memberTalkPowerAction(member, in: room)
         if inContextMenu { prioritySpeakerAction(member, in: room) }
@@ -1624,23 +1646,24 @@ struct ConnectedServerView: View {
             let target = MemberGroupAssignmentTarget(member: target, session: session, room: room.id)
             Divider()
             memberManagementButtons(target, name: member.name)
-            banListButton
         }
         if member.databaseId != 0, let session = model.groupPermissionSession {
             let assignment = MemberGroupAssignmentTarget(member: target, session: session, room: room.id)
-            if let eligible = groupAssignmentAvailability(for: member, in: room) {
-                if !eligible.server.isEmpty {
-                    Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
-                        guard isSelectedConnection, assignment.liveMember(in: model) != nil,
-                              groupAssignmentAvailability(for: member, in: room)?.server.isEmpty == false else { return }
-                        memberGroupAssignment = assignment
+            Menu("Groups and Permissions", systemImage: "person.2.badge.gearshape") {
+                if let eligible = groupAssignmentAvailability(for: member, in: room) {
+                    if !eligible.server.isEmpty {
+                        Button("Set Server Group", systemImage: "person.2.badge.gearshape") {
+                            guard isSelectedConnection, assignment.liveMember(in: model) != nil,
+                                  groupAssignmentAvailability(for: member, in: room)?.server.isEmpty == false else { return }
+                            memberGroupAssignment = assignment
+                        }
+                    }
+                    if !eligible.room.isEmpty {
+                        roomGroupMenu(for: member, target: assignment, eligible: eligible.room)
                     }
                 }
-                if !eligible.room.isEmpty {
-                    roomGroupMenu(for: member, target: assignment, eligible: eligible.room)
-                }
+                memberPermissionActions(member, room: room, assignment: assignment)
             }
-            memberPermissionActions(member, room: room, assignment: assignment)
         }
     }
 
@@ -2175,13 +2198,23 @@ struct ConnectedServerView: View {
                 mobileMemberActions(for: result.member, in: result.room, target: target, avatarControls: avatarControls)
                 #else
                 if isSelectedConnection && !result.member.isSelf {
-                    if result.member.uid != nil { privateMessageButton(target) }
-                    Menu {
-                        memberActions(for: result.member, in: result.room, target: target, inContextMenu: false)
-                    } label: {
-                        Label("Member actions", systemImage: "ellipsis.circle")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                    HStack {
+                        if result.member.uid != nil { privateMessageButton(target) }
+                        memberPokeAction(result.member, target: target)
+                        Spacer(minLength: 4)
+                        Menu {
+                            memberActions(for: result.member, in: result.room, target: target, inContextMenu: false)
+                        } label: {
+                            Label("Member actions", systemImage: "ellipsis.circle")
+                        }
+                        .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize().help("Member actions")
+                    }
+                    if canAdjustMemberPlayback(result.member), let voice = model.audio.voice {
+                        MemberVolumeRow(member: result.member, voice: voice, model: model,
+                                        editingDetails: playbackTarget != nil) {
+                            if findMember(target) != nil { playbackTarget = target }
+                        }
+                        .id(ObjectIdentifier(voice))
                     }
                 }
                 #endif
@@ -2217,22 +2250,29 @@ struct ConnectedServerView: View {
                 roomSubscriptionMenu(room)
                 Section("Room Management") { roomManagementActions(room) }
                 #else
-                if model.currentRoomID == room.id {
-                    Label("Current Room", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
-                } else {
-                    Button("Join Room") { requestJoin(room) }.disabled(model.joining || model.reconnecting)
+                Section {
+                    Label { Text(verbatim: room.name).textSelection(.enabled) } icon: {
+                        Image(systemName: "bubble.left")
+                    }.font(.title2.weight(.semibold)).padding(.vertical, 4)
+                    HStack {
+                        if model.currentRoomID == room.id {
+                            Label("Current Room", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                        } else {
+                            Button("Join Room") { requestJoin(room) }
+                                .buttonStyle(.borderedProminent).disabled(model.joining || model.reconnecting)
+                        }
+                        Spacer(minLength: 4)
+                        Button("Room files", systemImage: "folder") { openRoomFiles(room) }
+                            .disabled(model.reconnecting || model.fileSession == nil)
+                    }
+                    if !model.reconnecting { roomInvite(room) }
+                    roomSubscriptionMenu(room)
                 }
-                roomSubscriptionMenu(room)
                 #endif
                 if let topic = room.topic, !topic.isEmpty {
                     Section("Room topic") { Text(verbatim: topic).textSelection(.enabled) }
                 }
                 RoomDescription(model: model, room: room).id(room.id)
-                #if os(macOS)
-                if !model.reconnecting { roomInvite(room) }
-                Button("Room files", systemImage: "folder") { openRoomFiles(room) }
-                    .disabled(model.reconnecting || model.fileSession == nil)
-                #endif
                 DisclosureGroup("Room info") {
                     LabeledContent("Audio codec", value: room.codec.replacingOccurrences(of: "Opus", with: "Opus "))
                     if !room.audioSupported { Label("Audio unavailable for this codec", systemImage: "speaker.slash") }
@@ -2256,6 +2296,9 @@ struct ConnectedServerView: View {
                     }
                 }
             }.formStyle(.grouped)
+            #if os(macOS)
+            .frame(maxWidth: 720)
+            #endif
         } else {
             ContentUnavailableView("Select a room", systemImage: "bubble.left.and.bubble.right")
         }
