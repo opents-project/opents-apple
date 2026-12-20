@@ -1682,11 +1682,15 @@ struct ConnectedServerView: View {
                         Button("Change Nickname", systemImage: "pencil", action: editNickname).disabled(!canEditSelf)
                     } else if let uid = match.member.uid, !uid.isEmpty {
                         privateMessageButton(target)
+                        memberPokeAction(match.member, target: target)
                     }
+                    memberPlaybackAction(match.member, target: target)
                     if !match.member.isSelf, match.member.databaseId != 0, let session = model.groupPermissionSession {
                         Divider()
-                        memberManagementButtons(.init(member: target, session: session, room: match.room.id),
-                                                name: match.member.name)
+                        Menu("Moderation", systemImage: "shield") {
+                            memberManagementButtons(.init(member: target, session: session, room: match.room.id),
+                                                    name: match.member.name)
+                        }
                     }
                 }
                 #endif
@@ -1744,14 +1748,7 @@ struct ConnectedServerView: View {
 
     @ViewBuilder private func memberPlaybackAction(_ member: RoomMember, target: MemberSelection) -> some View {
         if canAdjustMemberPlayback(member) {
-            #if os(macOS)
-            let label: LocalizedStringKey = "Member Volume…"
-            let icon = "speaker.wave.2"
-            #else
-            let label: LocalizedStringKey = "Playback settings"
-            let icon = "slider.horizontal.3"
-            #endif
-            Button(label, systemImage: icon) {
+            Button("Member Volume…", systemImage: "speaker.wave.2") {
                 if findMember(target) != nil { playbackTarget = target }
             }
         }
@@ -1845,10 +1842,24 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
+    @ViewBuilder private func phoneMemberCommunication(_ member: RoomMember, target: MemberSelection) -> some View {
+        privateMessageButton(target)
+        memberPokeAction(member, target: target)
+        if let uid = LocalContact.validUID(member.uid) {
+            Menu {
+                memberOfflineMessageAction(member, target: target)
+                contactButtons(uid: uid, target: target)
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }
+        }
+    }
+
     @ViewBuilder private func mobileMemberActions(for member: RoomMember, in room: Room, target: MemberSelection,
                                                    avatarControls: AvatarControls?) -> some View {
         if isSelectedConnection {
-            if isPad, canAdjustMemberPlayback(member), let voice = model.audio.voice {
+            if canAdjustMemberPlayback(member), let voice = model.audio.voice {
                 Section {
                     MemberVolumeRow(member: member, voice: voice, model: model,
                                     editingDetails: playbackTarget != nil) {
@@ -1865,17 +1876,29 @@ struct ConnectedServerView: View {
             } else {
                 if member.uid != nil {
                     Section("Communication") {
-                        privateMessageButton(target)
-                        memberPokeAction(member, target: target)
-                        memberOfflineMessageAction(member, target: target)
+                        if !isPad {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 16) {
+                                    phoneMemberCommunication(member, target: target)
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    phoneMemberCommunication(member, target: target)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                        } else {
+                            privateMessageButton(target)
+                            memberPokeAction(member, target: target)
+                            memberOfflineMessageAction(member, target: target)
+                        }
                     }
                 }
-                contactActions(for: member, target: target)
+                if isPad { contactActions(for: member, target: target) }
             }
-            if (!isPad && canAdjustMemberPlayback(member)) || canChangeMemberTalkPower(member, in: room)
+            if canChangeMemberTalkPower(member, in: room)
                 || canModifyPrioritySpeaker(member, in: room) || (member.isSelf && canRequestSelfTalkPower) {
                 Section("Audio") {
-                    if !isPad { memberPlaybackAction(member, target: target) }
                     if member.isSelf { selfTalkPowerAction }
                     memberTalkPowerAction(member, in: room)
                     prioritySpeakerAction(member, in: room)
