@@ -282,8 +282,16 @@ private struct ConnectionMenuButton: UIViewRepresentable {
     let iconOnly: Bool
     let menu: UIMenu
 
+    // Respect the toolbar's proposed width so UIKit truncates long server names
+    // inside the button instead of drawing over the back button.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: 44)
+    }
+
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.showsMenuAsPrimaryAction = true
         button.accessibilityIdentifier = "mobile-connection-switcher"
         return button

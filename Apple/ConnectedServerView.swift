@@ -1886,6 +1886,7 @@ struct ConnectedServerView: View {
                                     phoneMemberCommunication(member, target: target)
                                 }
                             }
+                            .labelStyle(.titleAndIcon)
                             .buttonStyle(.borderless)
                         } else {
                             privateMessageButton(target)
@@ -2209,7 +2210,8 @@ struct ConnectedServerView: View {
     #if os(iOS)
     private func connectionTitleLimit(_ width: CGFloat, back: Bool) -> CGFloat {
         guard !isPad else { return 176 }
-        let reserved: CGFloat = 152 + (back ? 52 : 0) + (pendingPokes == nil ? 0 : 44)
+        // Allow for the glass margins and item spacing as well as each tap target.
+        let reserved: CGFloat = 192 + (back ? 60 : 0) + (pendingPokes == nil ? 0 : 60)
         return max(64, min(176, width - reserved))
     }
 
@@ -2224,10 +2226,19 @@ struct ConnectedServerView: View {
             ToolbarItem(placement: .topBarLeading) { PokeToolbarButton(inbox: inbox, wide: false) }
         }
         if !vertical && !isPad {
-            ToolbarItemGroup(placement: phoneActionsPlacement) {
-                if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
-                if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
-                Menu { moreActions() } label: { Label("More", systemImage: "ellipsis") }
+            // Pinned trailing has one slot on compact navigation bars.
+            ToolbarItem(placement: phoneActionsPlacement) {
+                HStack(spacing: 0) {
+                    if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
+                    if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
+                    Menu { moreActions() } label: {
+                        Label("More", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                }
+                .fixedSize()
             }
         } else if #available(iOS 27.0, *) {
             if let mobileTabs {
