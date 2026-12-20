@@ -133,7 +133,12 @@ struct BookmarkRowLabel: View {
         Text(verbatim: text)
             .font(.caption)
             .foregroundStyle(.secondary)
+            #if os(iOS)
+            .lineLimit(inSidebar && UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1)
+            .fixedSize(horizontal: false, vertical: true)
+            #else
             .lineLimit(1)
+            #endif
     }
 }
 
@@ -692,7 +697,7 @@ struct BookmarkSection: View {
     ) -> some View {
         if connect != nil || openEditor != nil {
             #if os(iOS)
-            let label = BookmarkRowLabel(bookmark: bookmark)
+            let label = BookmarkRowLabel(bookmark: bookmark, inSidebar: inSidebar)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             orderableRow(.bookmark(bookmark.id), order: order, folderID: folderID) {
                 HStack(spacing: 8) {

@@ -617,6 +617,15 @@ struct ServerConnectionForm: View {
     @State private var manualAddress = ""
     @State private var formError: String?
 
+    private var focusesEmptyAddress: Bool {
+        #if os(iOS)
+        // The iPad home form is always present, even when browsing bookmarks.
+        return UIDevice.current.userInterfaceIdiom != .pad || homeAudioSettings == nil
+        #else
+        return true
+        #endif
+    }
+
     private var canConnect: Bool {
         !ServerInvite.matches(draft.address) && !ConnectionNickname.isTooShort(draft.nickname) &&
         ![draft.address, draft.nickname].contains {
@@ -816,7 +825,7 @@ struct ServerConnectionForm: View {
         Section {
             ConnectionAddressField(address: $draft.address, nickname: $draft.nickname, login: $draft.login,
                                    title: "Address or invite link", label: "Server address",
-                                   focusesEmptyAddress: true)
+                                   focusesEmptyAddress: focusesEmptyAddress)
                 .accessibilityIdentifier("phone-connection-address")
             LabeledContent {
                 TextField("Nickname", text: $draft.nickname, prompt: Text("Your nickname"))
