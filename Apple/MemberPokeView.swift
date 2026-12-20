@@ -296,6 +296,16 @@ struct PokeToolbarButton: View {
         Button {
             if let latest = inbox.items.last { inbox.present(latest.id) }
         } label: {
+            #if os(macOS)
+            HStack(spacing: 4) {
+                Image(systemName: "hand.tap")
+                if !inbox.items.isEmpty {
+                    PokeCountBadge(count: inbox.items.count)
+                }
+            }
+            .frame(width: 50, height: 24)
+            .contentShape(Rectangle())
+            #else
             Image(systemName: "hand.tap")
                 .overlay(alignment: .topTrailing) {
                     if !inbox.items.isEmpty {
@@ -303,12 +313,9 @@ struct PokeToolbarButton: View {
                             .offset(x: 9, y: -5)
                     }
                 }
-                #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)
-                #else
-                .frame(width: 30, height: 24)
-                #endif
                 .contentShape(Rectangle())
+            #endif
         }
         .help("Show all pokes")
         .accessibilityLabel("Pokes")
