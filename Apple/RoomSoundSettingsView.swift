@@ -15,19 +15,39 @@ struct AppSettingsView: View {
     #if os(macOS)
     private enum Pane: String { case general, audio, sounds, notifications, intercom, shortcuts }
     @AppStorage("mac.settingsPane") private var pane = Pane.general
+    #else
+    private enum Pane: Hashable { case general, notifications, sounds, intercom }
+    @State private var selectedPane: Pane? = .general
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
     #endif
 
     var body: some View {
         #if os(iOS)
-        NavigationStack {
-            settingsForm
-                .navigationTitle("Settings")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            NavigationSplitView(preferredCompactColumn: $compactColumn) {
+                List(selection: $selectedPane) {
+                    NavigationLink(value: Pane.general) { Label("General", systemImage: "gearshape") }
+                    NavigationLink(value: Pane.notifications) { Label("Notifications", systemImage: "bell") }
+                    NavigationLink(value: Pane.sounds) { Label("Sounds", systemImage: "speaker.wave.2") }
+                    NavigationLink(value: Pane.intercom) {
+                        Label("Intercom", systemImage: "antenna.radiowaves.left.and.right")
                     }
                 }
+                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 320)
+                .navigationTitle("Settings")
+                .toolbar { doneButton }
+            } detail: {
+                settingsDetail.navigationBarTitleDisplayMode(.inline)
+            }
+            .navigationSplitViewStyle(.balanced)
+            .mobileManagementPage()
+        } else {
+            NavigationStack {
+                settingsForm
+                    .navigationTitle("Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { doneButton }
+            }
         }
         #else
         TabView(selection: $pane) {
@@ -54,6 +74,27 @@ struct AppSettingsView: View {
 
     @AppStorage(AwayPreferences.reasonKey) private var defaultAwayReason = ""
 
+    #if os(iOS)
+    private var doneButton: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { dismiss() }
+        }
+    }
+
+    @ViewBuilder private var settingsDetail: some View {
+        switch selectedPane {
+        case .general, nil:
+            settingsForm.navigationTitle("General")
+        case .notifications:
+            Form { notificationSettings }.navigationTitle("Notifications")
+        case .sounds:
+            SoundPackSettingsView(audio: model.audio)
+        case .intercom:
+            Form { TalkGroupHistorySettings() }.navigationTitle("Intercom")
+        }
+    }
+    #endif
+
     private var settingsForm: some View {
         Form {
             Section("Away Status") {
@@ -70,15 +111,17 @@ struct AppSettingsView: View {
                 .disabled(!hasIgnoredHostMessages)
             }
             #if os(iOS)
-            notificationSettings
-            Section {
-                NavigationLink {
-                    SoundPackSettingsView(audio: model.audio)
-                } label: {
-                    Label("Sounds", systemImage: "speaker.wave.2")
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                notificationSettings
+                Section {
+                    NavigationLink {
+                        SoundPackSettingsView(audio: model.audio)
+                    } label: {
+                        Label("Sounds", systemImage: "speaker.wave.2")
+                    }
                 }
+                TalkGroupHistorySettings()
             }
-            TalkGroupHistorySettings()
             #endif
         }
         .formStyle(.grouped)
