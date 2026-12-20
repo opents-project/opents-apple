@@ -85,6 +85,7 @@ struct MemberPokeView: View {
     let isRecipientAvailable: () -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
+    @FocusState private var messageFocused: Bool
     @State private var sending = false
     @State private var sent = false
     @State private var error: String?
@@ -96,7 +97,10 @@ struct MemberPokeView: View {
                     Label("Poke sent.", systemImage: "checkmark.circle")
                 } else {
                     TextField("Poke message (optional)", text: $message)
+                        .focused($messageFocused)
+                        .onAppear { messageFocused = true }
                         .disabled(sending)
+                    if sending { ProgressView().controlSize(.small) }
                     if let error {
                         Text(verbatim: error).foregroundStyle(.red)
                     }
@@ -108,14 +112,17 @@ struct MemberPokeView: View {
                 if !sent {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel", role: .cancel) { dismiss() }
+                            .keyboardShortcut(.cancelAction)
                             .disabled(sending)
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if sent {
                         Button("Done") { dismiss() }
+                            .keyboardShortcut(.defaultAction)
                     } else {
                         Button("Send") { Task { await send() } }
+                            .keyboardShortcut(.defaultAction)
                             .disabled(sending)
                     }
                 }
@@ -136,6 +143,7 @@ struct MemberPokeView: View {
         guard isCurrent() else { return }
         if let failure {
             error = failure
+            messageFocused = true
         } else {
             sent = true
         }
@@ -147,6 +155,9 @@ struct PokeOverlay: View {
     @ObservedObject var inbox: PokeInbox
     let wide: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @State private var hoveredID: UUID?
+    #endif
 
     var body: some View {
         ZStack {
@@ -154,15 +165,27 @@ struct PokeOverlay: View {
                 card(poke)
                     .id(poke.id)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    .task(id: poke.id) {
-                        do { try await Task.sleep(for: .seconds(5)) }
-                        catch { return }
-                        guard !Task.isCancelled, inbox.current?.id == poke.id else { return }
-                        inbox.collapse(poke.id)
+                    #if os(macOS)
+                    .onHover { inside in
+                        if inside { hoveredID = poke.id }
+                        else if hoveredID == poke.id { hoveredID = nil }
                     }
+                    .task(id: hoveredID == poke.id ? nil : poke.id) {
+                        if hoveredID != poke.id { await collapseAfterDelay(poke) }
+                    }
+                    #else
+                    .task(id: poke.id) { await collapseAfterDelay(poke) }
+                    #endif
             }
         }
         .animation(.easeOut(duration: 0.18), value: inbox.current?.id)
+    }
+
+    private func collapseAfterDelay(_ poke: PokeReminder) async {
+        do { try await Task.sleep(for: .seconds(5)) }
+        catch { return }
+        guard !Task.isCancelled, inbox.current?.id == poke.id else { return }
+        inbox.collapse(poke.id)
     }
 
     private func card(_ poke: PokeReminder) -> some View {
@@ -178,6 +201,9 @@ struct PokeOverlay: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .help("Show all pokes")
+            #endif
             .accessibilityHint("Show all pokes")
             .accessibilityIdentifier("poke-preview")
             if poke.canReply {
@@ -293,6 +319,9 @@ private struct PokeList: View {
     @ObservedObject var inbox: PokeInbox
     let wide: Bool
     @State private var contentHeight: CGFloat = 300
+    #if os(macOS)
+    @State private var confirmingClear = false
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -300,8 +329,17 @@ private struct PokeList: View {
                 HStack {
                     Text("Pokes").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
+                    #if os(macOS)
+                    Button("Clear All", role: .destructive) { confirmingClear = true }
+                        .confirmationDialog("Clear all pokes?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                            Button("Clear All", role: .destructive) { inbox.clear() }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                        .accessibilityIdentifier("poke-clear")
+                    #else
                     Button("Clear All") { inbox.clear() }
                         .accessibilityIdentifier("poke-clear")
+                    #endif
                 }
                 .padding()
                 Divider()

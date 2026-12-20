@@ -530,16 +530,24 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
                 #endif
                 .navigationTitle("Filter Talk Senders")
                 .toolbar {
+                    #if os(macOS)
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Clear Filters", action: history.clearFilters)
+                            .disabled(!history.isFiltered)
+                    }
+                    #else
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Clear Filters", action: history.clearFilters)
                             .disabled(!history.isFiltered)
                     }
+                    #endif
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { showingSenders = false }
                     }
                 }
                 #if os(macOS)
                 .frame(minWidth: 350, idealWidth: 410, minHeight: 280, idealHeight: 380)
+                .onExitCommand { showingSenders = false }
                 #endif
             }
         }
@@ -642,6 +650,8 @@ struct TalkGroupHistoryView<IntercomChannelActions: View>: View {
             #if os(iOS)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
+            #else
+            .help(Text(title))
             #endif
     }
 
@@ -733,7 +743,14 @@ private struct TalkHistoryRow: View {
                 Text(verbatim: entry.title)
                     .font((compact ? Font.caption : .callout).weight(.semibold))
                     .lineLimit(1)
+                    #if os(macOS)
+                    .help(Text(verbatim: entry.title))
+                    #endif
                 timestamp
+                    #if os(macOS)
+                    .monospacedDigit()
+                    .help(Text(entry.timestamp.formatted(date: .abbreviated, time: .standard)))
+                    #endif
                     .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -743,6 +760,18 @@ private struct TalkHistoryRow: View {
                         Image(systemName: isPlaying ? "stop.fill" : "play.fill")
                             .foregroundStyle(tint)
                             .frame(width: 16)
+                        #if os(macOS)
+                        HStack(spacing: 2) {
+                            ForEach(entry.peaks.indices, id: \.self) { index in
+                                Capsule()
+                                    .frame(maxWidth: 5)
+                                    .frame(height: 3 + sqrt(max(0, min(1, entry.peaks[index]))) * 17)
+                            }
+                        }
+                        .frame(maxWidth: 131, minHeight: 20)
+                        .foregroundStyle(isPlaying ? Color.accentColor : tint)
+                        .accessibilityHidden(true)
+                        #else
                         HStack(spacing: 2) {
                             ForEach(entry.peaks.indices, id: \.self) { index in
                                 Capsule()
@@ -752,14 +781,27 @@ private struct TalkHistoryRow: View {
                         .frame(height: compact ? 21 : 25)
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
+                        #endif
                         Text("\(entry.seconds)s").font(.callout.monospacedDigit())
+                            #if os(macOS)
+                            .fixedSize()
+                            #endif
                     }
                     .padding(.horizontal, 12)
+                    #if os(macOS)
+                    .frame(minHeight: 34)
+                    .background((isPlaying ? Color.accentColor : tint).opacity(isPlaying ? 0.2 : 0.1),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    #else
                     .frame(minHeight: 44)
                     .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
+                    #endif
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                #if os(macOS)
+                .help(isPlaying ? Text("Stop playback") : Text("Play voice message"))
+                #endif
                 .accessibilityLabel(isPlaying ? "Stop playback" : "Play voice message")
                 .accessibilityValue(Text("\(entry.seconds) seconds"))
             }

@@ -263,6 +263,8 @@ private struct TalkGroupPanelContent: View {
             }
             #else
             newGroupButton
+                .labelStyle(.iconOnly)
+                .help("New Intercom Channel")
             Button("Large Intercom Buttons", systemImage: "square.grid.2x2") { showLargeButtons(true) }
                 .labelStyle(.iconOnly)
                 .help("Large Intercom Buttons")
@@ -380,7 +382,7 @@ private struct TalkGroupPanelContent: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
             GeometryReader { geometry in
-                largePads(size: geometry.size, minimumHeight: 60)
+                largePads(size: geometry.size, minimumHeight: 112)
             }
         }
         .accessibilityAction(.escape) { showLargeButtons(false) }
@@ -398,8 +400,14 @@ private struct TalkGroupPanelContent: View {
         let width = max(1, size.width - 2 * inset)
         let height = max(1, size.height - 2 * inset)
         let count = groups.count
+        #if os(macOS)
+        // Prefer wider pads so names and the transmission state fit at narrow widths.
+        let ideal = Int(sqrt(CGFloat(count) * width / (height * 1.45)).rounded())
+        let columns = max(1, min(count, ideal, Int((width + gap) / (168 + gap))))
+        #else
         let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / height).rounded())
         let columns = max(1, min(count, ideal, Int((width + gap) / (104 + gap))))
+        #endif
         let rows = max(1, (count + columns - 1) / columns)
         let padHeight = max(minimumHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
         let perRow = count / rows
@@ -653,9 +661,18 @@ private struct TalkGroupPad: View {
         Group {
             if fullScreen && height >= 112 {
                 VStack(spacing: 6) {
+                    #if os(macOS)
+                    actionIcon.font(height >= 180 ? .largeTitle : .title2)
+                    Text(verbatim: title).font(height >= 180 ? .title2.weight(.semibold) : .headline)
+                        .lineLimit(2).truncationMode(.middle)
+                    Text(continuous ? "Tap to Stop" : accessibilityStatus)
+                        .font(.callout).lineLimit(2)
+                        .foregroundStyle(isTransmitting ? Color.white : Color.secondary)
+                    #else
                     actionIcon.font(.title2)
                     Text(verbatim: title).font(.headline).lineLimit(2)
                     Text(continuous ? "Tap to Stop" : accessibilityStatus).font(.caption).lineLimit(1)
+                    #endif
                 }
                 .multilineTextAlignment(.center)
             } else { compactLabel }
@@ -893,6 +910,7 @@ private struct TalkGroupEditor: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Create Intercom Channel" : "Done", action: saveDraft)
                     .keyboardShortcut(.defaultAction).disabled(!canSave)
             }

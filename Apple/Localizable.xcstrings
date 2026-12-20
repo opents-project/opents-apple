@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Clear all pokes?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除所有戳一戳提醒？"
+          }
+        }
+      }
+    },
+    "Jump to Latest Message": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳到最新消息"
+          }
+        }
+      }
+    },
     "Member Volume": {
       "localizations": {
         "zh-Hans": {

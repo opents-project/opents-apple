@@ -202,6 +202,10 @@ struct ChatView: View {
                 #endif
         }
         .buttonStyle(.borderless)
+        #if os(macOS)
+        .help(Text(title))
+        .controlSize(.large)
+        #endif
         .accessibilityIdentifier("chat.search")
     }
 
@@ -266,6 +270,9 @@ struct ChatView: View {
                         set: { model.setChatDraft($0, for: scope, account: account) }
                     ))
                     .textFieldStyle(.roundedBorder)
+                    #if os(macOS)
+                    .controlSize(.large)
+                    #endif
                     .focused($composing)
                     .onSubmit { if canSend { model.sendChat(scope, account: account) } }
                     .id(scope)
@@ -276,7 +283,17 @@ struct ChatView: View {
                             .accessibilityIdentifier("chat.hideKeyboard")
                     }
                     #endif
-                    Button("Send", systemImage: "paperplane.fill") { model.sendChat(scope, account: account) }
+                    Button("Send", systemImage: "paperplane.fill") {
+                        model.sendChat(scope, account: account)
+                        #if os(macOS)
+                        composing = true
+                        #endif
+                    }
+                        #if os(macOS)
+                        .controlSize(.large)
+                        .buttonStyle(.borderedProminent)
+                        .help("Send")
+                        #endif
                         .labelStyle(.iconOnly)
                         .disabled(!canSend || model.chatSending != nil ||
                                   (model.chat[scope].draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -308,20 +325,39 @@ private struct ChatTranscript: View {
     let active: Bool
     let searching: Bool
     let setReading: (Bool) -> Void
+    #if os(macOS)
+    // Wait for the end marker before marking the conversation read.
+    @State private var nearEnd = false
+
+    private var firstUnread: UUID? {
+        guard unread > 0 else { return nil }
+        // Only incoming messages count, and the history may have been trimmed.
+        return lines.lazy.filter { !$0.outgoing }.suffix(unread).first?.id
+    }
+    #else
     @State private var nearEnd = true
+    #endif
     @Namespace private var viewport
 
     var body: some View {
         GeometryReader { available in
             ScrollViewReader { proxy in
                 ScrollView {
+                    #if os(macOS)
+                    ChatTranscriptRows(lines: lines, firstUnread: firstUnread)
+                    #else
                     ChatTranscriptRows(lines: lines)
+                    #endif
                     Color.clear.frame(height: 1).id("end")
                         .background(GeometryReader { marker in
                             Color.clear.preference(key: TranscriptEnd.self, value: marker.frame(in: .named(viewport)).maxY)
                         })
                 }
+                #if os(macOS)
+                .defaultScrollAnchor(.top)
+                #else
                 .defaultScrollAnchor(.bottom)
+                #endif
                 .coordinateSpace(name: viewport)
                 .scrollDismissesKeyboard(.interactively)
                 .onPreferenceChange(TranscriptEnd.self) { end in
@@ -329,6 +365,36 @@ private struct ChatTranscript: View {
                 }
                 .onChange(of: nearEnd && active, initial: true) { _, reading in setReading(reading) }
                 .onDisappear { setReading(false) }
+                #if os(macOS)
+                .onAppear {
+                    if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }
+                    else { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .onChange(of: lines.last?.id) { _, latest in
+                    if !searching, latest != nil, nearEnd { proxy.scrollTo("end", anchor: .bottom) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !nearEnd {
+                        Button {
+                            proxy.scrollTo("end", anchor: .bottom)
+                        } label: {
+                            if unread > 0 {
+                                Label {
+                                    Text("\(Text("New messages")) (\(unread.formatted()))")
+                                } icon: {
+                                    Image(systemName: "arrow.down")
+                                }
+                            } else {
+                                Label("Jump to Latest Message", systemImage: "arrow.down")
+                                    .labelStyle(.iconOnly)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .help("Jump to Latest Message")
+                        .padding(8)
+                    }
+                }
+                #else
                 .onChange(of: lines.last?.id, initial: true) { old, latest in
                     guard !searching, latest != nil else { return }
                     if old == nil || nearEnd { proxy.scrollTo("end", anchor: .bottom) }
@@ -340,6 +406,7 @@ private struct ChatTranscript: View {
                         }.buttonStyle(.borderedProminent)
                     }
                 }
+                #endif
             }
         }
     }
@@ -366,8 +433,23 @@ private struct ChatSearchResults: View {
 private struct ChatTranscriptRows: View {
     let lines: [ChatState.Entry]
 
+    #if os(macOS)
+    var firstUnread: UUID? = nil
+    private let spacing: CGFloat = 5
+
+    private func message(_ line: ChatState.Entry) -> AttributedString {
+        var result = AttributedString(line.sender + "  ")
+        result.font = Font.body.weight(.semibold)
+        result.foregroundColor = line.outgoing ? Color.accentColor : Color.primary
+        result.append(ChatMessageText.attributed(line.text))
+        return result
+    }
+    #else
+    private let spacing: CGFloat = 8
+    #endif
+
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(zip(lines.indices, lines)), id: \.1.id) { index, line in
                 if beginsDay(at: index) {
                     Group {
@@ -378,6 +460,32 @@ private struct ChatTranscriptRows: View {
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 }
+                #if os(macOS)
+                VStack(alignment: .leading, spacing: 5) {
+                    if line.id == firstUnread {
+                        HStack {
+                            Rectangle().frame(height: 1)
+                            Text("New messages").font(.caption.weight(.medium)).fixedSize()
+                            Rectangle().frame(height: 1)
+                        }
+                        .foregroundStyle(.tint)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if let receivedAt = line.receivedAt {
+                            Text(receivedAt, style: .time)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .help(Text(receivedAt.formatted(date: .abbreviated, time: .standard)))
+                        }
+                        Text(message(line))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .id(line.id)
+                #else
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text(verbatim: line.sender)
@@ -387,6 +495,7 @@ private struct ChatTranscriptRows: View {
                     .foregroundStyle(.secondary)
                     Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
                 }
+                #endif
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
