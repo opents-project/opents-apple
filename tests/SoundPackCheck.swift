@@ -3,6 +3,29 @@ import Combine
 
 @main
 enum SoundPackCheck {
+    static func checkIncomingChatCues() {
+        func line(_ id: UInt64, _ scope: ChatScope, outgoing: Bool = false) -> ChatLine {
+            ChatLine(id: id, serverKey: "fixture", outgoing: outgoing, scope: scope, sender: "Peer", text: "Hello")
+        }
+        let ignored = [
+            line(5, .direct(clientId: 2, uid: "blocked")),
+            line(6, .room(id: 9), outgoing: true),
+            line(7, .server, outgoing: true),
+        ]
+        let incoming = [
+            line(1, .room(id: 1)),
+            line(2, .room(id: 2)),
+            line(3, .server),
+            line(4, .direct(clientId: 1, uid: "peer")),
+        ]
+        let blocked = { (uid: String) in uid == "blocked" }
+        precondition(ClientNotificationKind.incomingChatTargets(in: ignored, isBlocked: blocked).isEmpty)
+        // Sound and notification dispatch share a single target per kind, even across conversations.
+        let targets = ClientNotificationKind.incomingChatTargets(in: incoming + ignored, isBlocked: blocked)
+        precondition(targets == [.roomMessage: .room(id: 2), .serverMessage: .server,
+                                 .privateMessage: .direct(uid: "peer")])
+    }
+
     static func checkGain() {
         var quiet: [Int16] = [0, -1_000, 10_000]
         let double = quiet.withUnsafeMutableBufferPointer { SoundClip.amplify($0) }
@@ -70,6 +93,7 @@ enum SoundPackCheck {
         precondition(SoundEvent.privateMessage.isEnabled(in: defaults))
 
         checkGain()
+        checkIncomingChatCues()
         checkGroups(root: root)
         let app = Bundle(path: "build/Xcode/Build/Products/Debug/OpenTS.app")!
         let archive = root.appending(path: "test.otspack")
