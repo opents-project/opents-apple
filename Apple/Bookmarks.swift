@@ -111,7 +111,10 @@ struct BookmarkRowLabel: View {
                 #if os(macOS)
                 if inSidebar {
                     let summary = MacBookmarkSummary(bookmark)
-                    if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
+                    Group {
+                        if let name = summary.name { Text(verbatim: name) } else { Text("Bookmark") }
+                    }
+                    .lineLimit(1)
                     if !summary.subtitle.isEmpty { subtitle(summary.subtitle) }
                 } else {
                     Text(verbatim: bookmark.name)
@@ -147,39 +150,45 @@ struct BookmarkManager: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                BookmarkSection(address: $model.address, nickname: $model.nickname,
-                                identityUID: $model.selectedIdentityUID, login: $model.login,
-                                openEditor: { edit = $0 })
-            }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            .navigationBarTitleDisplayMode(.inline)
+            #if os(macOS)
+            section
+                .listStyle(.inset)
+                .navigationTitle("Manage bookmarks")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                    }
+                }
+                .sheet(item: $edit) { edit in
+                    NavigationStack { BookmarkEditor(draft: edit.bookmark, login: edit.login) }
+                        .frame(minWidth: 430, idealWidth: 500, minHeight: 420, idealHeight: 500)
+                }
+            #else
+            List { section }
+                .listStyle(.insetGrouped)
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("Manage bookmarks")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+                .navigationDestination(isPresented: Binding(
+                    get: { edit != nil }, set: { if !$0 { edit = nil } }
+                )) {
+                    if let edit {
+                        BookmarkEditor(draft: edit.bookmark, login: edit.login)
+                            .navigationBarBackButtonHidden()
+                    }
+                }
             #endif
-            .navigationTitle("Manage bookmarks")
-            .toolbar {
-                #if os(iOS)
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                #else
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                }
-                #endif
-            }
-            .navigationDestination(isPresented: Binding(
-                get: { edit != nil }, set: { if !$0 { edit = nil } }
-            )) {
-                if let edit {
-                    BookmarkEditor(draft: edit.bookmark, login: edit.login)
-                        #if os(iOS)
-                        .navigationBarBackButtonHidden()
-                        #endif
-                }
-            }
         }
         #if os(macOS)
-        .frame(minWidth: 400, minHeight: 350)
+        .frame(minWidth: 410, idealWidth: 520, minHeight: 340, idealHeight: 440)
         #endif
+    }
+
+    private var section: some View {
+        BookmarkSection(address: $model.address, nickname: $model.nickname,
+                        identityUID: $model.selectedIdentityUID, login: $model.login, openEditor: { edit = $0 })
     }
 }
 
@@ -319,8 +328,10 @@ struct BookmarkSection: View {
     var connect: ((ServerBookmark) -> Void)? = nil
     var showsManagementActions = true
     var inSidebar = false
-    var selectedBookmarkID: ServerBookmark.ID? = nil
-    var activate: ((ServerBookmark) -> Void)? = nil
+    #if os(macOS)
+    var selection: Binding<ServerBookmark.ID?>? = nil
+    @State private var managedID: ServerBookmark.ID?
+    #endif
     var openEditor: ((BookmarkEdit) -> Void)? = nil
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
     @AppStorage(BookmarkFolders.storageKey) private var folderData = Data()
@@ -401,11 +412,69 @@ struct BookmarkSection: View {
         let order = BookmarkOrder(ids: root.map(\.id)) { source, destination in
             reorderRoot(root, from: source, to: destination)
         }
+        #if os(macOS)
+        if inSidebar || managesOrder {
+            let selected = selection ?? $managedID
+            List(selection: selected) {
+                rootRows(root, grouped: grouped, folders: folders, order: order)
+            }
+            .overlay {
+                if root.isEmpty {
+                    ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
+                        .allowsHitTesting(false)
+                }
+            }
+            .contextMenu(forSelectionType: ServerBookmark.ID.self) { ids in
+                if let bookmark = bookmarks.first(where: { ids.contains($0.id) }) {
+                    let folder = folders.first { folder in
+                        grouped[folder.id, default: []].contains { $0.id == bookmark.id }
+                    }
+                    if let connect {
+                        Button("Connect", systemImage: "server.rack") { connect(bookmark) }
+                        Divider()
+                    }
+                    bookmarkActions(bookmark, in: folder?.id, folders: folders)
+                } else {
+                    managementActions
+                }
+            } primaryAction: { ids in
+                if let bookmark = bookmarks.first(where: { ids.contains($0.id) }) {
+                    (connect ?? editBookmark)(bookmark)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if managesOrder { managementBar }
+            }
+        } else {
+            rootRows(root, grouped: grouped, folders: folders, order: order)
+            if showsManagementActions { Section { managementActions } }
+        }
+        #else
         rootRows(root, grouped: grouped, folders: folders, order: order)
         if showsManagementActions {
             Section { managementActions }
         }
+        #endif
     }
+
+    #if os(macOS)
+    private var managementBar: some View {
+        let selected = bookmarks.first { $0.id == managedID }
+        return VStack(spacing: 0) {
+            Divider()
+            HStack {
+                managementActions
+                Spacer()
+                Button("Edit Bookmark") {
+                    if let selected { editBookmark(selected) }
+                }
+                .disabled(selected == nil)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(12)
+        }
+    }
+    #endif
 
     private func rootRows(_ root: [BookmarkRootEntry], grouped: [BookmarkFolder.ID?: [ServerBookmark]],
                           folders: [BookmarkFolder], order: BookmarkOrder) -> some View {
@@ -433,6 +502,9 @@ struct BookmarkSection: View {
         Section {
             if bookmarks.isEmpty {
                 Text("Empty group")
+                    #if os(macOS)
+                    .selectionDisabled()
+                    #endif
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     #if os(iOS)
@@ -566,18 +638,10 @@ struct BookmarkSection: View {
             }
             #else
             orderableRow(.bookmark(bookmark.id), order: order) {
-                Button { (connect ?? editBookmark)(bookmark) } label: {
-                    BookmarkRowLabel(bookmark: bookmark, inSidebar: inSidebar)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                BookmarkRowLabel(bookmark: bookmark, inSidebar: true)
+                    .contentShape(Rectangle())
             }
-            .accessibilityAddTraits(selectedBookmarkID == bookmark.id ? .isSelected : [])
-            .listRowBackground(RoundedRectangle(cornerRadius: 6)
-                .fill(selectedBookmarkID == bookmark.id ? Color.accentColor.opacity(0.18) : .clear))
-            .simultaneousGesture(TapGesture(count: 2).onEnded { activate?(bookmark) },
-                                 including: activate == nil ? .none : .all)
-            .contextMenu { bookmarkActions(bookmark, in: folderID, folders: folders) }
+            .tag(bookmark.id)
             #endif
         } else {
             HStack {
@@ -993,6 +1057,9 @@ struct BookmarkEditor: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", action: save)
+                    #if os(macOS)
+                    .keyboardShortcut(.defaultAction)
+                    #endif
                     .disabled(draft.normalized.address.isEmpty || draft.normalized.nickname.isEmpty
                               || ServerInvite.matches(draft.address))
             }

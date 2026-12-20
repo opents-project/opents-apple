@@ -33,8 +33,7 @@ struct MacConnectionsHome: View {
                         .padding(.horizontal, 26)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                        // Center at 41% of the viewport, allowing tall content to scroll.
-                        .frame(minHeight: geometry.size.height * 0.82)
+                        .frame(minHeight: geometry.size.height)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -56,14 +55,19 @@ struct MacConnectionsHome: View {
     }
 
     private var sidebar: some View {
-        List {
-            if bookmarks.isEmpty {
-                Text("No Bookmarks").foregroundStyle(.secondary).selectionDisabled()
-            } else {
-                bookmarkSection
+        BookmarkSection(address: $model.address, nickname: $model.nickname, identityUID: $model.selectedIdentityUID,
+                        login: $model.login, connect: tabs.connect(to:), showsManagementActions: false,
+                        inSidebar: true, selection: $selectedID)
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                Button("Manage bookmarks", systemImage: "bookmark") { tabs.macUtility = .bookmarks }
+                    .buttonStyle(.borderless)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
             }
         }
-        .listStyle(.sidebar)
         .environment(\.sidebarRowSize, density == .compact ? .small : .medium)
         .toolbar(removing: .sidebarToggle)
         .navigationSplitViewColumnWidth(min: 170, ideal: 220, max: 380)
@@ -149,21 +153,14 @@ struct MacConnectionsHome: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        .keyboardShortcut(.defaultAction)
+        .keyboardShortcut(tabSelected ? .defaultAction : nil)
         Button("Audio Settings", systemImage: "slider.horizontal.3") { utility = .microphone }
             .buttonStyle(.borderless)
-    }
-
-    private var bookmarkSection: some View {
-        BookmarkSection(address: $model.address, nickname: $model.nickname, identityUID: $model.selectedIdentityUID,
-                        login: $model.login, connect: { selectedID = $0.id }, showsManagementActions: false,
-                        inSidebar: true, selectedBookmarkID: selectedID, activate: tabs.connect(to:))
     }
 
     private var more: some View {
         Menu {
             SettingsLink { Label("Settings", systemImage: "gearshape") }
-            Button("Manage bookmarks", systemImage: "bookmark") { tabs.macUtility = .bookmarks }
             Button("Identities", systemImage: "person.text.rectangle") { tabs.macUtility = .identities }
             Button("Local contacts", systemImage: "person.2") { tabs.macUtility = .contacts }
             Button("Client diagnostics", systemImage: "list.bullet.rectangle") { utility = .diagnostics }

@@ -71,66 +71,155 @@ struct IdentityImportView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Picker("Connection identity", selection: $selectedUID) {
-                    Text("OpenTS default identity").tag(nil as String?)
-                    ForEach(knownUIDs, id: \.self) { uid in ConnectionIdentityName(uid: uid).tag(Optional(uid)) }
+            content
+                .onAppear { refresh() }
+                .fileImporter(isPresented: $choosingFile, allowedContentTypes: [IdentityBackupDocument.contentType]) { result in
+                    do {
+                        let url = try result.get()
+                        message = nil
+                        error = nil
+                        let imported = try store.importFile(url)
+                        message = imported.added ? String(localized: "Imported UID: \(imported.uid)") :
+                                                   String(localized: "This UID is already saved: \(imported.uid)")
+                        refresh()
+                        if knownUIDs.contains(imported.uid) { selectedUID = imported.uid }
+                    } catch let failure as CocoaError where failure.code == .userCancelled {
+                        return
+                    } catch { self.error = error.localizedDescription }
                 }
-                if let uid = selectedUID, knownUIDs.contains(uid) {
-                    IdentityAliasField(uid: uid).id(uid)
-                    LabeledContent("UID") { Text(verbatim: uid).textSelection(.enabled) }
-                }
-                Button("Import TS3 identity…", systemImage: "square.and.arrow.down") { choosingFile = true }
-                Section {
-                    Button("Export Identity Backup…", systemImage: "square.and.arrow.up") { prepareBackup() }
-                } footer: {
-                    Text("The backup contains your private key. Anyone with the file can connect as you and use your TeamSpeak permissions. Keep it private.")
-                        .font(.caption)
-                }
-                if let message { Text(verbatim: message).textSelection(.enabled) }
-                if let error { Text(verbatim: error).foregroundStyle(.red) }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Identities")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onAppear { refresh() }
-            .fileImporter(isPresented: $choosingFile, allowedContentTypes: [IdentityBackupDocument.contentType]) { result in
-                do {
-                    let url = try result.get()
-                    message = nil
-                    error = nil
-                    let imported = try store.importFile(url)
-                    message = imported.added ? String(localized: "Imported UID: \(imported.uid)") :
-                                               String(localized: "This UID is already saved: \(imported.uid)")
-                    refresh()
-                    if knownUIDs.contains(imported.uid) { selectedUID = imported.uid }
-                } catch let failure as CocoaError where failure.code == .userCancelled {
-                    return
-                } catch { self.error = error.localizedDescription }
-            }
-            #if !os(macOS)
-            .fileExporter(
-                isPresented: $exportingBackup,
-                document: backup,
-                contentTypes: [IdentityBackupDocument.contentType],
-                defaultFilename: "OpenTS-Identity.ini",
-                onCompletion: { result in
-                    backup = nil
-                    switch result {
-                    case .success:
-                        message = String(localized: "Identity backup saved.")
-                    case .failure:
-                        error = String(localized: "Couldn’t save the identity backup.")
-                    }
-                },
-                onCancellation: { backup = nil }
-            )
-            #endif
+                #if !os(macOS)
+                .fileExporter(
+                    isPresented: $exportingBackup,
+                    document: backup,
+                    contentTypes: [IdentityBackupDocument.contentType],
+                    defaultFilename: "OpenTS-Identity.ini",
+                    onCompletion: { result in
+                        backup = nil
+                        switch result {
+                        case .success:
+                            message = String(localized: "Identity backup saved.")
+                        case .failure:
+                            error = String(localized: "Couldn’t save the identity backup.")
+                        }
+                    },
+                    onCancellation: { backup = nil }
+                )
+                #endif
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 320)
+        .frame(minWidth: 560, idealWidth: 680, minHeight: 330, idealHeight: 400)
         #endif
     }
+
+    @ViewBuilder private var content: some View {
+        #if os(macOS)
+        identitySplit
+            .navigationTitle("Identities")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+            }
+        #else
+        Form {
+            Picker("Connection identity", selection: $selectedUID) {
+                Text("OpenTS default identity").tag(nil as String?)
+                ForEach(knownUIDs, id: \.self) { uid in ConnectionIdentityName(uid: uid).tag(Optional(uid)) }
+            }
+            identityDetails
+            importButton
+            backupSection
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Identities")
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        #endif
+    }
+
+    private var importButton: some View {
+        Button("Import TS3 identity…", systemImage: "square.and.arrow.down") { choosingFile = true }
+    }
+
+    @ViewBuilder private var identityDetails: some View {
+        if let uid = selectedUID, knownUIDs.contains(uid) {
+            IdentityAliasField(uid: uid).id(uid)
+            LabeledContent("UID") { Text(verbatim: uid).textSelection(.enabled) }
+        }
+    }
+
+    @ViewBuilder private var backupSection: some View {
+        Section {
+            Button("Export Identity Backup…", systemImage: "square.and.arrow.up") { prepareBackup() }
+        } footer: {
+            Text("The backup contains your private key. Anyone with the file can connect as you and use your TeamSpeak permissions. Keep it private.")
+                .font(.caption)
+        }
+        if let message { Text(verbatim: message).textSelection(.enabled) }
+        if let error { Text(verbatim: error).foregroundStyle(.red) }
+    }
+
+    #if os(macOS)
+    private enum IdentitySelection: Hashable {
+        case standard
+        case imported(String)
+    }
+
+    private var identitySelection: Binding<IdentitySelection?> {
+        Binding(
+            get: { selectedUID.map(IdentitySelection.imported) ?? .standard },
+            set: { selection in
+                guard let selection else { return }
+                switch selection {
+                case .standard: selectedUID = nil
+                case .imported(let uid): selectedUID = uid
+                }
+            }
+        )
+    }
+
+    private var identitySplit: some View {
+        HSplitView {
+            List(selection: identitySelection) {
+                Section("Connection identity") {
+                    Label("OpenTS default identity", systemImage: "person")
+                        .tag(IdentitySelection.standard)
+                    ForEach(knownUIDs, id: \.self) { uid in
+                        Label {
+                            ConnectionIdentityName(uid: uid)
+                        } icon: {
+                            Image(systemName: "person.text.rectangle")
+                        }
+                        .tag(IdentitySelection.imported(uid))
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    importButton.padding(12)
+                }
+            }
+            .frame(minWidth: 190, idealWidth: 230, maxWidth: 320)
+            Form {
+                Section {
+                    if let uid = selectedUID {
+                        if knownUIDs.contains(uid) {
+                            identityDetails
+                        } else {
+                            LabeledContent("UID") { Text(verbatim: uid).textSelection(.enabled) }
+                        }
+                    } else {
+                        Label("OpenTS default identity", systemImage: "person")
+                    }
+                }
+                backupSection
+            }
+            .formStyle(.grouped)
+            .frame(minWidth: 340)
+        }
+    }
+    #endif
 
     private func refresh() {
         do { knownUIDs = try store.importedUIDs() }
