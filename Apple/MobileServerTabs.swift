@@ -74,12 +74,12 @@ extension View {
     }
 
     @ViewBuilder
-    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String) -> some View {
+    func mobileServerConnectionToolbar(tabs: ServerTabs?, navigationTitle: String, titleLimit: CGFloat) -> some View {
         if let tabs {
             if #available(iOS 27.1, *) {
-                modifier(AdaptiveConnectionToolbar(tabs: tabs))
+                modifier(AdaptiveConnectionToolbar(tabs: tabs, titleLimit: titleLimit))
             } else {
-                self.navigationTitle("").toolbar { mobileConnectionTitle(tabs: tabs) }
+                self.navigationTitle("").toolbar { mobileConnectionTitle(tabs: tabs, titleLimit: titleLimit) }
             }
         } else {
             self.navigationTitle(navigationTitle)
@@ -184,6 +184,7 @@ private struct MobileAxisToolbar<Items: ToolbarContent>: ViewModifier {
 @available(iOS 27.1, *)
 private struct AdaptiveConnectionToolbar: ViewModifier {
     let tabs: ServerTabs
+    let titleLimit: CGFloat
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
 
     func body(content: Content) -> some View {
@@ -195,29 +196,30 @@ private struct AdaptiveConnectionToolbar: ViewModifier {
                     }
                     .axisBehavior(.verticalPreferred)
                 } else {
-                    mobileConnectionTitle(tabs: tabs)
+                    mobileConnectionTitle(tabs: tabs, titleLimit: titleLimit)
                 }
             }
     }
 }
 
 @ToolbarContentBuilder
-private func mobileConnectionTitle(tabs: ServerTabs) -> some ToolbarContent {
+private func mobileConnectionTitle(tabs: ServerTabs, titleLimit: CGFloat) -> some ToolbarContent {
     if #available(iOS 27.0, *), UIDevice.current.userInterfaceIdiom == .phone {
-        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs, titleLimit: titleLimit) }
             .sharedBackgroundVisibility(.hidden)
             .visibilityPriority(.high)
     } else if #available(iOS 26.0, *) {
-        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs, titleLimit: titleLimit) }
             .sharedBackgroundVisibility(.hidden)
     } else {
-        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs) }
+        ToolbarItem(placement: .topBarLeading) { MobileServerConnectionMenu(tabs: tabs, titleLimit: titleLimit) }
     }
 }
 
 struct MobileServerConnectionMenu: View {
     @ObservedObject var tabs: ServerTabs
     var iconOnly = false
+    var titleLimit: CGFloat = 176
     var body: some View {
         let label = tabs.label(for: tabs.selected)
         let model = tabs.selected.model
@@ -226,7 +228,7 @@ struct MobileServerConnectionMenu: View {
             ? (label.subtitle ?? [room, model.nickname].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             : nil
         ConnectionMenuButton(title: label.title, subtitle: subtitle, iconOnly: iconOnly, menu: connectionMenu)
-            .frame(width: iconOnly ? 44 : ConnectionMenuButton.width(for: label.title, subtitle: subtitle), height: 44)
+            .frame(width: iconOnly ? 44 : min(titleLimit, ConnectionMenuButton.width(for: label.title, subtitle: subtitle)), height: 44)
             .fixedSize(horizontal: true, vertical: false)
     }
 

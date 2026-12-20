@@ -295,27 +295,40 @@ struct ConnectedServerView: View {
         case overview, chat, talk
     }
 
-    // Keep room for the title and navigation before adding the optional room action.
-    @ScaledMetric(relativeTo: .headline) private var phoneToolbarMinimumWidth: CGFloat = 390
+    private var roomSearchBar: some View {
+        HStack(spacing: 6) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find rooms or members", text: $roomQuery)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($sidebarSearchFocused)
+                    .submitLabel(.search)
+                if !roomQuery.isEmpty {
+                    Button("Clear search", systemImage: "xmark.circle.fill") { roomQuery = "" }
+                        .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                }
+            }
+            .padding(.leading, 10)
+            .frame(minHeight: 44)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+            if !isPad {
+                if sidebarSearchFocused {
+                    Button("Cancel", action: dismissRoomSearch)
+                } else {
+                    mobileDetailRoomActions.frame(width: 44, height: 44)
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+    }
 
     private func mobileSidebar(tiled: Bool, availableWidth: CGFloat) -> some View {
         Group {
             if tiled {
                 VStack(spacing: 0) {
-                    HStack {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Find rooms or members", text: $roomQuery)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .focused($sidebarSearchFocused)
-                        if !roomQuery.isEmpty {
-                            Button("Clear search", systemImage: "xmark.circle.fill") { roomQuery = "" }
-                                .labelStyle(.iconOnly).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(10)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    roomSearchBar
                     sidebar(tiled: true)
                 }
             } else {
@@ -327,6 +340,9 @@ struct ConnectedServerView: View {
                     Group {
                         if auxiliaryVisible {
                             mobileAuxiliaryPage
+                        } else if !isPad {
+                            roomSearchBar
+                            sidebar().scrollDismissesKeyboard(.interactively)
                         } else {
                             sidebar()
                                 .searchable(text: $roomQuery, isPresented: $findingRoom,
@@ -344,10 +360,11 @@ struct ConnectedServerView: View {
         }
         .navigationBarTitleDisplayMode(mobileTabs == nil ? .automatic : .inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: tiled && !isPad ? String(localized: "Rooms") : model.server)
+                                       navigationTitle: tiled && !isPad ? String(localized: "Rooms") : model.server,
+                                       titleLimit: connectionTitleLimit(availableWidth, back: false))
         .mobileAxisToolbar { vertical in
             if tabSelected && !tiled {
-                mobileActions(vertical: vertical, availableWidth: availableWidth, column: .sidebar)
+                mobileActions(vertical: vertical, column: .sidebar)
             } else if tabSelected && tiled && isPad {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
@@ -396,7 +413,8 @@ struct ConnectedServerView: View {
         .onGeometryChange(for: Bool.self, of: { $0.size.width >= 720 }) { detailFitsAlongside = $0 }
         .navigationBarTitleDisplayMode(.inline)
         .mobileServerConnectionToolbar(tabs: tabSelected && !tiled ? mobileTabs : nil,
-                                       navigationTitle: inlinePages ? "" : title)
+                                       navigationTitle: inlinePages ? "" : title,
+                                       titleLimit: connectionTitleLimit(availableWidth, back: true))
         .mobileAxisToolbar { vertical in
             if tabSelected {
                 if tiled, let mobileTabs {
@@ -436,7 +454,7 @@ struct ConnectedServerView: View {
                         }
                     }
                 } else {
-                    mobileActions(vertical: vertical, availableWidth: availableWidth, column: .detail)
+                    mobileActions(vertical: vertical, column: .detail)
                 }
             }
         }
@@ -850,7 +868,8 @@ struct ConnectedServerView: View {
                         pageOpenedFromCompactDetail = false
                         mobilePage = .overview
                         compactColumn = .sidebar
-                        findingRoom = true
+                        if isPad { findingRoom = true }
+                        else { sidebarSearchFocused = true }
                     }
                 }
                 .keyboardShortcut("f", modifiers: .command)
@@ -2165,38 +2184,27 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
+    private func connectionTitleLimit(_ width: CGFloat, back: Bool) -> CGFloat {
+        guard !isPad else { return 176 }
+        let reserved: CGFloat = 152 + (back ? 52 : 0) + (pendingPokes == nil ? 0 : 44)
+        return max(64, min(176, width - reserved))
+    }
+
     private var phoneActionsPlacement: ToolbarItemPlacement {
         if #available(iOS 27.0, *) { .topBarPinnedTrailing }
         else { .topBarTrailing }
     }
 
-    @ToolbarContentBuilder private func mobileActions(vertical: Bool, availableWidth: CGFloat, column: NavigationSplitViewColumn) -> some ToolbarContent {
+    @ToolbarContentBuilder private func mobileActions(vertical: Bool, column: NavigationSplitViewColumn) -> some ToolbarContent {
         let inbox = column == compactColumn ? pendingPokes : nil
         if isPad, let inbox {
             ToolbarItem(placement: .topBarLeading) { PokeToolbarButton(inbox: inbox, wide: false) }
         }
-        if !vertical && UIDevice.current.userInterfaceIdiom == .phone {
-            let showsRoomActions = availableWidth >= phoneToolbarMinimumWidth + (inbox == nil ? 0 : 44)
-            ToolbarItem(placement: phoneActionsPlacement) {
-                HStack(spacing: 0) {
-                    if !isPad, let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
-                    if showsRoomActions {
-                        Menu { roomTreeActions } label: {
-                            Image(systemName: "list.bullet").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("Room actions")
-                        .accessibilityIdentifier("mobile-detail-room-actions")
-                    }
-                    if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
-                    Menu {
-                        moreActions(includesRoomActions: !showsRoomActions)
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("More")
-                }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: true, vertical: false)
+        if !vertical && !isPad {
+            ToolbarItemGroup(placement: phoneActionsPlacement) {
+                if let inbox { PokeToolbarButton(inbox: inbox, wide: false) }
+                if let mobileTabs { GlobalAwayButton(tabs: mobileTabs) }
+                Menu { moreActions() } label: { Label("More", systemImage: "ellipsis") }
             }
         } else if #available(iOS 27.0, *) {
             if let mobileTabs {
@@ -2315,48 +2323,56 @@ struct ConnectedServerView: View {
     }
 
     #if os(iOS)
-    @ViewBuilder private func moreActions(includesRoomActions: Bool = false) -> some View {
+    @ViewBuilder private func moreActions() -> some View {
         Button("Show current room", systemImage: "person.wave.2", action: revealCurrent)
-        if includesRoomActions { mobileRoomActionsMenu }
+        if model.connectedSession != nil, ServerInvite.shareURL(address: model.address) != nil {
+            Menu("Invite", systemImage: "link") {
+                ServerInviteCopyButton(address: model.address, perform: copyServerInvite)
+                if let room = model.currentRoom { roomInvite(room, currentOnly: true) }
+            }
+        }
         Section {
-            if let mobileTabs {
-                Menu("Bookmarks", systemImage: "bookmark") {
+            Menu("Bookmarks", systemImage: "bookmark") {
+                Button("Save current connection as bookmark", systemImage: "bookmark.fill", action: saveCurrentBookmark)
+                Button("Manage bookmarks", systemImage: "bookmark", action: { showingBookmarkManager = true })
+                if let mobileTabs {
+                    Divider()
                     BookmarkConnectionMenuItems(connect: mobileTabs.connect(to:))
                 }
             }
-            Button("Manage bookmarks", systemImage: "bookmark") { showingBookmarkManager = true }
-            Button("Save current connection as bookmark", systemImage: "bookmark.fill", action: saveCurrentBookmark)
-        }
-        Section {
-            Button("Change Nickname", systemImage: "pencil", action: editNickname)
-                .disabled(!canEditSelf)
-            Button("My Identity", systemImage: "person.text.rectangle") {
-                guard model.connectedSession != nil, !model.identityUID.isEmpty else { return }
-                presentedIdentityUID = model.identityUID
-                showingIdentity = true
+            Menu("My Profile", systemImage: "person.crop.circle") {
+                Button("Change Nickname", systemImage: "pencil", action: editNickname)
+                    .disabled(!canEditSelf)
+                Button("My Identity", systemImage: "person.text.rectangle") {
+                    guard model.connectedSession != nil, !model.identityUID.isEmpty else { return }
+                    presentedIdentityUID = model.identityUID
+                    showingIdentity = true
+                }
+                .disabled(model.connectedSession == nil || model.identityUID.isEmpty)
+                selfTalkPowerAction
             }
-            .disabled(model.connectedSession == nil || model.identityUID.isEmpty)
-            selfTalkPowerAction
             Button("Local contacts", systemImage: "person.2") { showingContacts = true }
             Button("Offline Messages", systemImage: "envelope", action: showOfflineMessages)
                 .disabled(model.connectedSession == nil)
         }
         Section {
             if model.connectedSession != nil {
-                Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
-                Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
-                if isPad && !showsInspector {
-                    Button("Server log", systemImage: "list.bullet.rectangle", action: toggleLog)
+                Menu("Server", systemImage: "server.rack") {
+                    Button("Server Management", systemImage: "server.rack") {
+                        guard isSelectedConnection, let session = model.connectedSession else { return }
+                        mobileManagementTarget = .init(session: session, generation: model.generation)
+                    }
+                    if isPad && !showsInspector {
+                        Button("Server log", systemImage: "list.bullet.rectangle", action: toggleLog)
+                    }
+                    Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
+                    Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
                 }
-                Button("Server Management", systemImage: "server.rack") {
-                    guard isSelectedConnection, let session = model.connectedSession else { return }
-                    mobileManagementTarget = .init(session: session, generation: model.generation)
-                }
-                ServerInviteCopyButton(address: model.address, perform: copyServerInvite)
-                if let room = model.currentRoom { roomInvite(room, currentOnly: true) }
             }
-            Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
+            if isPad || widePhoneSplit || mobileTabs == nil {
+                Button("Disconnect", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                    if let mobileTabs { mobileTabs.disconnect(model) } else { model.disconnect() }
+                }
             }
         }
         Section {
