@@ -628,6 +628,7 @@ impl Session {
 }
 
 struct PendingJoin {
+    password: String,
     handle: tsclientlib::MessageHandle,
     target: u64,
     accepted: bool,
@@ -682,15 +683,23 @@ fn capture_room(
 
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(35);
 
-async fn stop_or_timeout(
-    closed: &mut oneshot::Receiver<()>,
-    deadline: std::pin::Pin<&mut tokio::time::Sleep>,
-    ready: bool,
-) -> Result<(), String> {
+// A completed login owns its session until explicitly closed or refused by the server.
+fn retryable(error: &tsclientlib::Error) -> bool {
+    use tsclientlib::Error::*;
+    match error {
+        ConnectFailed { errors, .. } => errors.iter().all(retryable),
+        Io(e) => e.kind() != std::io::ErrorKind::PermissionDenied,
+        Connect(_) | ConnectionFailed(_) | ResolveAddress(_) | InitserverTimeout
+        | InitserverWait(_) | SendClientinit(_) => true,
+        _ => false,
+    }
+}
+
+async fn wait_for_retry(closed: &mut oneshot::Receiver<()>, delay: Duration) -> bool {
     tokio::select! {
         biased;
-        _ = closed => Ok(()),
-        _ = deadline, if !ready => Err("Server connection timed out".into()),
+        _ = closed => false,
+        _ = tokio::time::sleep(delay) => true,
     }
 }
 
@@ -810,7 +819,10 @@ async fn run(
     let mut pending_talk_power: Option<talk_power::Pending> = None;
     let talk_power_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(talk_power_deadline);
-    let mut pending = None;
+    let mut pending: Option<PendingJoin> = None;
+    let mut resume_room = None;
+    let mut resume_password = con.get_options().get_channel_password().unwrap_or_default().to_owned();
+    let mut retry_delay = Duration::from_secs(2);
     let join_deadline = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(join_deadline);
     loop {
@@ -836,7 +848,13 @@ async fn run(
             capture_clock.reset();
         }
         let event = tokio::select! {
-            stop = stop_or_timeout(&mut closed, deadline.as_mut(), ready) => { stop?; break; },
+            _ = &mut closed => break,
+            _ = deadline.as_mut(), if !ready => {
+                if server_key.is_none() {
+                    return Err("Server connection timed out".into());
+                }
+                Some(Err(tsclientlib::Error::InitserverTimeout))
+            },
             frame = io.capture.recv(), if connected && pending_capture.is_none() => {
                 let Some(frame) = frame else { break };
                 if confirmed_away.is_some() || !con.can_send_audio() || !frame.is_current(&io.voice) {
@@ -1079,7 +1097,7 @@ async fn run(
                 }).and_then(|cmd| cmd.send_with_result(&mut con).map_err(|e| e.to_string()));
                 match sent {
                     Ok(handle) => {
-                        pending = Some(PendingJoin { handle, target: request.room, accepted: false, reply: request.reply });
+                        pending = Some(PendingJoin { password: request.password, handle, target: request.room, accepted: false, reply: request.reply });
                         join_deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
                     }
                     Err(error) => { let _ = request.reply.send(Some(JoinFailure::Other { message: error })); }
@@ -1093,9 +1111,77 @@ async fn run(
             _ = files.poll() => continue,
             event = async { con.events().next().await } => event,
         };
-        let event = event
-            .ok_or("Connection closed")?
-            .map_err(connection_event_error)?;
+        let event = match event.ok_or("Connection closed")? {
+            Ok(StreamItem::DisconnectedTemporarily(_)) if server_key.is_some() => None,
+            Err(error) if server_key.is_some() && retryable(&error) => None,
+            Err(error) => return Err(connection_event_error(error)),
+            Ok(event) => Some(event),
+        };
+        let Some(event) = event else {
+            // Repeated failures during the same outage must not reset audio or notify twice.
+            if ready {
+                files.disconnected();
+                if let Some((_, reply)) = editing.take() {
+                    let _ = reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(pending) = pending_subscription.take() {
+                    pending.finish(&con, &mut subscription_policy, Some(SubscriptionFailure::Interrupted));
+                }
+                if let Some((_, request)) = pending_away.take() {
+                    let _ = request.reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(change) = pending_nickname.take() {
+                    let _ = change.request.reply.send(Some("Connection interrupted".into()));
+                }
+                if let Some(change) = pending_talk_power.take() {
+                    change.finish(Some(TalkPowerFailure::Interrupted));
+                }
+                if let Some(mut p) = pending_group.take() {
+                    p.fail("Connection interrupted");
+                }
+                if let Some(mut log) = pending_log.take() {
+                    log.fail("Connection interrupted");
+                }
+                if let Some(mut request) = pending_offline_messages.take() {
+                    request.fail("Connection interrupted");
+                }
+                confirmed_away = None;
+                deleted_room_groups.clear();
+                ready = false;
+                last_audio = None;
+                PendingJoin::finish_with_error(&mut pending, "Connection interrupted".into());
+                if let Some((_, request, _)) = pending_chat.take() {
+                    let _ = request.reply.send(Some("Connection interrupted".into()));
+                }
+                pending_capture = None;
+                capture_clock.reset();
+                io = replace_audio(&io, current_voice);
+                audio_generation += 1;
+                {
+                    let mut inbox = inbox.lock().unwrap();
+                    inbox.reset_pokes(audio_generation);
+                    inbox.host_message(audio_generation, None);
+                }
+                state.lock().unwrap().publish(Snapshot {
+                    server_key: server_key.clone(),
+                    reconnecting: true,
+                    audio_generation,
+                    ..Default::default()
+                });
+            }
+            let mut next = con.get_options().clone();
+            if let Some(room) = resume_room {
+                next = next.channel_id(room).channel_password(resume_password.clone());
+            }
+            drop(con);
+            if !wait_for_retry(&mut closed, retry_delay).await {
+                return Ok(());
+            }
+            retry_delay = (retry_delay * 2).min(Duration::from_secs(15));
+            con = next.connect().map_err(connection_event_error)?;
+            deadline.as_mut().reset(tokio::time::Instant::now() + CONNECTION_TIMEOUT);
+            continue;
+        };
         if !ready {
             let mut host_quit = None;
             if let Ok(book) = con.get_state() {
@@ -1144,6 +1230,7 @@ async fn run(
                     }
                 }
                 ready = true;
+                retry_delay = Duration::from_secs(2);
                 let server = &con.get_state().map_err(|e| e.to_string())?.server;
                 // The handshake key and virtual server ID are independent of its address and name.
                 let key = format!("ts3:{}:{}", server.public_key.get_uid(), server.id);
@@ -1389,62 +1476,6 @@ async fn run(
                         .map(|uid| uid.to_string())
                 });
             }
-            StreamItem::DisconnectedTemporarily(_) => {
-                files.disconnected();
-                if ready {
-                    deadline
-                        .as_mut()
-                        .reset(tokio::time::Instant::now() + CONNECTION_TIMEOUT);
-                }
-                if let Some((_, reply)) = editing.take() {
-                    let _ = reply.send(Some("Connection interrupted".into()));
-                }
-                if let Some(pending) = pending_subscription.take() {
-                    pending.finish(&con, &mut subscription_policy, Some(SubscriptionFailure::Interrupted));
-                }
-                if let Some((_, request)) = pending_away.take() {
-                    let _ = request.reply.send(Some("Connection interrupted".into()));
-                }
-                if let Some(change) = pending_nickname.take() {
-                    let _ = change.request.reply.send(Some("Connection interrupted".into()));
-                }
-                if let Some(change) = pending_talk_power.take() {
-                    change.finish(Some(TalkPowerFailure::Interrupted));
-                }
-                if let Some(mut p) = pending_group.take() {
-                    p.fail("Connection interrupted");
-                }
-                if let Some(mut log) = pending_log.take() {
-                    log.fail("Connection interrupted");
-                }
-                if let Some(mut request) = pending_offline_messages.take() {
-                    request.fail("Connection interrupted");
-                }
-                confirmed_away = None;
-                deleted_room_groups.clear();
-                ready = false;
-                last_audio = None;
-                PendingJoin::finish_with_error(&mut pending, "Connection interrupted".into());
-                if let Some((_, request, _)) = pending_chat.take() {
-                    let _ = request.reply.send(Some("Connection interrupted".into()));
-                }
-                pending_capture = None;
-                capture_clock.reset();
-                io = replace_audio(&io, current_voice);
-                audio_generation += 1;
-                {
-                    let mut inbox = inbox.lock().unwrap();
-                    inbox.reset_pokes(audio_generation);
-                    inbox.host_message(audio_generation, None);
-                }
-                state.lock().unwrap().publish(Snapshot {
-                    server_key: server_key.clone(),
-                    reconnecting: true,
-                    audio_generation,
-                    ..Default::default()
-                });
-                continue;
-            }
             _ => continue,
         }
         if pending_subscription.as_ref().is_some_and(|pending| pending.confirmed(&con)) {
@@ -1454,6 +1485,17 @@ async fn run(
         }
         let book = con.get_state().map_err(|e| e.to_string())?;
         let current_room = room_subscriptions::current_room(book);
+        // Only follow authoritative membership, never a pending or rejected move.
+        if let Some(room) = current_room.filter(|id| id.0 != 0) {
+            if resume_room != Some(room) {
+                if let Some(join) = pending.as_ref().filter(|j| j.target == room.0) {
+                    resume_password.clone_from(&join.password);
+                } else if resume_room.is_some() || !book.channels.get(&room).is_some_and(|c| c.has_password == Some(true)) {
+                    resume_password.clear();
+                }
+                resume_room = Some(room);
+            }
+        }
         io.voice.sync_priority_speakers(book, current_room);
         let mut members = std::collections::HashMap::<_, Vec<RoomMember>>::new();
         for client in book.clients.values() {
@@ -1699,31 +1741,25 @@ mod reconnect_tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
-    async fn recovery_expires_but_manual_disconnect_stops_immediately() {
+    async fn recovery_outlives_initial_timeout_and_can_be_cancelled() {
         let (cancel, mut closed) = oneshot::channel();
-        let deadline = tokio::time::sleep(CONNECTION_TIMEOUT);
-        tokio::pin!(deadline);
-        tokio::time::advance(CONNECTION_TIMEOUT - Duration::from_secs(1)).await;
-        assert!(futures::poll!(Box::pin(stop_or_timeout(
-            &mut closed,
-            deadline.as_mut(),
-            false
-        )))
-        .is_pending());
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert!(stop_or_timeout(&mut closed, deadline.as_mut(), false)
-            .await
-            .is_err());
-        assert!(futures::poll!(Box::pin(stop_or_timeout(
-            &mut closed,
-            deadline.as_mut(),
-            true
-        )))
-        .is_pending());
+        let start = tokio::time::Instant::now();
+        for _ in 0..4 {
+            assert!(wait_for_retry(&mut closed, Duration::from_secs(15)).await);
+        }
+        assert!(start.elapsed() > CONNECTION_TIMEOUT);
         cancel.send(()).unwrap();
-        assert!(stop_or_timeout(&mut closed, deadline.as_mut(), false)
-            .await
-            .is_ok());
+        assert!(!wait_for_retry(&mut closed, Duration::from_secs(15)).await);
+        assert_eq!(start.elapsed(), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn retry_transport_errors_but_never_server_refusal() {
+        use tsclientlib::Error::*;
+        let failed = |e| ConnectFailed { address: "localhost".into(), errors: vec![e] };
+        assert!(retryable(&failed(InitserverTimeout)));
+        assert!(!retryable(&failed(ConnectTs(tsclientlib::TsError::ServerModalQuit))));
+        assert!(!retryable(&Io(std::io::ErrorKind::PermissionDenied.into())));
     }
 
     #[test]

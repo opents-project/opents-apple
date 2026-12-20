@@ -13,6 +13,7 @@ fn request(
     let (reply, response) = oneshot::channel();
     (
         Some(PendingJoin {
+            password: String::new(),
             handle: MessageHandle(handle),
             target,
             accepted: false,
