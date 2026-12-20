@@ -649,7 +649,7 @@ private struct MemberOnlineDuration: View {
     }
 }
 
-private struct MemberConnectionQuality: View {
+struct MemberConnectionQuality: View {
     @Environment(\.scenePhase) private var phase
     let member: RoomMember
     let voice: Voice?

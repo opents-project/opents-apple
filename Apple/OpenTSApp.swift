@@ -32,7 +32,7 @@ struct OpenTSApp: App {
                     }
                 }
         }
-        .defaultSize(width: 820, height: 540)
+        .defaultSize(width: 1000, height: 660)
         .handlesExternalEvents(matching: ServerInvite.schemes)
         .commands {
             CommandGroup(after: .appInfo) { UpdateMenuItem(updater: updater) }
@@ -249,10 +249,15 @@ private struct MacConnectionCommands: Commands {
             Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }
         }
         CommandGroup(after: .sidebar) {
+            connectionAction("Toggle Sidebar", .toggleSidebar)
+                .keyboardShortcut("s", modifiers: [.command, .control])
             connectionAction("Find rooms or members", .findRoom)
                 .keyboardShortcut("f", modifiers: .command)
             connectionAction("Show current room", .showCurrentRoom)
                 .keyboardShortcut("l", modifiers: .command)
+            Divider()
+            connectionAction("Rooms", .showOverview)
+                .keyboardShortcut("1", modifiers: .command)
             connectionAction("Text chat", .toggleChat)
                 .keyboardShortcut("2", modifiers: .command)
             connectionAction("Intercom", .toggleTalkGroupPanel)

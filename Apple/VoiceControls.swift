@@ -239,10 +239,17 @@ struct VoiceControls: View {
                 } label: {
                     Text("Activation threshold").layoutPriority(1)
                 }
-                Slider(value: Binding(get: { audio.threshold }, set: audio.setThreshold),
-                       in: VoiceAudio.thresholdRange, step: 1)
-                    .accessibilityLabel("Activation threshold")
-                    .disabled(audio.calibrating)
+                Group {
+                    #if os(macOS)
+                    Slider(value: Binding(get: { audio.threshold }, set: { audio.setThreshold($0.rounded()) }),
+                           in: VoiceAudio.thresholdRange)
+                    #else
+                    Slider(value: Binding(get: { audio.threshold }, set: audio.setThreshold),
+                           in: VoiceAudio.thresholdRange, step: 1)
+                    #endif
+                }
+                .accessibilityLabel("Activation threshold")
+                .disabled(audio.calibrating)
                 TimelineView(DisplayRefreshSchedule(interval: 0.1, paused: !shown || phase == .background)) { _ in
                     VoiceInputLevel(level: audio.reading.level, threshold: audio.threshold)
                 }
@@ -327,11 +334,24 @@ struct VoiceControls: View {
 
     private var fullControls: some View {
         HStack {
+            #if os(macOS)
+            audioControls.fixedSize()
+            Divider().frame(height: 18)
+            roomStatus.frame(maxWidth: compact ? 110 : 260, alignment: .leading)
+                .help(Text(verbatim: currentRoomName))
+            #else
             roomStatus
             audioControls.fixedSize(horizontal: true, vertical: false)
+            #endif
             availabilityStatus.layoutPriority(-1)
             Spacer(minLength: 4)
             talk
+            #if os(macOS)
+            if !compact, let member = model.confirmedSelfMember, let voice = audio.voice {
+                Divider().frame(height: 18)
+                MemberConnectionQuality(member: member, voice: voice)
+            }
+            #endif
         }
     }
 

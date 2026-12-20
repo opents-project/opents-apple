@@ -113,7 +113,6 @@ struct ConnectedServerView: View {
     @State private var talkPanelID = UUID()
     @State private var showingTalkGroups = false
     @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
-    private static let toolbarButtonSize: CGFloat = 24
     #endif
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -1040,7 +1039,7 @@ struct ConnectedServerView: View {
 
     #if os(macOS)
     private func detailContent(chatAlongside: Bool) -> some View {
-        HStack(spacing: 0) {
+        HSplitView {
             if let tabs, showingTalkGroups {
                 TalkGroupPanel(tabs: tabs)
                     .id(talkPanelID)
@@ -1069,12 +1068,14 @@ struct ConnectedServerView: View {
                     }
             }
             if chatAlongside && (showingChat || showingTalkGroups) && detailsVisible && selection != nil {
-                detailInspector
+                roomDetail
+                    .frame(minWidth: 310, idealWidth: 350, maxWidth: 460)
             }
         }
     }
     #endif
 
+    #if os(iOS)
     private var detailInspector: some View {
         Group {
             Divider()
@@ -1104,6 +1105,8 @@ struct ConnectedServerView: View {
             .frame(maxHeight: .infinity)
         }
     }
+
+    #endif
 
     private func presentSelection() {
         detailsVisible = true
@@ -1929,21 +1932,27 @@ struct ConnectedServerView: View {
         }
     }
     #else
-    private var regularActions: some ToolbarContent {
+    @ToolbarContentBuilder private var regularActions: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            HStack(spacing: 0) {
-                panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
-                            isShowing: $showingChat, otherPanel: $showingTalkGroups)
-                    .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
-                if tabs != nil {
-                    panelToggle("Intercom", isShowing: $showingTalkGroups, otherPanel: $showingChat) {
-                        TalkGroupRadioIcon()
-                            .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
-                            .frame(width: 15, height: 17)
-                    }
+            panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
+                        isShowing: $showingChat, otherPanel: $showingTalkGroups)
+                .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
+            if tabs != nil {
+                panelToggle("Intercom", isShowing: $showingTalkGroups, otherPanel: $showingChat) {
+                    TalkGroupRadioIcon()
+                        .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+                        .frame(width: 15, height: 17)
                 }
             }
-            .labelStyle(.iconOnly)
+            if detailFitsAlongside && (showingChat || showingTalkGroups) && selection != nil {
+                Toggle(isOn: $detailsVisible) {
+                    Label("Details", systemImage: "sidebar.right")
+                }
+                .toggleStyle(.button)
+                .help(detailsVisible ? Text("Hide Details") : Text("Show Details"))
+            }
+        }
+        ToolbarItemGroup(placement: .automatic) {
             if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
             if let tabs {
                 GlobalAwayButton(tabs: tabs)
@@ -2061,7 +2070,7 @@ struct ConnectedServerView: View {
     private func canPerformMacMenuAction(_ action: MacConnectionMenu.Action) -> Bool {
         guard isSelectedConnection else { return false }
         switch action {
-        case .findRoom: return true
+        case .showOverview, .findRoom: return true
         case .showCurrentRoom: return model.currentRoomID != nil
         case .changeNickname: return canEditSelf
         case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
@@ -2080,6 +2089,11 @@ struct ConnectedServerView: View {
         guard canPerformMacMenuAction(action) else { return }
         let session = model.connectedSession
         switch action {
+        case .showOverview:
+            previousPanel = nil
+            showingChat = false
+            showingTalkGroups = false
+            if selection == nil { revealCurrent() }
         case .findRoom:
             columns = .all
             findingRoom = true
@@ -2136,9 +2150,9 @@ struct ConnectedServerView: View {
             setPanel(visible, isShowing: isShowing, otherPanel: otherPanel)
         })) {
             Label { Text(title) } icon: { icon() }
-                .frame(width: Self.toolbarButtonSize, height: Self.toolbarButtonSize)
         }
         .toggleStyle(.button)
+        .labelStyle(.iconOnly)
         .help(Text(title))
         .accessibilityAddTraits(isShowing.wrappedValue ? .isSelected : [])
     }
@@ -2703,7 +2717,7 @@ struct MacConnectionMenu {
         case findRoom, showCurrentRoom, changeNickname, talkPower
         case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
         case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
-        case toggleChat, toggleTalkGroupPanel, toggleSidebar
+        case showOverview, toggleChat, toggleTalkGroupPanel, toggleSidebar
     }
 
     let enabled: Set<Action>
