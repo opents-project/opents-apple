@@ -63,7 +63,8 @@ private struct TalkGroupPanelContent: View {
     @ObservedObject var source: VoiceAudio
     let expanded: Binding<Bool>?
     #if os(iOS)
-    @ScaledMetric(relativeTo: .body) private var mobilePadHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var mobilePadHeight: CGFloat = 76
+    @ScaledMetric(relativeTo: .body) private var mobilePadWidth: CGFloat = 140
     @ScaledMetric(relativeTo: .body) private var largePadHeight: CGFloat = 132
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     #endif
@@ -176,7 +177,8 @@ private struct TalkGroupPanelContent: View {
     }
 
     private func panel(size: CGSize) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let short = size.height > 0 && size.height < 340
+        return VStack(alignment: .leading, spacing: short ? 4 : 12) {
             TalkGroupHistoryView(tabs: tabs, onPresentFilters: { stop() }) { intercomChannelActions }
                 #if os(macOS)
                 .frame(minHeight: 160, maxHeight: .infinity)
@@ -201,13 +203,12 @@ private struct TalkGroupPanelContent: View {
             } else {
                 #if os(iOS)
                 let width = max(1, size.width - 32)
-                let columns = max(1, Int((width + 8) / 148))
+                let columns = max(1, Int((width + 8) / (max(140, mobilePadWidth) + 8)))
                 let rows = (groups.count + columns - 1) / columns
-                let height = mobilePadHeight
+                let height = short ? min(84, mobilePadHeight * 0.8) : min(128, mobilePadHeight)
                 let available = max(height, size.height * 0.36)
                 ScrollView {
-                    pads(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
-                         height: height)
+                    padRows(rows: rows, height: height, fullScreen: false)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(CGFloat(rows) * (height + 8) - 8, available))
@@ -221,13 +222,23 @@ private struct TalkGroupPanelContent: View {
                 #endif
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, short ? 4 : 16)
     }
 
     private var newGroupButton: some View {
-        Button("New Intercom Channel", systemImage: "plus") {
+        Button {
             presentEditor(TalkGroup(name: ""))
+        } label: {
+            Label("New Intercom Channel", systemImage: "plus")
+                #if os(iOS)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .multilineTextAlignment(.center)
+                #endif
         }
+        #if os(iOS)
+        .buttonStyle(.borderedProminent)
+        #endif
     }
 
     @ViewBuilder private var intercomChannelActions: some View {
@@ -244,10 +255,12 @@ private struct TalkGroupPanelContent: View {
                     Button { presentEditor(group) } label: { Text(verbatim: group.name) }
                 }
             } label: {
-                Text("Manage")
-                    .lineLimit(1)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                ViewThatFits(in: .horizontal) {
+                    Text("Manage").fixedSize()
+                    Image(systemName: "ellipsis.circle").accessibilityLabel("Manage")
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             if let expanded {
                 Button {
@@ -339,7 +352,7 @@ private struct TalkGroupPanelContent: View {
             .padding(.leading, 4)
             .padding(.trailing, 16)
             GeometryReader { available in
-                largePads(size: available.size, minimumHeight: isPad ? max(112, largePadHeight) : mobilePadHeight)
+                largePads(size: available.size, minimumHeight: isPad ? max(112, largePadHeight) : min(128, mobilePadHeight))
             }
             // Reserve the leading gutter for Back so an exit gesture cannot start transmission.
             .overlay(alignment: .leading) {
@@ -408,29 +421,33 @@ private struct TalkGroupPanelContent: View {
         let columns = max(1, min(count, ideal, Int((width + gap) / (168 + gap))))
         #else
         let aspect: CGFloat = isPad ? 1.45 : 1
-        let minimumWidth: CGFloat = isPad ? 180 : 104
+        let minimumWidth = max(isPad ? 180 : 132, mobilePadWidth)
         let ideal = count == 2 ? (width > height ? 2 : 1) : Int(sqrt(CGFloat(count) * width / (height * aspect)).rounded())
         let columns = max(1, min(count, ideal, Int((width + gap) / (minimumWidth + gap))))
         #endif
         let rows = max(1, (count + columns - 1) / columns)
         let padHeight = max(minimumHeight, (height - gap * CGFloat(rows - 1)) / CGFloat(rows))
-        let perRow = count / rows
-        let remainder = count % rows
         return ScrollView {
-            LazyVStack(spacing: gap) {
-                ForEach(0..<rows, id: \.self) { row in
-                    let first = row * perRow + min(row, remainder)
-                    let length = perRow + (row < remainder ? 1 : 0)
-                    HStack(spacing: gap) {
-                        ForEach(groups[first..<(first + length)]) { group in
-                            pad(group, height: padHeight, fullScreen: true)
-                        }
+            padRows(rows: rows, height: padHeight, fullScreen: true)
+                .padding(inset)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func padRows(rows: Int, height: CGFloat, fullScreen: Bool) -> some View {
+        let perRow = groups.count / rows
+        let remainder = groups.count % rows
+        return LazyVStack(spacing: 8) {
+            ForEach(0..<rows, id: \.self) { row in
+                let first = row * perRow + min(row, remainder)
+                let length = perRow + (row < remainder ? 1 : 0)
+                HStack(spacing: 8) {
+                    ForEach(groups[first..<(first + length)]) { group in
+                        pad(group, height: height, fullScreen: fullScreen)
                     }
                 }
             }
-            .padding(inset)
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func presentEditor(_ group: TalkGroup) {
@@ -629,6 +646,12 @@ private struct TalkGroupPad: View {
     let begin: () -> UUID?
     let finish: (UUID, Bool) -> Void
     let cancel: () -> Void
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var stackedHeight: CGFloat = 116
+    @ScaledMetric(relativeTo: .body) private var twoLineHeight: CGFloat = 72
+    #else
+    private let stackedHeight: CGFloat = 112
+    #endif
     @GestureState private var pointerDown = false
     @FocusState private var focused: Bool
     @State private var input: Input?
@@ -663,7 +686,7 @@ private struct TalkGroupPad: View {
 
     var body: some View {
         Group {
-            if fullScreen && height >= 112 {
+            if fullScreen && height >= stackedHeight {
                 VStack(spacing: 6) {
                     #if os(macOS)
                     actionIcon.font(height >= 180 ? .largeTitle : .title2)
@@ -673,9 +696,10 @@ private struct TalkGroupPad: View {
                         .font(.callout).lineLimit(2)
                         .foregroundStyle(isTransmitting ? Color.white : Color.secondary)
                     #else
-                    let roomy = UIDevice.current.userInterfaceIdiom == .pad && height >= 180
+                    let roomy = height >= stackedHeight * 1.55
                     actionIcon.font(roomy ? .largeTitle : .title2)
-                    Text(verbatim: title).font(roomy ? .title2.weight(.semibold) : .headline).lineLimit(2)
+                    Text(verbatim: title).font(roomy ? .title2.weight(.semibold) : .headline)
+                        .lineLimit(roomy ? 3 : 2).truncationMode(.middle).minimumScaleFactor(0.8)
                     Text(continuous ? "Tap to Stop" : accessibilityStatus)
                         .font(roomy ? .callout : .caption).lineLimit(roomy ? 2 : 1)
                     #endif
@@ -685,7 +709,7 @@ private struct TalkGroupPad: View {
         }
         .font(.callout.weight(.semibold))
         #if os(iOS)
-        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
         .frame(height: height)
@@ -756,6 +780,18 @@ private struct TalkGroupPad: View {
         HStack(spacing: 6) {
             actionIcon
             VStack(spacing: 1) {
+                #if os(iOS)
+                Text(verbatim: title)
+                    .lineLimit(height >= twoLineHeight ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.8)
+                Text(continuous ? "Tap to Stop" : accessibilityStatus)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
+                #else
                 Text(verbatim: title).lineLimit(1)
                 if continuous || isTransmitting {
                     Text(continuous ? "Tap to Stop" : "Transmitting…")
@@ -763,6 +799,7 @@ private struct TalkGroupPad: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
+                #endif
             }
         }
     }
