@@ -1,6 +1,17 @@
 #if os(iOS)
 import SwiftUI
 
+extension View {
+    @ViewBuilder
+    func mobileManagementPage() -> some View {
+        if #available(iOS 18, *), UIDevice.current.userInterfaceIdiom == .pad {
+            presentationSizing(.page)
+        } else {
+            self
+        }
+    }
+}
+
 struct MobileConnectionsHome: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var tabs: ServerTabs

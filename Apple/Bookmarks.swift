@@ -147,8 +147,82 @@ struct BookmarkManager: View {
     @ObservedObject var model: ServerModel
     @Environment(\.dismiss) private var dismiss
     @State private var edit: BookmarkEdit?
+    #if os(iOS)
+    @State private var hasChanges = false
+    @State private var pendingEdit: BookmarkEdit?
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tabletManager.mobileManagementPage()
+        } else {
+            stackedManager
+        }
+        #else
+        stackedManager
+        #endif
+    }
+
+    #if os(iOS)
+    private var tabletManager: some View {
+        GeometryReader { geometry in
+            let tiled = geometry.size.width >= 680
+            // Keep the editor at the same structural position when the window changes width.
+            HStack(spacing: 0) {
+                if tiled || edit == nil {
+                    NavigationStack {
+                        List {
+                            BookmarkSection(address: $model.address, nickname: $model.nickname,
+                                            identityUID: $model.selectedIdentityUID, login: $model.login,
+                                            inSidebar: tiled, editingID: edit?.id, openEditor: selectBookmark)
+                        }
+                        .listStyle(.insetGrouped)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .navigationTitle("Manage bookmarks")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { dismiss() }.disabled(hasChanges)
+                            }
+                        }
+                    }
+                    .frame(width: tiled ? min(400, max(310, geometry.size.width * 0.4)) : nil)
+                }
+                if tiled { Divider() }
+                if let edit {
+                    NavigationStack {
+                        BookmarkEditor(draft: edit.bookmark, login: edit.login, onFinish: {
+                            hasChanges = false
+                            self.edit = nil
+                        }, changes: { hasChanges = $0 })
+                        .navigationBarTitleDisplayMode(.inline)
+                    }
+                    .id(edit.id)
+                } else if tiled {
+                    ContentUnavailableView("Edit Bookmark", systemImage: "bookmark")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .interactiveDismissDisabled(hasChanges)
+        .alert("Discard unsaved bookmark changes?", isPresented: Binding(
+            get: { pendingEdit != nil }, set: { if !$0 { pendingEdit = nil } }
+        ), presenting: pendingEdit) { next in
+            Button("Discard", role: .destructive) {
+                hasChanges = false
+                edit = next
+            }
+            Button("Keep Editing", role: .cancel) {}
+        }
+    }
+
+    private func selectBookmark(_ next: BookmarkEdit) {
+        guard next.id != edit?.id else { return }
+        if hasChanges { pendingEdit = next } else { edit = next }
+    }
+    #endif
+
+    private var stackedManager: some View {
         NavigationStack {
             #if os(macOS)
             section
@@ -331,6 +405,8 @@ struct BookmarkSection: View {
     #if os(macOS)
     var selection: Binding<ServerBookmark.ID?>? = nil
     @State private var managedID: ServerBookmark.ID?
+    #else
+    var editingID: ServerBookmark.ID? = nil
     #endif
     var openEditor: ((BookmarkEdit) -> Void)? = nil
     @AppStorage(ServerBookmark.storageKey) private var data = Data()
@@ -634,6 +710,7 @@ struct BookmarkSection: View {
                     }
                 }
             }
+            .listRowBackground(editingID == bookmark.id ? Color.accentColor.opacity(0.14) : nil)
             .listRowSeparator(inSidebar ? .hidden : .automatic)
             .contextMenu {
                 if connect != nil && !showsManagementActions {
@@ -895,6 +972,9 @@ struct BookmarkSection: View {
         }
         #endif
         Button("Delete Bookmark", role: .destructive) { deleteBookmark(bookmark) }
+            #if os(iOS)
+            .disabled(editingID == bookmark.id)
+            #endif
     }
 
     private func moveBookmark(_ bookmark: ServerBookmark.ID, to folder: BookmarkFolder.ID) {
@@ -1005,10 +1085,20 @@ struct BookmarkEditor: View {
     @State private var confirmingDiscard = false
     @Environment(\.dismiss) private var dismiss
 
-    init(draft: ServerBookmark, login: ConnectionLogin) {
+    private let onFinish: (() -> Void)?
+    private let changes: ((Bool) -> Void)?
+
+    init(draft: ServerBookmark, login: ConnectionLogin, onFinish: (() -> Void)? = nil,
+         changes: ((Bool) -> Void)? = nil) {
+        self.onFinish = onFinish
+        self.changes = changes
         original = BookmarkEdit(bookmark: draft, login: login)
         _draft = State(initialValue: draft)
         _login = State(initialValue: login)
+    }
+
+    private func finish() {
+        if let onFinish { onFinish() } else { dismiss() }
     }
 
     private var hasChanges: Bool {
@@ -1016,7 +1106,9 @@ struct BookmarkEditor: View {
     }
 
     var body: some View {
-        if #available(iOS 27, macOS 15, *) {
+        if let changes {
+            editor.onChange(of: hasChanges) { _, changed in changes(changed) }
+        } else if #available(iOS 27, macOS 15, *) {
             editor.dismissalConfirmationDialog("Discard unsaved bookmark changes?", shouldPresent: hasChanges) {
                 discardActions
             }
@@ -1026,7 +1118,7 @@ struct BookmarkEditor: View {
     }
 
     @ViewBuilder private var discardActions: some View {
-        Button("Discard", role: .destructive) { dismiss() }
+        Button("Discard", role: .destructive) { finish() }
         Button("Keep Editing", role: .cancel) {}
     }
 
@@ -1053,7 +1145,7 @@ struct BookmarkEditor: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
-                    if hasChanges { confirmingDiscard = true } else { dismiss() }
+                    if hasChanges { confirmingDiscard = true } else { finish() }
                 }
                 .keyboardShortcut(.cancelAction)
                 .confirmationDialog("Discard unsaved bookmark changes?", isPresented: $confirmingDiscard,
@@ -1075,7 +1167,7 @@ struct BookmarkEditor: View {
             data = try ServerBookmark.updatedData(for: draft.normalized, login: login, in: data) {
                 try BookmarkPasswordStore().save($0, for: $1)
             }
-            dismiss()
+            finish()
         } catch {
             failure = error.localizedDescription
         }
