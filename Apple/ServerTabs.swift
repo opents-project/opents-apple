@@ -35,6 +35,7 @@ final class ServerTabs: ObservableObject {
     private var observers: [Tab.ID: Set<AnyCancellable>] = [:]
     private let startConnection: @MainActor (ServerModel) -> Void
     #if os(macOS)
+    @Published var showsServerLog = false
     let playbackMix = MacPlaybackMix()
 
     // A reconnecting selection can have no Voice. Keep another tab running
@@ -462,6 +463,25 @@ struct ServerTabsView: View {
         }
         .navigationTitle(tabs.selected.model.server.isEmpty
                          ? String(localized: "Connections") : tabs.selected.model.windowTitle)
+        .toolbar {
+            if tabs.selected.model.connectedSession != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Toggle(isOn: $tabs.showsServerLog) {
+                        Label("Server log", systemImage: "list.bullet.rectangle")
+                    }
+                    .toggleStyle(.button)
+                    .help("Server log")
+                    .accessibilityIdentifier("server-log-toggle")
+                }
+            }
+        }
+        .inspector(isPresented: $tabs.showsServerLog) {
+            ServerLogWindow(tabs: tabs, inInspector: true)
+                .inspectorColumnWidth(min: 288, ideal: 358, max: 560)
+        }
+        .onChange(of: tabs.selected.model.server.isEmpty) { _, disconnected in
+            if disconnected { tabs.showsServerLog = false }
+        }
         .serverConnectionPresentation(tabs)
     }
 }

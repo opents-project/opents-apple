@@ -244,6 +244,9 @@ private struct MacConnectionCommands: Commands {
             Divider()
             Button("Group permissions", action: showPermissions)
                 .disabled(tabs.selected.model.groupPermissionSession == nil)
+            Toggle("Server Log Sidebar", isOn: $tabs.showsServerLog)
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(tabs.selected.model.connectedSession == nil)
             Button("Server log") { openWindow(id: ServerLogWindow.windowID) }
                 .disabled(tabs.selected.model.connectedSession == nil)
             Button("Client diagnostics") { openWindow(id: ClientDiagnosticsView.windowID) }

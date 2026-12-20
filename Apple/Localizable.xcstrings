@@ -1,6 +1,36 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Server Log Sidebar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器日志侧栏"
+          }
+        }
+      }
+    },
+    "Open in Separate Window": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在独立窗口中打开"
+          }
+        }
+      }
+    },
+    "Log filters": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日志筛选"
+          }
+        }
+      }
+    },
     "Unread messages": {
       "localizations": {
         "zh-Hans": {
