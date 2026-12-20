@@ -420,8 +420,12 @@ struct BookmarkSection: View {
             }
             .overlay {
                 if root.isEmpty {
-                    ContentUnavailableView("No Bookmarks", systemImage: "bookmark")
-                        .allowsHitTesting(false)
+                    VStack(spacing: 8) {
+                        Image(systemName: "bookmark").font(.title2).accessibilityHidden(true)
+                        Text("No Bookmarks").font(.callout)
+                    }
+                    .foregroundStyle(.secondary)
+                    .allowsHitTesting(false)
                 }
             }
             .contextMenu(forSelectionType: ServerBookmark.ID.self) { ids in

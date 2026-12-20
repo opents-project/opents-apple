@@ -465,7 +465,7 @@ private struct ChatTranscriptRows: View {
                     if line.id == firstUnread {
                         HStack {
                             Rectangle().frame(height: 1)
-                            Text("New messages").font(.caption.weight(.medium)).fixedSize()
+                            Text("Unread messages").font(.caption.weight(.medium)).fixedSize()
                             Rectangle().frame(height: 1)
                         }
                         .foregroundStyle(.tint)
