@@ -1,5 +1,17 @@
 import SwiftUI
 
+#if os(iOS)
+// Keep reading positions across navigation container changes without publishing every scroll.
+final class ChatScrollPositions {
+    private var anchors: [ChatAccount: [ChatConversation: UUID]] = [:]
+
+    func position(for scope: ChatConversation, account: ChatAccount) -> Binding<UUID?> {
+        Binding(get: { self.anchors[account]?[scope] },
+                set: { self.anchors[account, default: [:]][scope] = $0 })
+    }
+}
+#endif
+
 struct ChatView: View {
     private struct SearchContext: Equatable {
         let account: ChatAccount
@@ -19,8 +31,18 @@ struct ChatView: View {
     @State private var recipientSearch = ""
 
     #if os(iOS)
+    let scrollPositions: ChatScrollPositions
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.verticalSizeClass) private var heightClass
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     #endif
+
+    private func readingPosition(_ scope: ChatConversation, account: ChatAccount) -> Binding<UUID?>? {
+        #if os(iOS)
+        if isPad { return scrollPositions.position(for: scope, account: account) }
+        #endif
+        return nil
+    }
 
     private var shortLayout: Bool {
         #if os(iOS)
@@ -205,6 +227,9 @@ struct ChatView: View {
         #if os(macOS)
         .help(Text(title))
         .controlSize(.large)
+        #else
+        .keyboardShortcut(isPad && enabled ? (searching ? .cancelAction : KeyboardShortcut("f", modifiers: [.command, .option])) : nil)
+        .hoverEffect(.highlight, isEnabled: isPad)
         #endif
         .accessibilityIdentifier("chat.search")
     }
@@ -246,7 +271,8 @@ struct ChatView: View {
                 ZStack {
                     ChatTranscript(lines: thread.lines, unread: thread.unread,
                                    active: scenePhase == .active && !searching,
-                                   searching: searching) { reading in
+                                   searching: searching,
+                                   position: readingPosition(scope, account: account)) { reading in
                         model.setChatReading(scope, account: account, reading: reading)
                     }
                     .opacity(filtering ? 0 : 1)
@@ -293,6 +319,9 @@ struct ChatView: View {
                         .controlSize(.large)
                         .buttonStyle(.borderedProminent)
                         .help("Send")
+                        #else
+                        .keyboardShortcut(isPad && enabled && composing ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                        .hoverEffect(.highlight, isEnabled: isPad)
                         #endif
                         .labelStyle(.iconOnly)
                         .disabled(!canSend || model.chatSending != nil ||
@@ -309,6 +338,7 @@ struct ChatView: View {
         .sheet(isPresented: $choosingPrivateRecipient) { privateRecipientPicker }
         .padding(.horizontal, 12).padding(.vertical, shortLayout ? 2 : 6)
         #if os(iOS)
+        .frame(maxWidth: isPad ? 800 : nil)
         .toolbar(shortLayout && (composing || searchFocused) ? .hidden : .automatic, for: .navigationBar)
         #endif
     }
@@ -324,6 +354,7 @@ private struct ChatTranscript: View {
     let unread: Int
     let active: Bool
     let searching: Bool
+    var position: Binding<UUID?>? = nil
     let setReading: (Bool) -> Void
     #if os(macOS)
     // Wait for the end marker before marking the conversation read.
@@ -335,7 +366,8 @@ private struct ChatTranscript: View {
         return lines.lazy.filter { !$0.outgoing }.suffix(unread).first?.id
     }
     #else
-    @State private var nearEnd = true
+    @State private var measuredNearEnd: Bool?
+    private var nearEnd: Bool { measuredNearEnd ?? (position?.wrappedValue == nil) }
     #endif
     @Namespace private var viewport
 
@@ -347,6 +379,7 @@ private struct ChatTranscript: View {
                     ChatTranscriptRows(lines: lines, firstUnread: firstUnread)
                     #else
                     ChatTranscriptRows(lines: lines)
+                        .scrollTargetLayout(isEnabled: position != nil)
                     #endif
                     Color.clear.frame(height: 1).id("end")
                         .background(GeometryReader { marker in
@@ -357,11 +390,16 @@ private struct ChatTranscript: View {
                 .defaultScrollAnchor(.top)
                 #else
                 .defaultScrollAnchor(.bottom)
+                .modifier(ChatReadingPosition(position: position, nearEnd: nearEnd))
                 #endif
                 .coordinateSpace(name: viewport)
                 .scrollDismissesKeyboard(.interactively)
                 .onPreferenceChange(TranscriptEnd.self) { end in
+                    #if os(macOS)
                     nearEnd = end <= available.size.height + 24
+                    #else
+                    measuredNearEnd = end <= available.size.height + 24
+                    #endif
                 }
                 .onChange(of: nearEnd && active, initial: true) { _, reading in setReading(reading) }
                 .onDisappear { setReading(false) }
@@ -397,7 +435,11 @@ private struct ChatTranscript: View {
                 #else
                 .onChange(of: lines.last?.id, initial: true) { old, latest in
                     guard !searching, latest != nil else { return }
-                    if old == nil || nearEnd { proxy.scrollTo("end", anchor: .bottom) }
+                    if old == latest, let saved = position?.wrappedValue, lines.contains(where: { $0.id == saved }) {
+                        proxy.scrollTo(saved, anchor: .top)
+                    } else if old == nil || old == latest || nearEnd {
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if unread > 0 && !nearEnd {
@@ -411,6 +453,29 @@ private struct ChatTranscript: View {
         }
     }
 }
+
+#if os(iOS)
+private struct ChatReadingPosition: ViewModifier {
+    let position: Binding<UUID?>?
+    let nearEnd: Bool
+    @State private var firstVisible: UUID?
+
+    func body(content: Content) -> some View {
+        if let position {
+            content
+                .scrollPosition(id: $firstVisible, anchor: .top)
+                .onChange(of: firstVisible) { _, id in
+                    if let id, !nearEnd { position.wrappedValue = id }
+                }
+                .onChange(of: nearEnd) { _, atEnd in
+                    position.wrappedValue = atEnd ? nil : firstVisible
+                }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct ChatSearchResults: View {
     let lines: [ChatState.Entry]
@@ -495,6 +560,7 @@ private struct ChatTranscriptRows: View {
                     .foregroundStyle(.secondary)
                     Text(ChatMessageText.attributed(line.text)).textSelection(.enabled)
                 }
+                .id(line.id)
                 #endif
             }
         }

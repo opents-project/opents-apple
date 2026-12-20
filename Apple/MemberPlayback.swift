@@ -415,7 +415,6 @@ private struct MemberGroupBadge: View {
     }
 }
 
-#if os(macOS)
 struct MemberVolumeRow: View {
     let member: RoomMember
     let voice: Voice
@@ -437,12 +436,18 @@ struct MemberVolumeRow: View {
                     Label("Mute locally", systemImage: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 }
                 .toggleStyle(.button).labelStyle(.iconOnly).help("Mute locally")
+                #if os(iOS)
+                .controlSize(.large).hoverEffect(.highlight)
+                #endif
                 Slider(value: binding(\.gain), in: 0...2)
                     .labelsHidden()
                     .accessibilityLabel("Member Volume")
                     .accessibilityValue(Double(mix.gain).formatted(.percent))
                 Button("Playback settings", systemImage: "slider.horizontal.3", action: openSettings)
                     .labelStyle(.iconOnly).help("Playback settings")
+                    #if os(iOS)
+                    .buttonStyle(.borderless).controlSize(.large).hoverEffect(.highlight)
+                    #endif
             }
         }
         .padding(.vertical, 3)
@@ -462,7 +467,6 @@ struct MemberVolumeRow: View {
         })
     }
 }
-#endif
 
 struct MemberPlaybackSettings: View {
     let member: RoomMember

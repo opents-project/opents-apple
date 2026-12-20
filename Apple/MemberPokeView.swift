@@ -298,8 +298,10 @@ struct PokeToolbarButton: View {
         } label: {
             Image(systemName: "hand.tap")
                 .overlay(alignment: .topTrailing) {
-                    PokeCountBadge(count: inbox.items.count)
-                        .offset(x: 9, y: -5)
+                    if !inbox.items.isEmpty {
+                        PokeCountBadge(count: inbox.items.count)
+                            .offset(x: 9, y: -5)
+                    }
                 }
                 #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)

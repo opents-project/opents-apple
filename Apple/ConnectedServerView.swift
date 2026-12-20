@@ -145,7 +145,24 @@ struct ConnectedServerView: View {
     #endif
     @State private var detailFitsAlongside = false
     #if os(iOS)
-    @State private var detailsVisible = true
+    @Environment(\.accessibilityReduceMotion) private var reducePanelMotion
+    @State private var chatScrollPositions = ChatScrollPositions()
+    @State private var phoneDetailsVisible = true
+    @State private var expandedPages: Set<MobilePage> = [.chat]
+    @State private var logPanel: MobileManagementTarget?
+    @State private var logSheet: MobileManagementTarget?
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    private var detailsVisible: Bool {
+        get { isPad ? expandedPages.contains(mobilePage) : phoneDetailsVisible }
+        nonmutating set {
+            if !isPad { phoneDetailsVisible = newValue }
+            else if mobilePage != .overview {
+                if newValue { expandedPages.insert(mobilePage) }
+                else { expandedPages.remove(mobilePage) }
+            }
+        }
+    }
     #endif
     @State private var chatSelection: ChatConversation?
     @State private var editorTarget: RoomEditorTarget?
@@ -338,16 +355,25 @@ struct ConnectedServerView: View {
         let title = auxiliaryVisible ? model.server : selectedDetailTitle
         return VStack(spacing: 0) {
             if !fullScreenIntercom && (tiled || auxiliaryVisible) { mobileSections(tiled: tiled) }
-            Group {
+            HStack(spacing: 0) {
                 if auxiliaryVisible {
-                    HStack(spacing: 0) {
-                        mobileAuxiliaryPage
-                        if tiled && showsInspector && detailsVisible && selection != nil { detailInspector }
-                    }
+                    mobileAuxiliaryPage
                 } else {
                     roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                if tiled && showsInspector {
+                    if let target = logPanel, isCurrentLog(target) {
+                        logInspector(target)
+                            .transition(.move(edge: .trailing))
+                    } else if auxiliaryVisible && detailsVisible && selection != nil {
+                        detailInspector
+                            .transition(.move(edge: .trailing))
+                    }
+                }
             }
+            .clipped()
+            .animation(isPad && !reducePanelMotion ? .easeInOut(duration: 0.22) : nil, value: logPanel?.id)
+            .animation(isPad && !reducePanelMotion ? .easeInOut(duration: 0.22) : nil, value: detailsVisible)
             .overlay(alignment: tiled ? .topTrailing : .top) {
                 if (tiled || compactColumn == .detail) && !fullScreenIntercom, let inbox = pendingPokes {
                     PokeOverlay(inbox: inbox, wide: tiled)
@@ -368,7 +394,10 @@ struct ConnectedServerView: View {
                         ToolbarItem(placement: .topBarTrailing) { mobileDetailRoomActions }
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
+                        if isPad {
+                            PokeToolbarButton(inbox: pokeInbox, wide: true)
+                                .disabled(pendingPokes == nil)
+                        } else if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
                         GlobalAwayButton(tabs: mobileTabs)
                         NewConnectionToolbarButton(tabs: mobileTabs)
                         Menu { moreActions() } label: {
@@ -383,29 +412,110 @@ struct ConnectedServerView: View {
         .toolbar(fullScreenIntercom ? .hidden : .automatic, for: .navigationBar)
     }
 
+    private func selectPage(_ selected: MobilePage, tiled: Bool) {
+        if !isPad && selected != mobilePage && selected != .overview {
+            detailsVisible = selected == .chat
+        }
+        mobilePage = selected
+        if !tiled && selected == .overview {
+            pageOpenedFromCompactDetail = false
+            selection = nil
+            compactColumn = .sidebar
+        }
+    }
+
     private func mobileSections(tiled: Bool) -> some View {
         let count = model.unreadChatCount
-        let page = Binding(get: { mobilePage }, set: { selected in
-            if selected != mobilePage && selected != .overview {
-                detailsVisible = selected == .chat
-            }
-            mobilePage = selected
-            if !tiled && selected == .overview {
-                pageOpenedFromCompactDetail = false
-                selection = nil
-                compactColumn = .sidebar
-            }
-        })
-        return Picker("Server page", selection: page) {
+        let page = Binding(get: { mobilePage }, set: { selectPage($0, tiled: tiled) })
+        let picker = Picker("Server page", selection: page) {
             Text(tiled ? "Details" : "Rooms").tag(MobilePage.overview)
-            (count > 0 ? Text("Chat (\(count))") : Text("Chat")).tag(MobilePage.chat)
+            (count > 0 && !isPad ? Text("Chat (\(count))") : Text("Chat")).tag(MobilePage.chat)
             if mobileTabs != nil { Text("Intercom").tag(MobilePage.talk) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
         .accessibilityIdentifier("server.sections")
+        return HStack(spacing: 4) {
+            picker
+                .frame(maxWidth: isPad && tiled ? 440 : .infinity)
+                .overlay(alignment: .top) {
+                    if isPad && count > 0 {
+                        Text(count > 99 ? "99+" : count.formatted())
+                            .font(.caption2.bold()).monospacedDigit()
+                            .foregroundStyle(.white).padding(.horizontal, 5).frame(minHeight: 16)
+                            .background(.red, in: Capsule()).offset(x: 26, y: -7)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel(Text("\(count) unread messages"))
+                    }
+                }
+            if tiled && isPad {
+                Spacer(minLength: 0)
+                let selected = showsInspector && mobilePage != .overview && detailsVisible
+                    && logPanel == nil && selection != nil
+                panelButton("Details", icon: "sidebar.right", selected: selected) {
+                    logPanel = nil
+                    detailsVisible = !selected
+                }
+                .disabled(!showsInspector || mobilePage == .overview || selection == nil)
+                panelButton("Server log", icon: "list.bullet.rectangle", selected: logPanel != nil,
+                            action: toggleLog)
+                    .disabled(model.connectedSession == nil)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, isPad && tiled ? 4 : 8)
+    }
+
+    private func panelButton(_ label: LocalizedStringKey, icon: String, selected: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: icon).labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .background(selected ? Color.accentColor.opacity(0.15) : .clear, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .hoverEffect(.highlight)
+        .help(Text(label))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func isCurrentLog(_ target: MobileManagementTarget) -> Bool {
+        isSelectedConnection && model.connectedSession === target.session && model.generation == target.generation
+    }
+
+    private func resetManagement() {
+        mobileManagementTarget = nil
+        logPanel = nil
+        logSheet = nil
+    }
+
+    private func toggleLog() {
+        guard isSelectedConnection, let session = model.connectedSession else { return }
+        if logPanel != nil { logPanel = nil; return }
+        let target = MobileManagementTarget(session: session, generation: model.generation)
+        if showsInspector { logPanel = target } else { logSheet = target }
+    }
+
+    private func logInspector(_ target: MobileManagementTarget) -> some View {
+        HStack(spacing: 0) {
+            Divider()
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Server log").font(.headline)
+                    Spacer()
+                    Button { logPanel = nil } label: {
+                        Label("Close", systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.secondary).hoverEffect(.highlight)
+                }
+                .padding(.leading, 16).padding(.trailing, 6)
+                Divider()
+                LiveServerLogView(session: target.session, generation: target.generation,
+                                  server: model.server, inInspector: true).id(target.id)
+            }
+            .frame(width: 328)
+        }
     }
 
     @ViewBuilder private var mobileAuxiliaryPage: some View {
@@ -413,7 +523,7 @@ struct ConnectedServerView: View {
         case .overview:
             EmptyView()
         case .chat:
-            ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
+            ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline, scrollPositions: chatScrollPositions)
                 .id(model.chatAccount)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .talk:
@@ -505,14 +615,29 @@ struct ConnectedServerView: View {
             }
         #if os(iOS)
             .sheet(isPresented: $showingClientDiagnostics) { ClientDiagnosticsView() }
+            .sheet(item: $logSheet) { target in
+                if isCurrentLog(target) {
+                    NavigationStack {
+                        LiveServerLogView(session: target.session, generation: target.generation, server: model.server)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { logSheet = nil }
+                                }
+                            }
+                    }
+                }
+            }
+            .onChange(of: showsInspector) { _, fits in
+                if !fits && !fullScreenIntercom { logPanel = nil }
+            }
             .sheet(item: $mobileManagementTarget) { target in
                 MobileServerManagement(model: model, session: target.session, generation: target.generation) {
                     isSelectedConnection && mobileManagementTarget?.id == target.id &&
                         model.connectedSession === target.session && model.generation == target.generation
                 }
             }
-            .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in mobileManagementTarget = nil }
-            .onChange(of: model.generation) { _, _ in mobileManagementTarget = nil }
+            .onChange(of: model.connectedSession.map(ObjectIdentifier.init)) { _, _ in resetManagement() }
+            .onChange(of: model.generation) { _, _ in resetManagement() }
             .sheet(item: $mobileGroupAssignment) { assignment in
                 MemberGroupAssignmentView(model: model, target: assignment.target, kind: assignment.kind)
             }
@@ -526,7 +651,7 @@ struct ConnectedServerView: View {
             .onChange(of: model.connectedSession == nil) { _, disconnected in if disconnected { intercomExpanded = false } }
             .onChange(of: isSelectedConnection) { _, selected in
                 if !selected {
-                    mobileManagementTarget = nil
+                    resetManagement()
                     mobileGroupAssignment = nil
                     intercomExpanded = false
                 }
@@ -671,6 +796,17 @@ struct ConnectedServerView: View {
         }
         .background {
             if tabSelected && !fullScreenIntercom {
+                if isPad {
+                    Group {
+                        Button("Rooms") { selectPage(.overview, tiled: layout.isTiled) }.keyboardShortcut("1")
+                        Button("Chat") { selectPage(.chat, tiled: layout.isTiled) }.keyboardShortcut("2")
+                        if mobileTabs != nil {
+                            Button("Intercom") { selectPage(.talk, tiled: layout.isTiled) }.keyboardShortcut("3")
+                        }
+                        Button("Server log", action: toggleLog).keyboardShortcut("l", modifiers: [.option, .command])
+                    }
+                    .frame(width: 0, height: 0).clipped().accessibilityHidden(true)
+                }
                 Button("Find rooms or members") {
                     if layout.isTiled {
                         sidebarSearchFocused = true
@@ -741,7 +877,7 @@ struct ConnectedServerView: View {
             #else
             intercomExpanded = false
             pageOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
-            detailsVisible = false
+            if !isPad { detailsVisible = false }
             mobilePage = .talk
             #endif
         }
@@ -1199,6 +1335,7 @@ struct ConnectedServerView: View {
 
     private func presentSelection() {
         #if os(iOS)
+        logPanel = nil
         detailsVisible = true
         if !showsInspector {
             returnToChat = usesCompactNavigation && mobilePage == .chat && compactColumn == .sidebar
@@ -1657,6 +1794,15 @@ struct ConnectedServerView: View {
     @ViewBuilder private func mobileMemberActions(for member: RoomMember, in room: Room, target: MemberSelection,
                                                    avatarControls: AvatarControls?) -> some View {
         if isSelectedConnection {
+            if isPad, canAdjustMemberPlayback(member), let voice = model.audio.voice {
+                Section {
+                    MemberVolumeRow(member: member, voice: voice, model: model,
+                                    editingDetails: playbackTarget != nil) {
+                        if findMember(target) != nil { playbackTarget = target }
+                    }
+                    .id(ObjectIdentifier(voice))
+                }
+            }
             if member.isSelf {
                 Section("Profile") {
                     avatarControls
@@ -1672,10 +1818,10 @@ struct ConnectedServerView: View {
                 }
                 contactActions(for: member, target: target)
             }
-            if canAdjustMemberPlayback(member) || canChangeMemberTalkPower(member, in: room)
+            if (!isPad && canAdjustMemberPlayback(member)) || canChangeMemberTalkPower(member, in: room)
                 || canModifyPrioritySpeaker(member, in: room) || (member.isSelf && canRequestSelfTalkPower) {
                 Section("Audio") {
-                    memberPlaybackAction(member, target: target)
+                    if !isPad { memberPlaybackAction(member, target: target) }
                     if member.isSelf { selfTalkPowerAction }
                     memberTalkPowerAction(member, in: room)
                     prioritySpeakerAction(member, in: room)
@@ -2161,6 +2307,9 @@ struct ConnectedServerView: View {
             if model.connectedSession != nil {
                 Button("Use Privilege Key", systemImage: "key", action: showUsePrivilegeKey)
                 Button("Temporary Server Passwords", systemImage: "clock", action: showTemporaryPasswords)
+                if isPad && usesCompactNavigation {
+                    Button("Server log", systemImage: "list.bullet.rectangle", action: toggleLog)
+                }
                 Button("Server Management", systemImage: "server.rack") {
                     guard isSelectedConnection, let session = model.connectedSession else { return }
                     mobileManagementTarget = .init(session: session, generation: model.generation)
