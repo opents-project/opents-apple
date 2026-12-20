@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Details width": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详情栏宽度"
+          }
+        }
+      }
+    },
     "View": {
       "localizations": {
         "zh-Hans": {

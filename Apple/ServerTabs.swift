@@ -457,6 +457,7 @@ struct ServerLogToolbarButton: View {
 }
 
 struct ServerTabsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var tabs: ServerTabs
 
     var body: some View {
@@ -481,6 +482,7 @@ struct ServerTabsView: View {
             ServerLogWindow(tabs: tabs, inInspector: true)
                 .inspectorColumnWidth(min: 288, ideal: 358, max: 560)
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: tabs.showsServerLog)
         .onChange(of: tabs.selected.model.server.isEmpty) { _, disconnected in
             if disconnected { tabs.showsServerLog = false }
         }

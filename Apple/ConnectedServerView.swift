@@ -4,6 +4,68 @@ import UIKit
 #endif
 
 #if os(macOS)
+private struct DetailReveal<Detail: View>: View, Animatable {
+    let width: CGFloat
+    let detail: () -> Detail
+    var animatableData: CGFloat
+
+    var body: some View {
+        Color.clear
+            .frame(width: max(0, animatableData))
+            .overlay(alignment: .leading) {
+                if animatableData > 0 {
+                    detail().frame(width: width).frame(maxHeight: .infinity)
+                }
+            }
+            .clipped()
+    }
+}
+
+struct MacDetailSplit<Content: View, Detail: View>: View {
+    let visible: Bool
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var detail: () -> Detail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    @State private var width: CGFloat = 350
+    @GestureState private var drag: CGFloat = 0
+
+    private func bounded(_ value: CGFloat) -> CGFloat { min(460, max(310, value)) }
+
+    var body: some View {
+        let current = bounded(width + drag)
+        HStack(spacing: 0) {
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Reveal a fixed-width detail view so labels don't reflow during the slide.
+            DetailReveal(width: current, detail: detail, animatableData: visible ? current : 0)
+                .overlay(alignment: .leading) {
+                    if visible { divider.transition(.opacity) }
+                }
+                .allowsHitTesting(visible)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: visible)
+        }
+        .clipped()
+    }
+
+    private var divider: some View {
+        let sign: CGFloat = direction == .leftToRight ? -1 : 1
+        return Divider()
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.set() } else { NSCursor.arrow.set() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($drag) { value, delta, _ in delta = sign * value.translation.width }
+                .onEnded { width = bounded(width + sign * $0.translation.width) })
+            .accessibilityElement()
+            .accessibilityLabel("Details width")
+            .accessibilityValue(Text(Int(width).formatted()))
+            .accessibilityAdjustableAction { width = bounded(width + ($0 == .increment ? 10 : -10)) }
+            .offset(x: -4)
+    }
+}
+
 struct MacServerWorkspace {
     enum Page { case rooms, chat, intercom }
     private(set) var page: Page = .rooms
@@ -1070,7 +1132,7 @@ struct ConnectedServerView: View {
 
     #if os(macOS)
     private func detailContent(chatAlongside: Bool) -> some View {
-        HSplitView {
+        MacDetailSplit(visible: chatAlongside && workspace.showsDetails && selection != nil) {
             if let tabs, workspace.page == .intercom {
                 TalkGroupPanel(tabs: tabs)
                     .id(talkPanelID)
@@ -1096,10 +1158,8 @@ struct ConnectedServerView: View {
                         }
                     }
             }
-            if chatAlongside && workspace.showsDetails && selection != nil {
-                roomDetail
-                    .frame(minWidth: 310, idealWidth: 350, maxWidth: 460)
-            }
+        } detail: {
+            roomDetail
         }
     }
     #endif
