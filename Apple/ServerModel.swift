@@ -126,6 +126,13 @@ final class ServerModel: ObservableObject {
     #endif
     private(set) var generation: UInt64 = 0
     let audio = VoiceAudio()
+    private var memberVolume = MemberPlaybackVolume(serverKey: nil)
+
+    func setMemberMix(_ mix: SpeakerMix, for member: RoomMember, voice: Voice) {
+        guard voice === audio.voice, !reconnecting else { return }
+        memberVolume.setMix(mix, for: member, voice: voice)
+    }
+
     private let cues = RoomSounds()
     private var lastPokeCue: ContinuousClock.Instant?
     private let roomTreeDefaults: UserDefaults
@@ -287,6 +294,8 @@ final class ServerModel: ObservableObject {
                                 let voice = connection.audio()
                                 voice.setFilteredTalkSenders(uids: Array(self.talkHistory.mutedLiveSenders.keys))
                                 voice.setBlockedSpeakerUids(uids: LocalContacts.blockedUIDs(in: self.contacts.entries))
+                                self.memberVolume = MemberPlaybackVolume(serverKey: update.serverKey)
+                                self.memberVolume.restore(in: update.rooms, voice: voice)
                                 self.audio.connect(voice, serverKey: update.serverKey ?? "address:\(destination)")
                                 self.audio.signalSound(reconnected ? .reconnected : .connected)
                             }
@@ -391,10 +400,18 @@ final class ServerModel: ObservableObject {
                 loadChat(ChatAccount(server: key, identity: update.identityUid))
             }
             currentRoomID = update.currentRoom
-            if update.rooms != previous?.rooms {
+            let roomsChanged = update.rooms != previous?.rooms
+            if let previous, !previous.server.isEmpty, previous.audioGeneration == update.audioGeneration,
+               let voice = audio.voice, roomsChanged || previous.serverKey != update.serverKey {
+                if previous.serverKey != update.serverKey {
+                    memberVolume = MemberPlaybackVolume(serverKey: update.serverKey)
+                }
+                memberVolume.restore(in: update.rooms, voice: voice)
+            }
+            if roomsChanged {
                 rooms = RoomNode.tree(update.rooms)
             }
-            if update.rooms != previous?.rooms || update.server != previous?.server || update.currentRoom != previous?.currentRoom {
+            if roomsChanged || update.server != previous?.server || update.currentRoom != previous?.currentRoom {
                 pokeInbox?.refresh()
             }
         }
@@ -796,6 +813,7 @@ final class ServerModel: ObservableObject {
         #endif
         if !server.isEmpty && !reconnecting { audio.signalSound(sound) }
         audio.disconnect()
+        memberVolume = MemberPlaybackVolume(serverKey: nil)
         joining = false
         joinError = nil
         changingSubscription = false

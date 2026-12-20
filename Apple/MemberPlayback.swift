@@ -417,6 +417,7 @@ private struct MemberGroupBadge: View {
 struct MemberPlaybackSettings: View {
     let member: RoomMember
     let voice: Voice
+    let model: ServerModel
     @ObservedObject private var contacts = LocalContacts.shared
     @Environment(\.dismiss) private var dismiss
     @State private var mix = SpeakerMix(gain: 1, pan: 0, muted: false)
@@ -528,7 +529,7 @@ struct MemberPlaybackSettings: View {
     }
 
     private func apply(_ updated: SpeakerMix) {
-        voice.setSpeakerMix(databaseId: member.databaseId, mix: updated)
+        model.setMemberMix(updated, for: member, voice: voice)
         mix = updated
     }
 }

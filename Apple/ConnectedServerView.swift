@@ -854,7 +854,8 @@ struct ConnectedServerView: View {
         content
         .sheet(item: $playbackTarget) { target in
             if let member = findMember(target)?.member, let voice = model.audio.voice {
-                MemberPlaybackSettings(member: member, voice: voice)
+                MemberPlaybackSettings(member: member, voice: voice, model: model)
+                    .id(ObjectIdentifier(voice))
             }
         }
         #if os(iOS)
