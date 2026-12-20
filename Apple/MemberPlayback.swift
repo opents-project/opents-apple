@@ -431,29 +431,68 @@ struct MemberVolumeRow: View {
                 Text(Double(mix.gain), format: .percent.precision(.fractionLength(0)))
                     .foregroundStyle(.secondary).monospacedDigit()
             }
-            HStack(spacing: 10) {
-                Toggle(isOn: binding(\.muted)) {
-                    Label("Mute locally", systemImage: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            #if os(iOS)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    muteButton
+                    gainSlider.frame(minWidth: 120)
+                    settingsButton
                 }
-                .toggleStyle(.button).labelStyle(.iconOnly).help("Mute locally")
-                #if os(iOS)
-                .controlSize(.large).hoverEffect(.highlight)
-                #endif
-                Slider(value: binding(\.gain), in: 0...2)
-                    .labelsHidden()
-                    .accessibilityLabel("Member Volume")
-                    .accessibilityValue(Double(mix.gain).formatted(.percent))
-                Button("Playback settings", systemImage: "slider.horizontal.3", action: openSettings)
-                    .labelStyle(.iconOnly).help("Playback settings")
-                    #if os(iOS)
-                    .buttonStyle(.borderless).controlSize(.large).hoverEffect(.highlight)
-                    #endif
+                VStack(spacing: 4) {
+                    gainSlider
+                    HStack {
+                        muteButton
+                        Spacer()
+                        settingsButton
+                    }
+                }
             }
+            #else
+            HStack(spacing: 10) {
+                muteButton
+                gainSlider
+                settingsButton
+            }
+            #endif
         }
         .padding(.vertical, 3)
         .onChange(of: editingDetails, initial: true) {
             mix = voice.speakerMix(databaseId: member.databaseId)
         }
+    }
+
+    private var muteButton: some View {
+        Toggle(isOn: binding(\.muted)) {
+            Label("Mute locally", systemImage: mix.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                #if os(iOS)
+                .frame(minWidth: 28, minHeight: 28)
+                #endif
+        }
+        .toggleStyle(.button).labelStyle(.iconOnly).help("Mute locally")
+        #if os(iOS)
+        .controlSize(.regular).hoverEffect(.highlight)
+        #endif
+    }
+
+    private var gainSlider: some View {
+        Slider(value: binding(\.gain), in: 0...2)
+            .labelsHidden()
+            .accessibilityLabel("Member Volume")
+            .accessibilityValue(Double(mix.gain).formatted(.percent))
+    }
+
+    private var settingsButton: some View {
+        Button(action: openSettings) {
+            Label("Playback settings", systemImage: "slider.horizontal.3")
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .labelStyle(.iconOnly).help("Playback settings")
+        #if os(iOS)
+        .buttonStyle(.borderless).hoverEffect(.highlight)
+        #endif
     }
 
     private func binding<T>(_ path: WritableKeyPath<SpeakerMix, T>) -> Binding<T> {
