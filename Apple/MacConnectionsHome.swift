@@ -117,7 +117,7 @@ struct MacConnectionsHome: View {
                 HStack(spacing: 18) { connectionActions }
                 VStack(spacing: 12) { connectionActions }
             }
-            if let error = model.error {
+            if tabs.connectionAttempt == nil, let error = model.error {
                 let summary = ConnectionFailureSummary(error, nickname: model.submittedNickname)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(summary.title).font(.headline)
