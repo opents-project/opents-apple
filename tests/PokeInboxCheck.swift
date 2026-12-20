@@ -10,6 +10,19 @@ enum PokeInboxCheck {
         let second = ServerModel()
         let repeated = ClientPoke(sender: "Alice", senderUid: "alice", message: "Same")
         let anonymous = ClientPoke(sender: "Alice", senderUid: nil, message: "  \n")
+        let start = ContinuousClock.now
+        var cues: [RoomSound] = []
+        func deliver(_ foreground: Bool, _ ms: Int) -> UUID? {
+            first.enqueuePokes([repeated], foreground: foreground, now: start.advanced(by: .milliseconds(ms))) {
+                cues.append($0)
+            }
+        }
+        precondition(deliver(false, 0) != nil && cues == [.poke] && inbox.current == nil)
+        precondition(deliver(true, 500) == nil && cues == [.poke] && inbox.current != nil)
+        precondition(deliver(false, 1999) != nil && cues == [.poke])
+        precondition(deliver(false, 2000) != nil && cues == [.poke, .poke])
+        precondition(inbox.items.count == 4)
+        inbox.clear()
         let a = inbox.receive([repeated], from: first)!
         let b = inbox.receive([repeated, anonymous], from: second)!
         precondition(inbox.items.count == 3 && inbox.items.last?.message == "")

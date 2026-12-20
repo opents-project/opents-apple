@@ -8,6 +8,10 @@ The sound volume slider runs from 0% (silent) to 200%. The center mark is 100%, 
 
 音效音量可调范围为 0%～200%。0% 为静音，中点 100% 为默认原音量。超过 100% 时，OpenTS 会根据每段音效的峰值限制增益，最高约 +6 dB，避免单段音效放大后失真。该设置适用于试听和所有音效，包括对讲提示音。通话人声和导出的音频文件保持原样。
 
+While connected, pokes and incoming chat messages use the selected pack in the foreground and background. Pokes are on by default and limited to one sound per connection every two seconds. Private, room and server message sounds are opt-in. System notification settings control background alerts separately.
+
+保持连接时，前后台收到的戳一戳和聊天消息都使用当前音效包。戳一戳默认开启，每个连接两秒内最多响一次。私聊、房间和服务器消息音效默认关闭，可在「音效 → 消息」中分别开启。后台通知卡片由系统通知设置单独控制。
+
 ## Create a pack / 制作音效包
 
 Start by exporting a built-in pack, or put this UTF-8 `manifest.json` alongside a WAV file named `chime.wav`. Zip both files and rename the archive to `Chime.otspack`.

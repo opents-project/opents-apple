@@ -58,7 +58,16 @@ enum SoundPackCheck {
         defaults.set(true, forKey: RoomSound.disconnected.preferenceKey)
         precondition(!SoundEvent.lost.isEnabled(in: defaults))
         precondition(!SoundEvent.kicked.isEnabled(in: defaults))
-        precondition(!SoundEvent.privateMessage.isEnabled(in: defaults))
+        precondition(SoundEvent.poke.isEnabled(in: defaults))
+        defaults.set(false, forKey: ClientNotificationKind.enabledKey)
+        for event in [SoundEvent.privateMessage, .roomMessage, .serverMessage] {
+            precondition(!event.isEnabled(in: defaults))
+            defaults.set(true, forKey: event.preferenceKey)
+            precondition(event.isEnabled(in: defaults))
+        }
+        defaults.set(false, forKey: RoomSound.poke.preferenceKey)
+        precondition(!SoundEvent.poke.isEnabled(in: defaults))
+        precondition(SoundEvent.privateMessage.isEnabled(in: defaults))
 
         checkGain()
         checkGroups(root: root)

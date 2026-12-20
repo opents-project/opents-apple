@@ -641,15 +641,13 @@ final class ServerModel: ObservableObject {
             chatHistory.update(account) { $0.receive(lines, reading: reading, names: names) }
             if current && notify {
                 for (kind, chat) in ClientNotificationKind.incomingChatTargets(in: lines, isBlocked: contacts.isBlocked) {
-                    if ClientNotifications.applicationIsActive {
-                        switch chat {
-                        case .direct: audio.signalSound(.privateMessage)
-                        case .room: audio.signalSound(.roomMessage)
-                        case .server: audio.signalSound(.serverMessage)
-                        }
-                    } else {
-                        ClientNotifications.post(kind, connectionID: notificationConnectionID, chat: chat)
+                    switch chat {
+                    case .direct: audio.signalSound(.privateMessage)
+                    case .room: audio.signalSound(.roomMessage)
+                    case .server: audio.signalSound(.serverMessage)
                     }
+                    // post checks activity and notification preferences independently of audio.
+                    ClientNotifications.post(kind, connectionID: notificationConnectionID, chat: chat)
                 }
             }
         }
@@ -752,20 +750,24 @@ final class ServerModel: ObservableObject {
         }
     }
 
-    func receivePokes(_ pokes: [ClientPoke]) {
-        let visible = pokes.filter { !contacts.isBlocked($0.senderUid) }
-        guard !visible.isEmpty else { return }
-        let foreground = ClientNotifications.applicationIsActive
-        guard let id = pokeInbox?.receive(visible, from: self, foreground: foreground) else { return }
-        if foreground {
-            let now = ContinuousClock.now
-            if lastPokeCue.map({ $0.duration(to: now) >= .seconds(2) }) ?? true {
-                lastPokeCue = now
-                play(.poke)
-            }
-        } else {
+    private func receivePokes(_ pokes: [ClientPoke]) {
+        guard !pokes.isEmpty else { return }
+        if let id = enqueuePokes(pokes, foreground: ClientNotifications.applicationIsActive,
+                                 now: .now, playCue: play) {
             ClientNotifications.post(.poke, connectionID: notificationConnectionID, pokeID: id)
         }
+    }
+
+    /// Return the background notification target even when a burst shares one sound.
+    func enqueuePokes(_ pokes: [ClientPoke], foreground: Bool, now: ContinuousClock.Instant,
+                      playCue: (RoomSound) -> Void) -> UUID? {
+        let visible = pokes.filter { !contacts.isBlocked($0.senderUid) }
+        guard let id = pokeInbox?.receive(visible, from: self, foreground: foreground) else { return nil }
+        if lastPokeCue.map({ $0.duration(to: now) >= .seconds(2) }) ?? true {
+            lastPokeCue = now
+            playCue(.poke)
+        }
+        return foreground ? nil : id
     }
 
     // A poke carries a UID, but no client ID. Do not guess between simultaneous logins.
