@@ -24,6 +24,8 @@ struct RoomNode: Identifiable {
     let room: Room
     let children: [RoomNode]?
     var id: UInt64 { room.id }
+    let search: RoomSearchMatch.Cache
+    private let sourceIndex: Int
 
     static func path(to id: UInt64, in nodes: [RoomNode]) -> [UInt64]? {
         for node in nodes {
@@ -33,23 +35,54 @@ struct RoomNode: Identifiable {
         return nil
     }
 
-    static func tree(_ rooms: [Room]) -> [RoomNode] {
-        let groups = Dictionary(grouping: rooms, by: \.parent)
+    static func tree(_ rooms: [Room], reusing previous: [RoomNode] = []) -> [RoomNode] {
+        // Member state updates normally leave the entire room ordering intact.
+        var refreshed = 0
+        func refresh(_ nodes: [RoomNode]) -> [RoomNode]? {
+            var result: [RoomNode] = []
+            result.reserveCapacity(nodes.count)
+            for node in nodes {
+                guard rooms.indices.contains(node.sourceIndex) else { return nil }
+                let room = rooms[node.sourceIndex]
+                guard room.id == node.id, room.parent == node.room.parent,
+                      room.predecessor == node.room.predecessor else { return nil }
+                var children: [RoomNode]?
+                if let nested = node.children {
+                    guard let updated = refresh(nested) else { return nil }
+                    children = updated
+                }
+                let sameNames = room.name == node.room.name
+                    && room.memberDetails.count == node.room.memberDetails.count
+                    && room.memberDetails.indices.allSatisfy {
+                        room.memberDetails[$0].name == node.room.memberDetails[$0].name
+                    }
+                result.append(RoomNode(room: room, children: children,
+                                       search: sameNames ? node.search : .init(), sourceIndex: node.sourceIndex))
+                refreshed += 1
+            }
+            return result
+        }
+        if !previous.isEmpty, let updated = refresh(previous), refreshed == rooms.count { return updated }
+
+        let groups = Dictionary(grouping: rooms.indices, by: { rooms[$0].parent })
         var visited = Set<UInt64>()
         func children(of parent: UInt64) -> [RoomNode] {
-            let siblings = (groups[parent] ?? []).sorted { $0.id < $1.id }
-            let following = Dictionary(grouping: siblings, by: \.predecessor)
+            guard let indices = groups[parent] else { return [] }
+            let siblings = indices.sorted { rooms[$0].id < rooms[$1].id }
+            let following = Dictionary(grouping: siblings, by: { rooms[$0].predecessor })
             var ordered: [RoomNode] = []
-            func appendChain(_ first: Room?) {
+            func appendChain(_ first: Int?) {
                 var current = first
-                while let room = current, visited.insert(room.id).inserted {
+                while let index = current, visited.insert(rooms[index].id).inserted {
+                    let room = rooms[index]
                     let nested = children(of: room.id)
-                    ordered.append(RoomNode(room: room, children: nested.isEmpty ? nil : nested))
+                    ordered.append(RoomNode(room: room, children: nested.isEmpty ? nil : nested,
+                                            search: .init(), sourceIndex: index))
                     current = following[room.id]?.first
                 }
             }
             appendChain(following[0]?.first)
-            for room in siblings where !visited.contains(room.id) { appendChain(room) }
+            for index in siblings where !visited.contains(rooms[index].id) { appendChain(index) }
             return ordered
         }
         return children(of: 0)
@@ -427,7 +460,7 @@ final class ServerModel: ObservableObject {
                 memberVolume.restore(in: update.rooms, voice: voice)
             }
             if roomsChanged {
-                rooms = RoomNode.tree(update.rooms)
+                rooms = RoomNode.tree(update.rooms, reusing: rooms)
             }
             if roomsChanged || update.server != previous?.server || update.currentRoom != previous?.currentRoom {
                 pokeInbox?.refresh()

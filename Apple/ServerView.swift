@@ -104,19 +104,40 @@ struct RoomSearchMatch: Identifiable {
     let context: String
     let generation: UInt64
 
-    static func find(_ query: String, in nodes: [RoomNode], generation: UInt64) -> [Self] {
+    // Cache only name matches. Paths, member identities and generation always come from the live tree.
+    final class Cache {
+        private var key: (term: String, locale: Locale)?
+        private var titleMatches = false
+        private var memberIndices: [Int] = []
+
+        @MainActor func matches(_ room: Room, term: String, locale: Locale) -> (Bool, [Int]) {
+            if key?.term != term || key?.locale != locale {
+                key = (term, locale)
+                titleMatches = room.name.localizedStandardContains(term)
+                memberIndices = room.memberDetails.indices.filter {
+                    room.memberDetails[$0].name.localizedStandardContains(term)
+                }
+            }
+            return (titleMatches, memberIndices)
+        }
+    }
+
+    @MainActor static func find(_ query: String, in nodes: [RoomNode], generation: UInt64) -> [Self] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
+        let locale = Locale.current
         var matches: [Self] = []
         func append(_ nodes: [RoomNode], path: String) {
             for node in nodes {
                 let title = node.room.name
-                if title.localizedStandardContains(term) {
+                let (titleMatches, indices) = node.search.matches(node.room, term: term, locale: locale)
+                if titleMatches {
                     matches.append(Self(id: .room(node.id), roomID: node.id, name: title,
                                         context: path, generation: generation))
                 }
                 let location = path.isEmpty ? title : "\(path) / \(title)"
-                for member in node.room.memberDetails where member.name.localizedStandardContains(term) {
+                for index in indices {
+                    let member = node.room.memberDetails[index]
                     let target = MemberSelection(member, generation: generation)
                     matches.append(Self(id: .member(target), roomID: node.id, name: member.name,
                                         context: location, generation: generation))
