@@ -8,6 +8,24 @@ import Foundation
                   URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/") else {
             fatalError("Run with scripts/check-ui-regressions.sh to isolate chat data")
         }
+        #if os(macOS)
+        var workspace = MacServerWorkspace()
+        precondition(workspace.page == .rooms && !workspace.showsDetails)
+        workspace.select(.chat)
+        precondition(workspace.showsDetails)
+        workspace.showsDetails = false
+        workspace.select(.intercom)
+        workspace.revealSelection(alongside: true)
+        precondition(workspace.page == .intercom && workspace.showsDetails)
+        workspace.select(.chat)
+        workspace.select(.chat)
+        precondition(workspace.page == .chat && !workspace.showsDetails)
+        workspace.revealSelection(alongside: false)
+        workspace.revealSelection(alongside: false)
+        precondition(workspace.page == .rooms && workspace.returnPage == .chat)
+        workspace.select(.intercom)
+        precondition(workspace.returnPage == nil && workspace.showsDetails)
+        #endif
         let suite = "OpenTS.WorkspaceRecoveryCheck.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

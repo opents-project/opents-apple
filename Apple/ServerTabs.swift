@@ -442,6 +442,20 @@ struct NewConnectionToolbarButton: View {
 }
 
 #if os(macOS)
+struct ServerLogToolbarButton: View {
+    @ObservedObject var tabs: ServerTabs
+
+    var body: some View {
+        Toggle(isOn: $tabs.showsServerLog) {
+            Label("Server log", systemImage: "list.bullet.rectangle")
+        }
+        .toggleStyle(.button)
+        .disabled(tabs.selected.model.connectedSession == nil)
+        .help("Server log")
+        .accessibilityIdentifier("server-log-toggle")
+    }
+}
+
 struct ServerTabsView: View {
     @ObservedObject var tabs: ServerTabs
 
@@ -463,18 +477,6 @@ struct ServerTabsView: View {
         }
         .navigationTitle(tabs.selected.model.server.isEmpty
                          ? String(localized: "Connections") : tabs.selected.model.windowTitle)
-        .toolbar {
-            if tabs.selected.model.connectedSession != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Toggle(isOn: $tabs.showsServerLog) {
-                        Label("Server log", systemImage: "list.bullet.rectangle")
-                    }
-                    .toggleStyle(.button)
-                    .help("Server log")
-                    .accessibilityIdentifier("server-log-toggle")
-                }
-            }
-        }
         .inspector(isPresented: $tabs.showsServerLog) {
             ServerLogWindow(tabs: tabs, inInspector: true)
                 .inspectorColumnWidth(min: 288, ideal: 358, max: 560)

@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "View": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视图"
+          }
+        }
+      }
+    },
     "Server Log Sidebar": {
       "localizations": {
         "zh-Hans": {

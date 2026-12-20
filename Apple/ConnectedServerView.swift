@@ -3,6 +3,38 @@ import SwiftUI
 import UIKit
 #endif
 
+#if os(macOS)
+struct MacServerWorkspace {
+    enum Page { case rooms, chat, intercom }
+    private(set) var page: Page = .rooms
+    private(set) var returnPage: Page?
+    private var expanded: Set<Page> = [.chat]
+
+    var showsDetails: Bool {
+        get { expanded.contains(page) }
+        set {
+            guard page != .rooms else { return }
+            if newValue { expanded.insert(page) } else { expanded.remove(page) }
+        }
+    }
+
+    mutating func select(_ target: Page) {
+        page = target
+        returnPage = nil
+    }
+
+    mutating func revealSelection(alongside: Bool) {
+        guard page != .rooms else { return }
+        if alongside {
+            showsDetails = true
+        } else {
+            returnPage = page
+            page = .rooms
+        }
+    }
+}
+#endif
+
 struct ConnectedServerView: View {
     @ObservedObject var model: ServerModel
     @ObservedObject var pokeInbox: PokeInbox
@@ -47,12 +79,12 @@ struct ConnectedServerView: View {
     #else
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var columns = NavigationSplitViewVisibility.all
-    private enum PreviousPanel { case chat, intercom }
-    @State private var previousPanel: PreviousPanel?
-    @State private var showingChat = false
+    @State private var workspace = MacServerWorkspace()
     #endif
     @State private var detailFitsAlongside = false
+    #if os(iOS)
     @State private var detailsVisible = true
+    #endif
     @State private var chatSelection: ChatConversation?
     @State private var editorTarget: RoomEditorTarget?
     @State private var roomPlacement: RoomActionTarget?
@@ -111,7 +143,6 @@ struct ConnectedServerView: View {
     @State private var banListTarget: ServerBanListTarget?
     @State private var showRecovery = false
     @State private var talkPanelID = UUID()
-    @State private var showingTalkGroups = false
     @AppStorage(RoomTreeDensity.storageKey) private var roomTreeDensity = RoomTreeDensity.standard
     #endif
     #if os(iOS)
@@ -338,8 +369,8 @@ struct ConnectedServerView: View {
     }
     #else
     private var detailTitle: String {
-        if showingTalkGroups { return String(localized: "Intercom") }
-        return showingChat ? String(localized: "Text chat") : selectedDetailTitle
+        if workspace.page == .intercom { return String(localized: "Intercom") }
+        return workspace.page == .chat ? String(localized: "Text chat") : selectedDetailTitle
     }
 
     private var splitSidebar: some View {
@@ -644,7 +675,7 @@ struct ConnectedServerView: View {
             model.pendingIntercomNavigation = nil
             #if os(macOS)
             talkPanelID = request
-            setPanel(true, isShowing: $showingTalkGroups, otherPanel: $showingChat)
+            showWorkspace(.intercom)
             #else
             intercomExpanded = false
             pageOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
@@ -1040,22 +1071,20 @@ struct ConnectedServerView: View {
     #if os(macOS)
     private func detailContent(chatAlongside: Bool) -> some View {
         HSplitView {
-            if let tabs, showingTalkGroups {
+            if let tabs, workspace.page == .intercom {
                 TalkGroupPanel(tabs: tabs)
                     .id(talkPanelID)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if showingChat {
+            } else if workspace.page == .chat {
                 ChatView(model: model, selection: $chatSelection, viewRoom: viewChatRoom, writeOffline: writeOffline)
                     .id(model.chatAccount)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 roomDetail.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .safeAreaInset(edge: .top, alignment: .leading) {
-                        if let previousPanel {
+                        if let previousPanel = workspace.returnPage {
                             Button {
-                                showingChat = previousPanel == .chat
-                                showingTalkGroups = previousPanel == .intercom
-                                self.previousPanel = nil
+                                showWorkspace(previousPanel)
                             } label: {
                                 Label {
                                     if previousPanel == .chat { Text("Text chat") } else { Text("Intercom") }
@@ -1067,7 +1096,7 @@ struct ConnectedServerView: View {
                         }
                     }
             }
-            if chatAlongside && (showingChat || showingTalkGroups) && detailsVisible && selection != nil {
+            if chatAlongside && workspace.showsDetails && selection != nil {
                 roomDetail
                     .frame(minWidth: 310, idealWidth: 350, maxWidth: 460)
             }
@@ -1109,19 +1138,15 @@ struct ConnectedServerView: View {
     #endif
 
     private func presentSelection() {
-        detailsVisible = true
         #if os(iOS)
+        detailsVisible = true
         if !showsInspector {
             returnToChat = usesCompactNavigation && mobilePage == .chat && compactColumn == .sidebar
             mobilePage = .overview
             pageOpenedFromCompactDetail = false
         }
         #else
-        if !detailFitsAlongside && (showingChat || showingTalkGroups) {
-            previousPanel = showingChat ? .chat : .intercom
-            showingChat = false
-            showingTalkGroups = false
-        }
+        workspace.revealSelection(alongside: detailFitsAlongside)
         #endif
         compactColumn = .detail
     }
@@ -1956,28 +1981,41 @@ struct ConnectedServerView: View {
     }
     #else
     @ToolbarContentBuilder private var regularActions: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            panelToggle("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble",
-                        isShowing: $showingChat, otherPanel: $showingTalkGroups)
-                .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
-            if tabs != nil {
-                panelToggle("Intercom", isShowing: $showingTalkGroups, otherPanel: $showingChat) {
-                    TalkGroupRadioIcon()
-                        .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
-                        .frame(width: 15, height: 17)
-                }
-            }
-            if detailFitsAlongside && (showingChat || showingTalkGroups) && selection != nil {
-                Toggle(isOn: $detailsVisible) {
-                    Label("Details", systemImage: "sidebar.right")
-                }
-                .toggleStyle(.button)
-                .help(detailsVisible ? Text("Hide Details") : Text("Show Details"))
-            }
+        // Keep the trailing controls anchored when a poke arrives or the inspector changes width.
+        if let inbox = pendingPokes {
+            ToolbarItem(placement: .primaryAction) { PokeToolbarButton(inbox: inbox, wide: true) }
         }
-        ToolbarItemGroup(placement: .automatic) {
-            if let inbox = pendingPokes { PokeToolbarButton(inbox: inbox, wide: true) }
-            if let tabs {
+        ToolbarItem(placement: .primaryAction) {
+            Picker("View", selection: Binding(get: { workspace.page }, set: showWorkspace)) {
+                Label("Rooms", systemImage: "rectangle.3.group")
+                    .help("Rooms").tag(MacServerWorkspace.Page.rooms)
+                Label("Text chat", systemImage: model.unreadChat ? "text.bubble.fill" : "text.bubble")
+                    .accessibilityValue(Text("\(model.unreadChatCount) unread messages"))
+                    .help("Text chat").tag(MacServerWorkspace.Page.chat)
+                if tabs != nil {
+                    Label("Intercom", systemImage: "antenna.radiowaves.left.and.right")
+                        .help("Intercom").tag(MacServerWorkspace.Page.intercom)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelStyle(.iconOnly)
+            .labelsHidden()
+            .accessibilityIdentifier("server-workspace")
+        }
+        if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+        ToolbarItemGroup(placement: .primaryAction) {
+            let available = detailFitsAlongside && workspace.page != .rooms && selection != nil
+            Toggle(isOn: Binding(get: { available && workspace.showsDetails }, set: { workspace.showsDetails = $0 })) {
+                Label("Details", systemImage: "sidebar.right")
+            }
+            .toggleStyle(.button)
+            .disabled(!available)
+            .help(available && workspace.showsDetails ? Text("Hide Details") : Text("Show Details"))
+            if let tabs { ServerLogToolbarButton(tabs: tabs) }
+        }
+        if let tabs {
+            if #available(macOS 26, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            ToolbarItemGroup(placement: .primaryAction) {
                 GlobalAwayButton(tabs: tabs)
                 NewConnectionToolbarButton(tabs: tabs)
             }
@@ -2097,8 +2135,8 @@ struct ConnectedServerView: View {
         case .showCurrentRoom: return model.currentRoomID != nil
         case .changeNickname: return canEditSelf
         case .talkPower: return canRequestSelfTalkPower && !talkPowerChanging && !model.joining
-        case .localContacts, .myIdentity, .toggleChat, .toggleSidebar: return true
-        case .toggleTalkGroupPanel: return tabs != nil
+        case .localContacts, .myIdentity, .showChat, .toggleSidebar: return true
+        case .showIntercom: return tabs != nil
         case .saveBookmark: return !model.address.isEmpty
         case .copyServerInvite:
             return model.connectedSession != nil && ServerInvite.shareURL(address: model.address) != nil
@@ -2113,9 +2151,7 @@ struct ConnectedServerView: View {
         let session = model.connectedSession
         switch action {
         case .showOverview:
-            previousPanel = nil
-            showingChat = false
-            showingTalkGroups = false
+            showWorkspace(.rooms)
             if selection == nil { revealCurrent() }
         case .findRoom:
             columns = .all
@@ -2143,41 +2179,15 @@ struct ConnectedServerView: View {
         case .copyServerInvite:
             if let url = ServerInvite.shareURL(address: model.address) { copyServerInvite(url) }
         case .offlineMessages: showOfflineMessages()
-        case .toggleChat: setPanel(!showingChat, isShowing: $showingChat, otherPanel: $showingTalkGroups)
-        case .toggleTalkGroupPanel:
-            setPanel(!showingTalkGroups, isShowing: $showingTalkGroups, otherPanel: $showingChat)
+        case .showChat: showWorkspace(.chat)
+        case .showIntercom: showWorkspace(.intercom)
         case .toggleSidebar: toggleSidebarVisibility()
         }
     }
 
-    private func setPanel(_ value: Bool, isShowing: Binding<Bool>, otherPanel: Binding<Bool>) {
-        previousPanel = nil
-        otherPanel.wrappedValue = false
-        isShowing.wrappedValue = value
-        if value { detailsVisible = showingChat }
+    private func showWorkspace(_ page: MacServerWorkspace.Page) {
+        workspace.select(page)
         compactColumn = .detail
-    }
-    #endif
-
-    #if os(macOS)
-    private func panelToggle(_ title: LocalizedStringKey, systemImage: String, isShowing: Binding<Bool>,
-                             otherPanel: Binding<Bool>) -> some View {
-        panelToggle(title, isShowing: isShowing, otherPanel: otherPanel) {
-            Image(systemName: systemImage)
-        }
-    }
-
-    private func panelToggle<Icon: View>(_ title: LocalizedStringKey, isShowing: Binding<Bool>,
-                                         otherPanel: Binding<Bool>, @ViewBuilder icon: () -> Icon) -> some View {
-        Toggle(isOn: Binding(get: { isShowing.wrappedValue }, set: { visible in
-            setPanel(visible, isShowing: isShowing, otherPanel: otherPanel)
-        })) {
-            Label { Text(title) } icon: { icon() }
-        }
-        .toggleStyle(.button)
-        .labelStyle(.iconOnly)
-        .help(Text(title))
-        .accessibilityAddTraits(isShowing.wrappedValue ? .isSelected : [])
     }
     #endif
 
@@ -2332,10 +2342,7 @@ struct ConnectedServerView: View {
     private func showChat(_ conversation: ChatConversation) {
         chatSelection = conversation
         #if os(macOS)
-        previousPanel = nil
-        showingChat = true
-        showingTalkGroups = false
-        compactColumn = .detail
+        showWorkspace(.chat)
         #else
         mobilePage = .chat
         pageOpenedFromCompactDetail = usesCompactNavigation && compactColumn == .detail
@@ -2433,9 +2440,7 @@ struct ConnectedServerView: View {
         dismissRoomSearch()
         #if os(macOS)
         columns = .all
-        previousPanel = nil
-        showingChat = false
-        showingTalkGroups = false
+        showWorkspace(.rooms)
         #else
         returnToChat = false
         mobilePage = .overview
@@ -2760,7 +2765,7 @@ struct MacConnectionMenu {
         case findRoom, showCurrentRoom, changeNickname, talkPower
         case localContacts, myIdentity, usePrivilegeKey, temporaryPasswords, serverProperties, serverMembers
         case managePrivilegeKeys, serverComplaints, saveBookmark, copyServerInvite, offlineMessages
-        case showOverview, toggleChat, toggleTalkGroupPanel, toggleSidebar
+        case showOverview, showChat, showIntercom, toggleSidebar
     }
 
     let enabled: Set<Action>
