@@ -298,17 +298,76 @@ struct PermissionRuleEditorPane: View {
 
             Divider()
 
-            if filteredPermissions.isEmpty {
+            let matches = filteredPermissions
+            if matches.isEmpty {
                 ContentUnavailableView(search.isEmpty ? "No permissions assigned" : "No matching permissions",
                                        systemImage: "checklist")
             } else {
-                List(filteredPermissions, id: \.id) { permission in
+                #if os(macOS)
+                permissionTable(matches)
+                #else
+                List(matches, id: \.id) { permission in
                     advancedRow(permission)
                 }
                 .listStyle(.plain)
+                #endif
             }
         }
     }
+
+    #if os(macOS)
+    @State private var selectedPermissions = Set<UInt32>()
+
+    private struct RuleRow: Identifiable {
+        let rule: GroupPermission
+        var id: UInt32 { rule.id }
+    }
+
+    @ViewBuilder private func permissionTable(_ permissions: [GroupPermission]) -> some View {
+        let rows = permissions.map { RuleRow(rule: $0) }
+        Table(rows, selection: $selectedPermissions) {
+            TableColumn("Permission ID") { row in
+                Text(verbatim: "#\(row.id)").monospacedDigit()
+            }
+            .width(min: 48, ideal: 90)
+            TableColumn("Name") { row in
+                Text(verbatim: permissionTitle(row.rule))
+                    .lineLimit(1)
+                    .help(Text(verbatim: definitions[row.id]?.description ?? permissionTitle(row.rule)))
+            }
+            .width(min: 120)
+            TableColumn("Permission value") { row in
+                HStack(spacing: 5) {
+                    Text(verbatim: String(row.rule.value)).monospacedDigit()
+                    if scope.allowsNegated && row.rule.negated {
+                        Image(systemName: "minus.circle").accessibilityLabel("Negated").help("Negated")
+                    }
+                    if scope.allowsSkip && row.rule.skip {
+                        Image(systemName: "arrow.turn.up.right").accessibilityLabel("Skip").help("Skip")
+                    }
+                }
+            }
+            .width(min: 85, ideal: 120)
+            TableColumn("Edit…") { row in
+                permissionMenu(row.rule)
+            }
+            .width(52)
+        }
+        .managementCopy(rows, selection: $selectedPermissions) { row in
+            var fields = ["#\(row.id)", permissionTitle(row.rule), String(row.rule.value)]
+            if scope.allowsNegated && row.rule.negated { fields.append(String(localized: "Negated")) }
+            if scope.allowsSkip && row.rule.skip { fields.append(String(localized: "Skip")) }
+            return fields.joined(separator: "\t")
+        }
+        if selectedPermissions.count == 1, let row = rows.first(where: { selectedPermissions.contains($0.id) }) {
+            Divider()
+            ScrollView {
+                advancedRow(row.rule).padding(.horizontal, 10)
+            }
+            .frame(maxHeight: 88)
+        }
+    }
+    #endif
 
     private func advancedRow(_ permission: GroupPermission) -> some View {
         let definition = definitions[permission.id]
@@ -321,29 +380,34 @@ struct PermissionRuleEditorPane: View {
                 if scope.allowsSkip && permission.skip { Text("Skip").foregroundStyle(.secondary) }
             }
             .font(.caption)
-            Menu {
-                Button("Edit…", systemImage: "pencil") {
-                    editing = PermissionDraftTarget(permission: permission, definitionID: permission.id)
-                }
-                if let grant = definitions[permission.id | 0x8000], grant.id != permission.id,
-                   isGrantDefinition(grant) {
-                    Button("Set Grant…", systemImage: "key") {
-                        editing = PermissionDraftTarget(permission: assignedByID[grant.id], definitionID: grant.id)
-                    }
-                }
-                Button("Remove…", systemImage: "trash", role: .destructive) { removing = permission }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .frame(width: 28, height: 24)
-                    .contentShape(Rectangle())
-            }
-        #if os(macOS)
-            .menuStyle(.borderlessButton)
-        #else
-            .accessibilityLabel("Edit Permissions")
-        #endif
+            #if os(iOS)
+            permissionMenu(permission)
+            #endif
         }
         .padding(.vertical, 3)
+    }
+
+    private func permissionMenu(_ permission: GroupPermission) -> some View {
+        Menu {
+            Button("Edit…", systemImage: "pencil") {
+                editing = PermissionDraftTarget(permission: permission, definitionID: permission.id)
+            }
+            if let grant = definitions[permission.id | 0x8000], grant.id != permission.id,
+               isGrantDefinition(grant) {
+                Button("Set Grant…", systemImage: "key") {
+                    editing = PermissionDraftTarget(permission: assignedByID[grant.id], definitionID: grant.id)
+                }
+            }
+            Button("Remove…", systemImage: "trash", role: .destructive) { removing = permission }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: 28, height: 24)
+                .contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+        .accessibilityLabel("Edit Permissions")
     }
 
     private func booleanState(_ permission: GroupPermission?) -> CommonBooleanState {

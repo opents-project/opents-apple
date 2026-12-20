@@ -58,7 +58,7 @@ final class ClientDiagnostics: ObservableObject {
 }
 
 extension ClientDiagnostics.Event {
-    var label: LocalizedStringKey {
+    var label: LocalizedStringResource {
         switch self {
         case .connecting: "Connecting…"
         case .identityUnavailable: "Could not open the selected identity."
@@ -77,12 +77,51 @@ struct ClientDiagnosticsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingClear = false
 
+    #if os(macOS)
+    @State private var search = ""
+    @State private var selection = Set<UUID>()
+
+    private var eventTable: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entries = diagnostics.entries.reversed().filter {
+            query.isEmpty || "#\($0.connection)" == query || String($0.connection) == query
+                || String(localized: $0.event.label).localizedStandardContains(query)
+                || $0.event.rawValue.localizedStandardContains(query)
+                || $0.date.ISO8601Format().contains(query)
+        }
+        return Table(entries, selection: $selection) {
+            TableColumn("Time") { entry in
+                Text(entry.date, format: .dateTime.year().month().day().hour().minute().second())
+                    .monospacedDigit()
+            }
+            .width(min: 130, ideal: 195)
+            TableColumn("Connection") { entry in
+                Text(verbatim: "#\(entry.connection)").monospacedDigit()
+            }
+            .width(min: 75, ideal: 95)
+            TableColumn("Event") { entry in
+                Text(entry.event.label).help(Text(entry.event.label))
+            }
+            .width(min: 140)
+        }
+        .managementCopy(entries, selection: $selection) {
+            "\($0.date.ISO8601Format()) [\($0.connection)] \($0.event.rawValue)"
+        }
+        .overlay {
+            if entries.isEmpty { ContentUnavailableView.search(text: search) }
+        }
+    }
+    #endif
+
     var body: some View {
         NavigationStack {
             Group {
                 if diagnostics.entries.isEmpty {
                     ContentUnavailableView("No diagnostic events", systemImage: "list.bullet.rectangle")
                 } else {
+                    #if os(macOS)
+                    eventTable
+                    #else
                     List(diagnostics.entries.reversed()) { entry in
                         LabeledContent {
                             Text(entry.date, format: .dateTime.hour().minute().second())
@@ -94,8 +133,13 @@ struct ClientDiagnosticsView: View {
                             }
                         }
                     }
+                    #endif
                 }
             }
+            #if os(macOS)
+            .searchable(text: $search)
+            .frame(minWidth: 435, minHeight: 250)
+            #endif
             .navigationTitle("Client diagnostics")
             .toolbar {
                 #if os(iOS)

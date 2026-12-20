@@ -45,24 +45,7 @@ struct ServerMembersView: View {
         let onlineIDs = visibleOnlineIDs
         let results = visibleMembers(onlineIDs: onlineIDs)
         return ServerManagementContent {
-            List {
-                #if os(iOS)
-                Toggle("Offline or Not Visible", isOn: $hideVisibleOnline)
-                #endif
-                if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }
-                if !busy, error == nil, results.isEmpty {
-                    Text(members.isEmpty ? "No members." : "No matching members.").foregroundStyle(.secondary)
-                }
-                ForEach(results, id: \.databaseId) { member in
-                    memberRow(member, online: onlineIDs.contains(member.databaseId))
-                }
-                if busy {
-                    ProgressView().controlSize(.small)
-                } else if let offset = nextOffset {
-                    Button("Load more members") { Task { await load(offset: offset) } }
-                }
-            }
-            .listStyle(.plain)
+            memberList(results, onlineIDs: onlineIDs)
             .searchable(text: $search, prompt: Text("Search loaded members"))
             .navigationTitle("Server Members")
             .toolbar {
@@ -79,12 +62,91 @@ struct ServerMembersView: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 575, minHeight: 390)
+        .frame(minWidth: 575, idealWidth: 720, minHeight: 340, idealHeight: 480)
         #endif
         .task { await load(offset: 0) }
         .sheet(item: $permissionTarget) { editor in
             DirectPermissionsView(target: editor, isCurrent: isCurrent)
         }
+    }
+
+    #if os(macOS)
+    @State private var selection = Set<UInt64>()
+
+    @State private var sortOrder: [KeyPathComparator<MemberRow>] = []
+
+    private struct MemberRow: Identifiable {
+        var name: String { member.name }
+        var timestamp: Int64 { member.lastConnected }
+        let online: Int
+        let member: ServerMemberRecord
+        var id: UInt64 { member.databaseId }
+        var lastConnected: Date? {
+            member.lastConnected > 0 ? Date(timeIntervalSince1970: TimeInterval(member.lastConnected)) : nil
+        }
+    }
+
+    private func memberList(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
+        var rows = results.map { MemberRow(online: onlineIDs.contains($0.databaseId) ? 1 : 0, member: $0) }
+        if !sortOrder.isEmpty { rows.sort(using: sortOrder) }
+        return VStack(spacing: 0) {
+            if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled).padding(8) }
+            Table(rows, selection: $selection, sortOrder: $sortOrder) {
+                TableColumn("Member", value: \.name) { row in
+                    Text(verbatim: row.member.name).help(Text(verbatim: row.member.name))
+                }
+                .width(min: 115)
+                TableColumn("Client database ID", value: \.id) { row in
+                    Text(verbatim: "#\(row.id)").monospacedDigit()
+                }
+                .width(min: 80, ideal: 130)
+                TableColumn("Online", value: \.online) { row in
+                    if onlineIDs.contains(row.id) {
+                        Label("Online", systemImage: "circle.fill").foregroundStyle(.green)
+                    }
+                }
+                .width(min: 65, ideal: 80)
+                TableColumn("Last connected", value: \.timestamp) { row in
+                    if let date = row.lastConnected {
+                        Text(date.formatted(date: .abbreviated, time: .shortened)).monospacedDigit()
+                    } else {
+                        Text("Date unknown").foregroundStyle(.secondary)
+                    }
+                }
+                .width(min: 110, ideal: 175)
+                TableColumn("Permissions") { row in
+                    editButton(row.member).buttonStyle(.borderless)
+                }
+                .width(min: 50, ideal: 90)
+            }
+            .managementCopy(rows, selection: $selection) { row in
+                "#\(row.id)\t\(row.member.name)\t\(row.lastConnected?.ISO8601Format() ?? "")"
+            }
+            .overlay {
+                if !busy, error == nil, results.isEmpty {
+                    Text(members.isEmpty ? "No members." : "No matching members.").foregroundStyle(.secondary)
+                }
+            }
+            if busy || nextOffset != nil {
+                Divider()
+                pagination.padding(8)
+            }
+        }
+    }
+    #else
+    private func memberList(_ results: [ServerMemberRecord], onlineIDs: Set<UInt64>) -> some View {
+        List {
+            Toggle("Offline or Not Visible", isOn: $hideVisibleOnline)
+            if let error { Text(verbatim: error).foregroundStyle(.red).textSelection(.enabled) }
+            if !busy, error == nil, results.isEmpty {
+                Text(members.isEmpty ? "No members." : "No matching members.").foregroundStyle(.secondary)
+            }
+            ForEach(results, id: \.databaseId) { member in
+                memberRow(member, online: onlineIDs.contains(member.databaseId))
+            }
+            pagination
+        }
+        .listStyle(.plain)
     }
 
     private func memberRow(_ member: ServerMemberRecord, online: Bool) -> some View {
@@ -107,14 +169,27 @@ struct ServerMembersView: View {
                     .font(.caption)
                     .foregroundStyle(.green)
             }
-            Button("Edit Member Permissions", systemImage: "pencil") {
-                guard isCurrent() else { return }
-                permissionTarget = .init(session: target.session, generation: target.generation,
-                                         subject: .client(databaseId: member.databaseId), name: member.name)
-            }
-            .labelStyle(.iconOnly)
-            .help(Text("Edit Member Permissions"))
+            editButton(member)
         }
+    }
+    #endif
+
+    @ViewBuilder private var pagination: some View {
+        if busy {
+            ProgressView().controlSize(.small)
+        } else if let offset = nextOffset {
+            Button("Load more members") { Task { await load(offset: offset) } }
+        }
+    }
+
+    private func editButton(_ member: ServerMemberRecord) -> some View {
+        Button("Edit Member Permissions", systemImage: "pencil") {
+            guard isCurrent() else { return }
+            permissionTarget = .init(session: target.session, generation: target.generation,
+                                     subject: .client(databaseId: member.databaseId), name: member.name)
+        }
+        .labelStyle(.iconOnly)
+        .help(Text("Edit Member Permissions"))
     }
 
     private func load(offset: UInt32) async {

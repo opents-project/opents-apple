@@ -42,12 +42,15 @@ struct VoiceDiagnosticsView: View {
                 }
                 .formStyle(.grouped)
                 .monospacedDigit()
+                #if os(macOS)
+                .textSelection(.enabled)
+                #endif
             }
             .navigationTitle("Voice diagnostics")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 520)
+        .frame(minWidth: 440, idealWidth: 540, minHeight: 340, idealHeight: 560)
         #endif
     }
 }
