@@ -278,7 +278,7 @@ final class VoiceAudio: ObservableObject {
         macMicrophoneInputMode = MicrophoneInputMode.saved
         devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
-        deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
+        deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices(restartEngine: $0) }
         #elseif os(iOS)
         observeSession()
         #endif
@@ -452,10 +452,13 @@ final class VoiceAudio: ObservableObject {
         if player == nil { publishDeviceState() }
     }
 
-    func refreshDevices() {
+    private func refreshDevices(restartEngine: Bool) {
         guard voice != nil, tabSelected || player != nil else { return }
-        if devices.updateInventory(MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil,
-                                   followsSystemInput: macMicrophoneInputMode == .systemProcessing) {
+        let routeChanged = devices.updateInventory(
+            MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil,
+            followsSystemInput: macMicrophoneInputMode == .systemProcessing
+        )
+        if routeChanged || restartEngine {
             configure(mic: microphone, play: requestedOutput)
         }
     }
@@ -483,6 +486,7 @@ final class VoiceAudio: ObservableObject {
         target.playbackMeter = playbackMeter
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        let pendingRestart = deviceMonitor?.changes.pendingRestart
         deviceMonitor = nil
 
         target.tabSelected = true
@@ -516,17 +520,18 @@ final class VoiceAudio: ObservableObject {
         publishDeviceState()
         target.publishDevices()
         target.observeMacAudio(engine)
+        if let pendingRestart { target.deviceMonitor?.changes.schedule(restartEngine: pendingRestart) }
     }
 
     private func observeMacAudio(_ engine: AVAudioEngine) {
         if deviceMonitor == nil {
-            deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices() }
+            deviceMonitor = MacDeviceMonitor { [weak self] in self?.refreshDevices(restartEngine: $0) }
         }
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) {
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) {
             [weak self, weak engine] _ in
             Task { @MainActor in
                 guard let self, let engine, self.engine === engine else { return }
-                self.configure(mic: self.microphone, play: self.output)
+                self.deviceMonitor?.changes.schedule(restartEngine: true)
             }
         }
     }
@@ -991,6 +996,7 @@ final class VoiceAudio: ObservableObject {
 
     private func stopEngine(preserveRecording: Bool = false) {
         #if os(macOS)
+        deviceMonitor?.changes.cancel()
         sharedPlaybackAvailable = false
         #endif
         suspendManualCapture()
@@ -1013,6 +1019,9 @@ final class VoiceAudio: ObservableObject {
         playbackMeter = PlaybackQueueMeter()
         engine?.stop()
         previous?.stop()
+        #if os(macOS)
+        if let engine, previous != nil { MacRouteChanges.retire(engine) }
+        #endif
         engine = nil
         playbackVolumeObservation = nil
         captureRoute?.replace(nil)

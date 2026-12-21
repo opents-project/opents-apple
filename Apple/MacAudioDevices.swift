@@ -219,6 +219,48 @@ enum MacAudioHardware {
     }
 }
 
+// Default input, default output and engine changes often arrive together.
+// Keep the engine restart request even if the last event is inventory-only.
+@MainActor
+final class MacRouteChanges {
+    private var pending: Task<Void, Never>?
+    private var restart = false
+    var pendingRestart: Bool? { pending == nil ? nil : restart }
+    private let change: @MainActor (Bool) -> Void
+
+    init(change: @escaping @MainActor (Bool) -> Void) {
+        self.change = change
+    }
+
+    func schedule(restartEngine: Bool = false) {
+        restart = restart || restartEngine
+        pending?.cancel()
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            let required = self.restart
+            self.pending = nil
+            self.restart = false
+            self.change(required)
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+        restart = false
+    }
+
+    // AVAudioIOUnit can still have queued property callbacks after stop().
+    // Keep only the stopped graph alive briefly, never its connection owner.
+    static func retire(_ engine: AVAudioEngine) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            withExtendedLifetime(engine) {}
+        }
+    }
+}
+
 /// Observe the device list as well as default changes while connected. The
 /// property callbacks carry no device snapshot; read it on the main actor.
 final class MacDeviceMonitor {
@@ -226,8 +268,15 @@ final class MacDeviceMonitor {
     private let callback: AudioObjectPropertyListenerBlock
     private var installed: [AudioObjectPropertyAddress] = []
 
-    init(change: @escaping @MainActor () -> Void) {
-        callback = { _, _ in Task { @MainActor in change() } }
+    let changes: MacRouteChanges
+
+    @MainActor
+    init(change: @escaping @MainActor (Bool) -> Void) {
+        let changes = MacRouteChanges(change: change)
+        self.changes = changes
+        callback = { [weak changes] _, _ in
+            Task { @MainActor in changes?.schedule() }
+        }
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
             var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
             if AudioObjectAddPropertyListenerBlock(system, &property, .main, callback) == noErr { installed.append(property) }

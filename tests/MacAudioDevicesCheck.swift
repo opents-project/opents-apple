@@ -1,9 +1,11 @@
 #if os(macOS)
 import Foundation
+import AVFAudio
 
 @main
 enum MacAudioDevicesCheck {
-    static func main() throws {
+    @MainActor
+    static func main() async throws {
         if CommandLine.arguments.count == 3 {
             let store = UserDefaults(suiteName: CommandLine.arguments[2])!
             var routes = MacDeviceSelection(store: store)
@@ -20,6 +22,28 @@ enum MacAudioDevicesCheck {
             }
             return
         }
+        var events: [Bool] = []
+        let changes = MacRouteChanges { events.append($0) }
+        for i in 0..<100 { changes.schedule(restartEngine: i == 10) }
+        precondition(changes.pendingRestart == true)
+        try await Task.sleep(for: .milliseconds(450))
+        precondition(events == [true] && changes.pendingRestart == nil)
+        changes.schedule(restartEngine: true)
+        changes.cancel()
+        changes.schedule()
+        try await Task.sleep(for: .milliseconds(450))
+        precondition(events == [true, false])
+        weak var retired: AVAudioEngine?
+        autoreleasepool {
+            let engine = AVAudioEngine()
+            retired = engine
+            MacRouteChanges.retire(engine)
+        }
+        precondition(retired != nil)
+        try await Task.sleep(for: .milliseconds(1300))
+        precondition(retired == nil)
+        print("Passed route coalescing, cancellation and stopped engine lifetime")
+
         let suite = "org.opents-project.tests.devices.\(UUID())"
         for mode in ["save", "restore"] {
             let child = Process()
