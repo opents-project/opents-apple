@@ -378,6 +378,21 @@ private struct ServerConnectionPresentation: ViewModifier {
     }
     #else
     private var sheetDraft: Binding<ServerTabs.Connection?> { $tabs.connection }
+    @State private var backgroundRetry: ServerTabs.Tab.ID?
+
+    private var retryID: ServerTabs.Tab.ID? {
+        tabs.selected.model.reconnecting ? tabs.selected.id : nil
+    }
+
+    private var reconnectingTab: Binding<ServerTabs.Tab?> {
+        Binding {
+            guard let retryID, retryID != backgroundRetry,
+                  tabs.connection == nil, tabs.connectionError == nil else { return nil }
+            return tabs.selected
+        } set: { _ in
+            // Only explicit actions can stop or hide a retry.
+        }
+    }
     #endif
 
     func body(content: Content) -> some View {
@@ -409,6 +424,15 @@ private struct ServerConnectionPresentation: ViewModifier {
             .sheet(item: sheetDraft, onDismiss: tabs.connectionSheetDismissed) { draft in
                 ServerConnectionSheet(draft: draft, tabs: tabs)
             }
+            #if os(macOS)
+            .onChange(of: retryID) { _, _ in backgroundRetry = nil }
+            .sheet(item: reconnectingTab) { tab in
+                ConnectionAttemptView(model: tab.model, tabs: tabs, continueInBackground: {
+                    backgroundRetry = tab.id
+                })
+                .interactiveDismissDisabled()
+            }
+            #endif
             .alert("Connection failed", isPresented: Binding(
                 get: { tabs.connectionError != nil }, set: { if !$0 { tabs.connectionError = nil } }
             )) {
@@ -895,6 +919,10 @@ struct ServerConnectionForm: View {
 struct ConnectionAttemptView: View {
     @ObservedObject var model: ServerModel
     let tabs: ServerTabs
+    var continueInBackground: (() -> Void)? = nil
+
+    private var failure: String? { continueInBackground == nil ? model.error : nil }
+
     var body: some View {
         #if os(macOS)
         panel.frame(width: 428).accessibilityIdentifier("connection-attempt-panel")
@@ -911,7 +939,7 @@ struct ConnectionAttemptView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 summary
-                if let failure = model.error { ConnectionFailureDetails(failure: failure) }
+                if let failure { ConnectionFailureDetails(failure: failure) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
@@ -934,7 +962,7 @@ struct ConnectionAttemptView: View {
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let failure = model.error {
+            if let failure {
                 let summary = ConnectionFailureSummary(failure, nickname: model.submittedNickname)
                 Text(summary.title).font(.headline).accessibilityAddTraits(.isHeader)
                 if let message = summary.message {
@@ -943,7 +971,7 @@ struct ConnectionAttemptView: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Connecting…").font(.headline)
+                    Text(continueInBackground == nil ? "Connecting…" : "Reconnecting…" as LocalizedStringKey).font(.headline)
                 }
             }
             Text(verbatim: model.address).foregroundStyle(.secondary).textSelection(.enabled)
@@ -951,11 +979,20 @@ struct ConnectionAttemptView: View {
     }
 
     private var cancelButton: some View {
-        Button("Cancel", role: .cancel, action: tabs.cancelConnection).keyboardShortcut(.cancelAction)
+        Button("Cancel", role: .cancel) {
+            if continueInBackground == nil {
+                tabs.cancelConnection()
+            } else if model.reconnecting && tabs.selected.model === model {
+                tabs.disconnect(model)
+            }
+        }
+        .keyboardShortcut(.cancelAction)
     }
 
     @ViewBuilder private var recoveryActions: some View {
-        if model.error != nil {
+        if let continueInBackground {
+            Button("Continue in Background", action: continueInBackground)
+        } else if failure != nil {
             Button("Edit connection", action: tabs.editConnectionAttempt)
             Button("Retry", action: tabs.retryConnection).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
