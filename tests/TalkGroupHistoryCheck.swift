@@ -111,6 +111,22 @@ struct TalkGroupHistoryCheck {
         cleared.unmuteAll()
         precondition(TalkGroupHistory(directory: directory, preferences: preferences).mutedLiveSenders.isEmpty)
         precondition(cleared.usedBytes == 0 && cleared.usedStorageBytes == 0 && !cleared.saveFailed)
+        // Start just below the quota and cross it on the second append. The
+        // synthetic old clip occupies only two actual bytes on disk.
+        var fixture = try PropertyListSerialization.propertyList(from: index, format: nil) as! [[String: Any]]
+        fixture[0]["pcmBytes"] = TalkGroupHistoryLimit.mb250.rawValue - 100
+        try PropertyListSerialization.data(fromPropertyList: fixture, format: .binary, options: 0).write(to: indexFile)
+        try Data([0, 0]).write(to: oldFile)
+        preferences.set(TalkGroupHistoryLimit.mb250.rawValue, forKey: key)
+        let bounded = TalkGroupHistory(directory: directory, preferences: preferences)
+        bounded.append([recent])
+        let firstSize = try indexSize()
+        precondition(bounded.usedStorageBytes == firstSize + 66)
+        bounded.append([next])
+        let secondSize = try indexSize()
+        precondition(bounded.entries.map(\.id) == [recent.id, next.id])
+        precondition(!FileManager.default.fileExists(atPath: oldFile.path))
+        precondition(bounded.usedStorageBytes == secondSize + 128)
         print("PASS: default and legacy limits, persisted unlimited retention, downgrade cleanup, live usage, independent history and audio controls")
     }
 }

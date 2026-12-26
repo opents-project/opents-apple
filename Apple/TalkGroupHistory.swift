@@ -128,6 +128,8 @@ final class TalkGroupHistory: ObservableObject {
     @Published private(set) var showsOwnTransmissions: Bool {
         didSet { filteredEntries = nil }
     }
+    // Established by the first successful cleanup, valid while this store owns Clips.
+    private var measuredAudioBytes: Int?
     private let directory: URL
     private let preferences: UserDefaults
     private var player: AVAudioPlayer?
@@ -293,7 +295,8 @@ final class TalkGroupHistory: ObservableObject {
                     }
                     updated.append(SavedTalkGroupEntry(clip))
                 }
-                try update(updated, limit: limit)
+                guard updated.count != entries.count else { return }
+                try update(updated, limit: limit, appendedFiles: files)
             } catch {
                 for file in files { try? manager.removeItem(at: file) }
                 throw error
@@ -306,7 +309,8 @@ final class TalkGroupHistory: ObservableObject {
         try manager.createDirectory(at: audioDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
-    private func update(_ updated: [SavedTalkGroupEntry], limit: TalkGroupHistoryLimit) throws {
+    private func update(_ updated: [SavedTalkGroupEntry], limit: TalkGroupHistoryLimit,
+                        appendedFiles: [URL]? = nil) throws {
         try prepareDirectory()
         let ordered = updated.sorted {
             if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
@@ -331,8 +335,21 @@ final class TalkGroupHistory: ObservableObject {
         let keepIDs = Set(kept.map(\.id))
         if let playing, !keepIDs.contains(playing) { stop() }
         do {
-            // Enumerate once for both retention cleanup and actual disk usage.
-            var bytes = fileSize(index)
+            // Appends can account for both new clips and quota evictions without
+            // enumerating the whole directory on every transmission.
+            if let appendedFiles, var bytes = measuredAudioBytes {
+                for file in appendedFiles { bytes += fileSize(file) }
+                for entry in ordered.prefix(ordered.count - kept.count) where entry.pcmBytes > 0 {
+                    let file = url(for: entry.id)
+                    guard manager.fileExists(atPath: file.path) else { continue }
+                    bytes -= fileSize(file)
+                    try manager.removeItem(at: file)
+                }
+                measuredAudioBytes = bytes
+                usedStorageBytes = kept.isEmpty ? 0 : bytes + fileSize(index)
+                return
+            }
+            var bytes = 0
             for file in try manager.contentsOfDirectory(at: audioDirectory, includingPropertiesForKeys: [.fileSizeKey])
                 where file.pathExtension == "pcm" {
                 if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !keepIDs.contains(id) {
@@ -341,8 +358,10 @@ final class TalkGroupHistory: ObservableObject {
                     bytes += fileSize(file)
                 }
             }
-            usedStorageBytes = kept.isEmpty ? 0 : bytes
+            measuredAudioBytes = bytes
+            usedStorageBytes = kept.isEmpty ? 0 : bytes + fileSize(index)
         } catch {
+            measuredAudioBytes = nil
             saveFailed = true
             refreshUsedStorage()
         }
