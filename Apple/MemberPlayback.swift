@@ -897,6 +897,7 @@ private struct MemberQualityButton: View {
                 if phase != .background && isEnabled { monitor.observe(quality, at: date) }
             }
             .accessibilityLabel(Text("Connection quality for \(member.name)"))
+            .help("Show connection trends and network diagnostics")
             .accessibilityValue(Text(verbatim: [ping(quality), lossSummary(quality), accessibilityRates(quality)].filter { !$0.isEmpty }.joined(separator: ", ")))
         }
         .popover(isPresented: $showingDetails, attachmentAnchor: .point(.trailing)) {

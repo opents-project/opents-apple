@@ -7328,6 +7328,23 @@
         }
       }
     },
+    "Show connection trends and network diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show connection trends and network diagnostics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看连接质量趋势与网络诊断信息"
+          }
+        }
+      }
+    },
     "Connection quality for %@": {
       "extractionState": "manual",
       "localizations": {
