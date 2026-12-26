@@ -242,8 +242,12 @@ struct PendingNickname {
     accepted: bool,
 }
 
+mod recovery;
+pub use recovery::ReconnectStatus;
+
 #[derive(uniffi::Object)]
 pub struct Session {
+    recovery: recovery::Recovery,
     state: Arc<Mutex<SnapshotUpdate>>,
     voice: Arc<Mutex<Arc<Voice>>>,
     inbox: Arc<Mutex<chat::Inbox>>,
@@ -332,6 +336,8 @@ impl Session {
         let (file_requests, file_rx) = mpsc::channel(4);
         let (joins, requests) = mpsc::channel(1);
         let (stop, closed) = oneshot::channel();
+        let (recovery, path) = recovery::Recovery::new();
+        let worker_recovery = recovery.clone();
         let stopped = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_stopped = stopped.clone();
         let group_power_hints = Arc::<Mutex<group_management::GroupPowerHints>>::default();
@@ -349,6 +355,8 @@ impl Session {
                         app_version,
                         login,
                         closed,
+                        &worker_recovery,
+                        path,
                         requests,
                         changes,
                         subscription_receiver,
@@ -368,6 +376,7 @@ impl Session {
                         &worker,
                     ))
                 });
+            worker_recovery.clear();
             if let Err(error) = result {
                 worker.lock().unwrap().publish(Snapshot {
                     error: Some(error),
@@ -396,6 +405,7 @@ impl Session {
             away_requests,
             nickname_requests,
             talk_power_requests,
+            recovery,
             stop: Mutex::new(Some(stop)),
             stopped,
         })
@@ -581,6 +591,14 @@ impl Session {
             .unwrap_or_else(|_| Some("Connection closed".into()))
     }
 
+    pub fn network_changed(&self, available: bool) {
+        self.recovery.changed(available);
+    }
+
+    pub fn reconnect_status(&self) -> Option<ReconnectStatus> {
+        self.recovery.status()
+    }
+
     pub fn disconnect(&self) {
         if let Some(sender) = self.stop.lock().unwrap().take() {
             let _ = sender.send(());
@@ -695,14 +713,6 @@ fn retryable(error: &tsclientlib::Error) -> bool {
     }
 }
 
-async fn wait_for_retry(closed: &mut oneshot::Receiver<()>, delay: Duration) -> bool {
-    tokio::select! {
-        biased;
-        _ = closed => false,
-        _ = tokio::time::sleep(delay) => true,
-    }
-}
-
 const HOST_MESSAGE_DISCONNECT: &str = "The server ended the connection with a host message.";
 
 fn host_message_disconnect(message: &str) -> String {
@@ -728,6 +738,8 @@ async fn run(
     app_version: Option<String>,
     login: LoginOptions,
     mut closed: oneshot::Receiver<()>,
+    recovery: &recovery::Recovery,
+    mut path: watch::Receiver<bool>,
     mut requests: mpsc::Receiver<JoinRequest>,
     mut changes: mpsc::Receiver<room_management::Request>,
     mut subscription_receiver: mpsc::Receiver<room_subscriptions::Request>,
@@ -849,6 +861,13 @@ async fn run(
         }
         let event = tokio::select! {
             _ = &mut closed => break,
+            // Keep healthy connections intact. Only restart a stale recovery handshake.
+            changed = path.changed() => {
+                if changed.is_err() { break; }
+                if ready || server_key.is_none() { continue; }
+                retry_delay = Duration::ZERO;
+                Some(Err(tsclientlib::Error::InitserverTimeout))
+            },
             _ = deadline.as_mut(), if !ready => {
                 if server_key.is_none() {
                     return Err("Server connection timed out".into());
@@ -1174,10 +1193,10 @@ async fn run(
                 next = next.channel_id(room).channel_password(resume_password.clone());
             }
             drop(con);
-            if !wait_for_retry(&mut closed, retry_delay).await {
+            if !recovery.wait(&mut closed, &mut path, retry_delay).await {
                 return Ok(());
             }
-            retry_delay = (retry_delay * 2).min(Duration::from_secs(15));
+            retry_delay = (retry_delay * 2).clamp(Duration::from_secs(2), Duration::from_secs(15));
             con = next.connect().map_err(connection_event_error)?;
             deadline.as_mut().reset(tokio::time::Instant::now() + CONNECTION_TIMEOUT);
             continue;
@@ -1230,6 +1249,7 @@ async fn run(
                     }
                 }
                 ready = true;
+                recovery.clear();
                 retry_delay = Duration::from_secs(2);
                 let server = &con.get_state().map_err(|e| e.to_string())?.server;
                 // The handshake key and virtual server ID are independent of its address and name.
@@ -1742,14 +1762,15 @@ mod reconnect_tests {
 
     #[tokio::test(start_paused = true)]
     async fn recovery_outlives_initial_timeout_and_can_be_cancelled() {
+        let (recovery, mut path) = recovery::Recovery::new();
         let (cancel, mut closed) = oneshot::channel();
         let start = tokio::time::Instant::now();
         for _ in 0..4 {
-            assert!(wait_for_retry(&mut closed, Duration::from_secs(15)).await);
+            assert!(recovery.wait(&mut closed, &mut path, Duration::from_secs(15)).await);
         }
         assert!(start.elapsed() > CONNECTION_TIMEOUT);
         cancel.send(()).unwrap();
-        assert!(!wait_for_retry(&mut closed, Duration::from_secs(15)).await);
+        assert!(!recovery.wait(&mut closed, &mut path, Duration::from_secs(15)).await);
         assert_eq!(start.elapsed(), Duration::from_secs(60));
     }
 
