@@ -65,7 +65,14 @@ enum BookmarkConnectionCheck {
             let summary = ConnectionFailureSummary(error, nickname: "Tester")
             precondition(summary.title == "Connection failed" && summary.message == nil)
         }
-        print("PASS: local connection denials distinguished from server permission and connection errors")
+        precondition(ConnectionFailureSummary("Failed to resolve address: DNS", nickname: "").title == "Couldn’t resolve server address")
+        precondition(ConnectionFailureSummary(address + "[Io(Os { kind: NetworkUnreachable })]", nickname: "").title == "Network unavailable")
+        precondition(ConnectionFailureSummary("Server refused connection: ConnectFailedBanned", nickname: "").title == "Banned from server")
+        let host = String(localized: "The server ended the connection with a host message.")
+        precondition(ConnectionFailureSummary(host + "\nServerInvalidPassword", nickname: "").title == "Connection closed")
+        let kicked = String(localized: "Kicked from server")
+        precondition(ConnectionFailureSummary(kicked + "\nConnection closed", nickname: "").title == "Kicked from server")
+        print("PASS: network, server denial, ban, kick and host disconnect are distinguished")
     }
 
     private enum WriteFailure: Error { case denied }

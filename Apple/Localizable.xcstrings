@@ -9373,6 +9373,66 @@
         }
       }
     },
+    "Couldn’t resolve server address": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法解析服务器地址"
+          }
+        }
+      }
+    },
+    "Check the server name and your network connection.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查服务器名称和网络连接。"
+          }
+        }
+      }
+    },
+    "Network unavailable": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络不可用"
+          }
+        }
+      }
+    },
+    "Check your network connection and try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查网络连接后重试。"
+          }
+        }
+      }
+    },
+    "Banned from server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已被服务器封禁"
+          }
+        }
+      }
+    },
+    "Contact the server administrator for access.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请联系服务器管理员申请访问权限。"
+          }
+        }
+      }
+    },
     "Reconnecting…": {
       "extractionState": "manual",
       "localizations": {

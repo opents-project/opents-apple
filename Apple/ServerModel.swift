@@ -331,9 +331,12 @@ final class ServerModel: ObservableObject {
                 if let failure = update.error {
                     ClientDiagnostics.shared.record(.connectionFailed, connection: diagnostic)
                     self?.diagnosticConnection = nil
-                    self?.disconnect(sound: change?.selfMovement == SoundEvent.kicked.rawValue ? .kicked : .lost)
+                    let kicked = change?.selfMovement == SoundEvent.kicked.rawValue
+                    self?.disconnect(sound: kicked ? .kicked : .lost)
                     let hostDisconnect = "The server ended the connection with a host message."
-                    if failure == hostDisconnect || failure.hasPrefix(hostDisconnect + "\n") {
+                    if kicked {
+                        self?.error = String(localized: "Kicked from server") + "\n" + failure
+                    } else if failure == hostDisconnect || failure.hasPrefix(hostDisconnect + "\n") {
                         self?.error = String(localized: "The server ended the connection with a host message.")
                             + failure.dropFirst(hostDisconnect.count)
                     } else {

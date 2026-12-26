@@ -26,7 +26,11 @@ final class ServerTabs: ObservableObject {
     @Published private(set) var selected: Tab
     @Published var connection: Connection?
     @Published private(set) var connectionAttempt: ServerModel?
-    @Published var connectionError: String?
+    struct ConnectionAlert {
+        let title: LocalizedStringKey
+        let details: String
+    }
+    @Published var connectionError: ConnectionAlert?
     @Published var invalidInvite = false
     @Published private(set) var manualAwayReason: String?
     let pokeInbox = PokeInbox()
@@ -188,7 +192,10 @@ final class ServerTabs: ObservableObject {
         guard connection == nil else { return }
         var draft = newConnection()
         do { try draft.load(bookmark) }
-        catch { connectionError = error.localizedDescription; return }
+        catch {
+            connectionError = ConnectionAlert(title: "Connection failed", details: error.localizedDescription)
+            return
+        }
         connection = draft
         connect(draft)
     }
@@ -343,10 +350,17 @@ final class ServerTabs: ObservableObject {
         let failures = tab.model.$error.compactMap { $0 }.sink { [weak self] error in
             Task { @MainActor in
                 guard let self, let failed = self.entries.first(where: { $0.id == id }),
-                      failed.model.error == error, !failed.model.active,
-                      self.entries.contains(where: { $0.id != id && $0.model.active }) else { return }
+                      failed.model.error == error, !failed.model.active else { return }
+                // The last failed selection shows its details inline on the home screen.
+                // A background failure must never take focus from another server or draft.
+                let selected = self.selected.id == id
+                guard !selected || self.hasActiveConnection else { return }
                 self.close(failed)
-                self.connectionError = error
+                if selected, self.connection == nil, self.connectionError == nil {
+                    let summary = ConnectionFailureSummary(error, nickname: failed.model.submittedNickname)
+                    self.connectionError = ConnectionAlert(title: summary.title,
+                                                           details: failed.model.address + "\n" + error)
+                }
             }
         }
         observers[id] = [updates, failures]
@@ -439,12 +453,12 @@ private struct ServerConnectionPresentation: ViewModifier {
                 retryPanel(tab).interactiveDismissDisabled()
             }
             #endif
-            .alert("Connection failed", isPresented: Binding(
+            .alert(tabs.connectionError?.title ?? "Connection failed", isPresented: Binding(
                 get: { tabs.connectionError != nil }, set: { if !$0 { tabs.connectionError = nil } }
             )) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(verbatim: tabs.connectionError ?? "")
+                Text(verbatim: tabs.connectionError?.details ?? "")
             }
     }
 }
@@ -1056,10 +1070,27 @@ struct ConnectionFailureSummary {
 
     init(_ failure: String, nickname: String) {
         let code = failure.lowercased().filter(\.isLetter)
-        if failure.hasPrefix("Failed to resolve address: Invalid IP") ||
+        let hostDisconnect = String(localized: "The server ended the connection with a host message.")
+        if failure.hasPrefix(String(localized: "Kicked from server") + "\n") {
+            title = "Kicked from server"
+            message = nil
+        } else if failure == hostDisconnect || failure.hasPrefix(hostDisconnect + "\n") {
+            title = "Connection closed"
+            message = "The server ended the connection with a host message."
+        } else if failure == String(localized: "Connection closed") {
+            title = "Connection closed"
+            message = nil
+        } else if failure.hasPrefix("Failed to resolve address: Invalid IP") ||
             failure.hasPrefix("Failed to resolve address: Failed to parse port:") {
             title = "Invalid server address"
             message = "Check the server address and port, then try again."
+        } else if failure.hasPrefix("Failed to resolve address:") {
+            title = "Couldn’t resolve server address"
+            message = "Check the server name and your network connection."
+        } else if failure.hasPrefix("Failed to connect to server at "),
+                  failure.contains("kind: NetworkUnreachable") || failure.contains("kind: NetworkDown") {
+            title = "Network unavailable"
+            message = "Check your network connection and try again."
         } else if failure.hasPrefix("Failed to connect to server at "),
                   failure.contains("Io(Os { code: 1, kind: PermissionDenied,") ||
                   failure.contains("Io(Os { code: 13, kind: PermissionDenied,") {
@@ -1068,6 +1099,9 @@ struct ConnectionFailureSummary {
         } else if failure == String(localized: "Server connection timed out") || failure.contains("Connect(TsProto(Timeout(") {
             title = "Connection timed out"
             message = "The server didn’t respond. Check the server address, port, and network, then try again."
+        } else if failure == "Server refused connection: ConnectFailedBanned" {
+            title = "Banned from server"
+            message = "Contact the server administrator for access."
         } else if code.contains("serverinvalidpassword") || code.contains("clientinvalidpassword") {
             title = "Incorrect server password"
             message = "Edit the connection and check the password under Connection options."
