@@ -244,7 +244,8 @@ private struct MemberRow: View {
     }
 
     private var nameAndStatus: some View {
-        let muted = !member.isSelf && voice?.speakerMix(databaseId: member.databaseId).muted == true
+        let mix = member.isSelf || member.databaseId == 0 ? nil : voice?.speakerMix(databaseId: member.databaseId)
+        let muted = mix?.muted == true
         let outputOff = member.isSelf ? !audio.outputEnabledForTab : member.outputMuted || !member.outputEnabled
         let microphoneOff = member.isSelf ? !audio.microphoneEnabledForTab : member.microphoneMuted || !member.microphoneEnabled
         let awayMessage = member.awayMessage
@@ -277,12 +278,27 @@ private struct MemberRow: View {
             .accessibilityLabel(Text(label ?? ""))
             .accessibilityHidden(label == nil)
         return HStack(spacing: RoomTreeRowLayout.iconSpacing) {
-            if let awayReason, !awayReason.isEmpty {
-                statusIcon
-                    .help(Text(verbatim: awayReason))
-                    .accessibilityValue(Text(verbatim: awayReason))
-            } else {
-                statusIcon
+            Group {
+                if let awayReason, !awayReason.isEmpty {
+                    statusIcon
+                        .help(Text(verbatim: awayReason))
+                        .accessibilityValue(Text(verbatim: awayReason))
+                } else {
+                    statusIcon
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !muted, contact != .blocked, let gain = mix?.gain, gain != 1 {
+                    let volume = Text("Member Volume") + Text(verbatim: " ") +
+                        Text(Double(gain), format: .percent.precision(.fractionLength(0)))
+                    Image(systemName: gain > 1 ? "plus.circle.fill" : "minus.circle.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                        .background(.background, in: Circle())
+                        .offset(x: 3, y: 3)
+                        .accessibilityLabel(volume)
+                        .help(volume)
+                }
             }
             Text(verbatim: member.name)
                 .lineLimit(1)
