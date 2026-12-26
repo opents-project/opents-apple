@@ -824,10 +824,24 @@ private struct MemberOnlineDuration: View {
 }
 
 struct MemberConnectionQuality: View {
+    let member: RoomMember
+    let voice: Voice?
+
+    var body: some View {
+        MemberQualityButton(member: member, voice: voice)
+            .id(voice.map(ObjectIdentifier.init))
+            .id(member.clientId)
+            .id(member.databaseId)
+            .id(member.uid)
+    }
+}
+
+private struct MemberQualityButton: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.isEnabled) private var isEnabled
     let member: RoomMember
     let voice: Voice?
+    @State private var monitor = QualityMonitor()
     @State private var showingDetails = false
 
     private func lossSummary(_ quality: ConnectionQuality?) -> String {
@@ -850,7 +864,7 @@ struct MemberConnectionQuality: View {
     }
 
     var body: some View {
-        TimelineView(DisplayRefreshSchedule(interval: 1, paused: !isEnabled || phase == .background || voice == nil)) { _ in
+        TimelineView(DisplayRefreshSchedule(interval: 1, paused: !isEnabled || phase == .background || voice == nil)) { tick in
             let quality = member.connectionQuality(using: voice)
             Button { showingDetails = true } label: {
                 #if os(macOS)
@@ -879,41 +893,28 @@ struct MemberConnectionQuality: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onChange(of: tick.date, initial: true) { _, date in
+                if phase != .background && isEnabled { monitor.observe(quality, at: date) }
+            }
             .accessibilityLabel(Text("Connection quality for \(member.name)"))
             .accessibilityValue(Text(verbatim: [ping(quality), lossSummary(quality), accessibilityRates(quality)].filter { !$0.isEmpty }.joined(separator: ", ")))
         }
         .popover(isPresented: $showingDetails, attachmentAnchor: .point(.trailing)) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Connection quality for \(member.name)").font(.headline)
-                MemberQualityFields(member: member, voice: voice)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Connection quality for \(member.name)").font(.headline)
+                    LabeledContent("Connection owner", value: member.isSelf ? String(localized: "This client") : member.name)
+                    Divider()
+                    QualityTrends(history: monitor.history)
+                    Divider()
+                    LabeledContent("Receive rate", value: monitor.quality?.incomingBytesPerSecond.map(ConnectionUnits.rate) ?? "—")
+                    LabeledContent("Send rate", value: monitor.quality?.outgoingBytesPerSecond.map(ConnectionUnits.rate) ?? "—")
+                }
+                .monospacedDigit()
+                .padding()
             }
-            .padding()
-            .frame(minWidth: 260, idealWidth: 300)
+            .frame(minWidth: 260, idealWidth: 326, idealHeight: 468)
             .presentationCompactAdaptation(.popover)
-        }
-    }
-}
-
-private struct MemberQualityFields: View {
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.isEnabled) private var isEnabled
-    let member: RoomMember
-    let voice: Voice?
-
-    private var owner: String { member.isSelf ? String(localized: "This client") : member.name }
-
-    var body: some View {
-        TimelineView(DisplayRefreshSchedule(interval: 1, paused: !isEnabled || phase == .background || voice == nil)) { _ in
-            let quality = member.connectionQuality(using: voice)
-            VStack(alignment: .leading, spacing: 8) {
-                LabeledContent("Connection owner", value: owner)
-                LabeledContent("Ping ± variation", value: ping(quality))
-                LabeledContent("Incoming packet loss", value: percent(quality?.incomingLoss) ?? "—")
-                LabeledContent("Outgoing packet loss", value: percent(quality?.outgoingLoss) ?? "—")
-                LabeledContent("Receive rate", value: quality?.incomingBytesPerSecond.map(ConnectionUnits.rate) ?? "—")
-                LabeledContent("Send rate", value: quality?.outgoingBytesPerSecond.map(ConnectionUnits.rate) ?? "—")
-            }
-            .monospacedDigit()
         }
     }
 }
