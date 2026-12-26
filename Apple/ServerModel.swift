@@ -134,7 +134,17 @@ final class ServerModel: ObservableObject {
     @Published private(set) var error: String?
     @Published var invitePrivilegeKeyResult: InvitePrivilegeKeyResult?
     @Published private(set) var active = false
-    @Published private(set) var reconnecting = false
+    @Published private(set) var reconnecting = false {
+        didSet {
+            if !reconnecting && retryInBackground { retryInBackground = false }
+        }
+    }
+    @Published private(set) var retryInBackground = false
+
+    func continueRetryInBackground() {
+        if reconnecting { retryInBackground = true }
+    }
+
     @Published private(set) var currentRoomID: UInt64?
     @Published private(set) var joining = false
     @Published var joinError: String?

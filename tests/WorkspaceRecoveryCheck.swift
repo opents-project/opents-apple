@@ -61,9 +61,14 @@ import Foundation
         precondition(model.reconnecting && model.currentRoom == room && model.server == live.server)
         precondition(model.identityUID == live.identityUid && model.chat[scope].draft == "Unsent draft")
         precondition(model.roomTreeServerKey == firstServer)
+        precondition(!model.retryInBackground)
+        model.continueRetryInBackground()
+        model.applySnapshot(lost, previous: lost)
+        precondition(model.retryInBackground)
         var restored = live
         restored.audioGeneration = lost.audioGeneration
         model.applySnapshot(restored, previous: lost)
+        precondition(!model.retryInBackground)
         precondition(!model.reconnecting && model.currentRoom == room && model.chat[scope].draft == "Unsent draft")
         precondition(model.roomTreeServerKey == firstServer)
         precondition(model.savedRoomExpansion(for: firstServer) == firstExpansion)

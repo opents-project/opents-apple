@@ -150,6 +150,12 @@ private struct TalkGroupPanelContent: View {
             stop()
             sourceFailure = nil
         }
+        .onChange(of: tabs.selected.model.reconnecting) { _, retrying in
+            if retrying {
+                stop()
+                sourceFailure = nil
+            }
+        }
         .onChange(of: source.microphone) { _, microphone in
             if !microphone { stop() }
             sourceFailure = nil
@@ -301,6 +307,7 @@ private struct TalkGroupPanelContent: View {
         TalkGroupPad(title: group.name, height: height, fullScreen: fullScreen, transmitting: held?.id == group.id && held?.transmitting == true,
                      continuous: held?.id == group.id && held?.continuous == true,
                      allowsContinuousTalk: group.allowsContinuousTalk,
+                     reconnecting: tabs.selected.model.reconnecting,
                      microphoneEnabled: source.microphone, outputEnabled: source.output,
                      hasTargets: group.destinations.contains(where: \.hasTargets),
                      occupiedByAnotherIntercomChannel: held.map { $0.id != group.id } ?? false,
@@ -335,7 +342,9 @@ private struct TalkGroupPanelContent: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("intercom.backToHistory")
                 .modifier(IntercomBackBadge(inbox: tabs.pokeInbox))
-                if let sourceFailure {
+                if tabs.selected.model.reconnecting {
+                    Label("Reconnecting…", systemImage: "arrow.clockwise")
+                } else if let sourceFailure {
                     Label(sourceFailure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 } else if !source.microphone {
@@ -388,7 +397,9 @@ private struct TalkGroupPanelContent: View {
                     .fixedSize()
                     .modifier(IntercomBackBadge(inbox: tabs.pokeInbox))
                 Spacer()
-                if let sourceFailure {
+                if tabs.selected.model.reconnecting {
+                    Label("Reconnecting…", systemImage: "arrow.clockwise")
+                } else if let sourceFailure {
                     Label(sourceFailure, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.orange)
@@ -488,7 +499,7 @@ private struct TalkGroupPanelContent: View {
     }
 
     private func begin(_ group: TalkGroup) -> UUID? {
-        guard held == nil, phase == .active else { return nil }
+        guard !tabs.selected.model.reconnecting, held == nil, phase == .active else { return nil }
         #if os(macOS)
         guard windowActivity == .key else { return nil }
         #endif
@@ -639,6 +650,7 @@ private struct TalkGroupPad: View {
     let transmitting: Bool
     let continuous: Bool
     let allowsContinuousTalk: Bool
+    let reconnecting: Bool
     let microphoneEnabled: Bool
     let outputEnabled: Bool
     let hasTargets: Bool
@@ -664,10 +676,11 @@ private struct TalkGroupPad: View {
         var press: TalkGroupPress?
     }
 
-    private var canTransmit: Bool { microphoneEnabled && outputEnabled && hasTargets && !occupiedByAnotherIntercomChannel }
+    private var canTransmit: Bool { !reconnecting && microphoneEnabled && outputEnabled && hasTargets && !occupiedByAnotherIntercomChannel }
     private var isTransmitting: Bool { canTransmit && transmitting }
 
     private var icon: String {
+        if reconnecting { return "arrow.clockwise" }
         if !microphoneEnabled { return "mic.slash" }
         if !outputEnabled { return "speaker.slash" }
         if continuous { return "stop.fill" }
@@ -675,6 +688,7 @@ private struct TalkGroupPad: View {
     }
 
     private var accessibilityStatus: LocalizedStringKey {
+        if reconnecting { return "Reconnecting…" }
         if !microphoneEnabled { return "Microphone Muted" }
         if !outputEnabled { return "Speaker Muted" }
         if !hasTargets { return "No Targets" }

@@ -286,7 +286,9 @@ struct VoiceControls: View {
     }
 
     @ViewBuilder private var availabilityStatus: some View {
-        if let message = audio.message {
+        if model.reconnecting {
+            EmptyView()
+        } else if let message = audio.message {
             Text(verbatim: message).font(.caption).lineLimit(1)
                 .foregroundStyle(audio.standardInput ? Color.secondary : Color.red)
         } else if let reason {
@@ -432,7 +434,11 @@ struct VoiceControls: View {
     }
 
     @ViewBuilder private var talk: some View {
-        if let requestTalkPower, model.currentRoom?.audioSupported == true,
+        if model.reconnecting {
+            talkLabel("Reconnecting…")
+                .foregroundStyle(.secondary)
+                .accessibilityHint("Reconnecting · talk unavailable")
+        } else if let requestTalkPower, model.currentRoom?.audioSupported == true,
            model.currentRoom?.localMemberHasTalkPower == false, !audio.continuousArmed {
             Button(action: requestTalkPower) {
                 talkLabel(requestPending ? "Cancel request" : "Request to speak", expanding: compact)

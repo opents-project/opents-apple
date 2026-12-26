@@ -378,35 +378,45 @@ private struct ServerConnectionPresentation: ViewModifier {
     }
     #else
     private var sheetDraft: Binding<ServerTabs.Connection?> { $tabs.connection }
-    @State private var backgroundRetry: ServerTabs.Tab.ID?
+    #endif
 
-    private var retryID: ServerTabs.Tab.ID? {
-        tabs.selected.model.reconnecting ? tabs.selected.id : nil
+    private var retryTab: ServerTabs.Tab? {
+        let model = tabs.selected.model
+        guard model.reconnecting, !model.retryInBackground,
+              tabs.connection == nil, tabs.connectionError == nil else { return nil }
+        return tabs.selected
     }
 
-    private var reconnectingTab: Binding<ServerTabs.Tab?> {
-        Binding {
-            guard let retryID, retryID != backgroundRetry,
-                  tabs.connection == nil, tabs.connectionError == nil else { return nil }
-            return tabs.selected
-        } set: { _ in
-            // Only explicit actions can stop or hide a retry.
+    #if os(iOS)
+    private var showsPanel: Bool { showsAttempt || retryTab != nil }
+
+    @ViewBuilder private var mobilePanel: some View {
+        if let attempt = tabs.connectionAttempt {
+            ConnectionAttemptView(model: attempt, tabs: tabs)
+        } else if let tab = retryTab {
+            retryPanel(tab)
         }
     }
     #endif
 
+    private func retryPanel(_ tab: ServerTabs.Tab) -> some View {
+        ConnectionAttemptView(model: tab.model, tabs: tabs, continueInBackground: {
+            tab.model.continueRetryInBackground()
+        })
+    }
+
     func body(content: Content) -> some View {
         content
             #if os(iOS)
-            .allowsHitTesting(!showsAttempt)
-            .accessibilityHidden(showsAttempt)
+            .allowsHitTesting(!showsPanel)
+            .accessibilityHidden(showsPanel)
             .overlay {
-                if let attempt = tabs.connectionAttempt {
+                if showsPanel {
                     ZStack {
                         Color.black.opacity(0.24)
                             .ignoresSafeArea()
                             .accessibilityHidden(true)
-                        ConnectionAttemptView(model: attempt, tabs: tabs)
+                        mobilePanel
                             .background(.background, in: RoundedRectangle(cornerRadius: 24))
                             .clipShape(RoundedRectangle(cornerRadius: 24))
                             .shadow(color: .black.opacity(0.20), radius: 18, y: 6)
@@ -425,12 +435,8 @@ private struct ServerConnectionPresentation: ViewModifier {
                 ServerConnectionSheet(draft: draft, tabs: tabs)
             }
             #if os(macOS)
-            .onChange(of: retryID) { _, _ in backgroundRetry = nil }
-            .sheet(item: reconnectingTab) { tab in
-                ConnectionAttemptView(model: tab.model, tabs: tabs, continueInBackground: {
-                    backgroundRetry = tab.id
-                })
-                .interactiveDismissDisabled()
+            .sheet(item: .constant(retryTab)) { tab in
+                retryPanel(tab).interactiveDismissDisabled()
             }
             #endif
             .alert("Connection failed", isPresented: Binding(
