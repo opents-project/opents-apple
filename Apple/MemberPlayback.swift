@@ -259,7 +259,11 @@ private struct MemberRow: View {
             label = "Away"
         } else if outputOff {
             icon = "speaker.slash.fill"
-            label = "Output off"
+            if member.isSelf {
+                label = microphoneOff ? "Microphone and output muted" : "Output off · voice paused"
+            } else {
+                label = "Output off"
+            }
         } else if microphoneOff {
             icon = "mic.slash.fill"
             label = "Microphone off"

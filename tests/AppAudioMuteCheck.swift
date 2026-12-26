@@ -9,6 +9,12 @@ struct AppAudioMuteCheck {
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
 
+        for microphone in [true, false] {
+            for output in [true, false] {
+                let state = AppAudioMuteState(microphone: microphone, output: output)
+                precondition(state.pausedByOutput == (output && !microphone))
+            }
+        }
         let shared = AppAudioMute(preferences: preferences)
         var selected: [AppAudioMuteState] = [shared.state]
         var background: [AppAudioMuteState] = [shared.state]

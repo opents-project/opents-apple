@@ -12478,6 +12478,17 @@
         }
       }
     },
+    "Microphone and output muted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风和播放均已静音"
+          }
+        }
+      }
+    },
     "Output off · voice paused": {
       "extractionState": "manual",
       "localizations": {

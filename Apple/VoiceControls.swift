@@ -78,6 +78,7 @@ private struct VoiceControlIcon: View {
     let title: Text
     let symbol: String
     var color: Color = .primary
+    var paused = false
 
     var body: some View {
         Image(systemName: symbol)
@@ -88,6 +89,17 @@ private struct VoiceControlIcon: View {
             .font(.system(size: 14, weight: .medium))
             .frame(width: 28, height: 30)
             #endif
+            .overlay {
+                if paused {
+                    Image(systemName: "pause.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.primary, Color.secondary.opacity(0.25))
+                        .font(.system(size: 11, weight: .bold))
+                        .background(.background, in: Circle())
+                        .offset(x: 7, y: 6)
+                        .accessibilityHidden(true)
+                }
+            }
             .foregroundStyle(color)
             .contentShape(Rectangle())
             .accessibilityLabel(title)
@@ -97,10 +109,12 @@ private struct VoiceControlIcon: View {
 struct AppAudioMuteActions: View {
     @ObservedObject var audio: VoiceAudio
     @ObservedObject private var mute = AppAudioMute.shared
+    @State private var explainsPause = false
 
     var body: some View {
         let microphone = mute.state.allowsMicrophone && MicrophoneCapture.isAuthorized
         let output = mute.state.allowsOutput
+        let paused = microphone && mute.state.pausedByOutput
         #if os(iOS)
         let micIcon = microphone ? "mic.fill" : "mic.slash.fill"
         let outputIcon = output ? "speaker.wave.2.fill" : "speaker.slash.fill"
@@ -108,26 +122,43 @@ struct AppAudioMuteActions: View {
         let micIcon = microphone ? "mic" : "mic.slash"
         let outputIcon = output ? "speaker.wave.2" : "speaker.slash"
         #endif
-        action(microphone ? "Mute OpenTS Microphone" : "Unmute OpenTS Microphone", icon: micIcon, enabled: microphone) {
+        action(microphone ? "Mute OpenTS Microphone" : "Unmute OpenTS Microphone", icon: micIcon,
+               enabled: microphone && !paused, paused: paused) {
+            #if os(iOS)
+            if paused {
+                explainsPause = true
+                return
+            }
+            #endif
             Task { await audio.setAppMicrophoneEnabled(!microphone) }
         }
+        #if os(iOS)
+        .confirmationDialog("Output off · voice paused", isPresented: $explainsPause, titleVisibility: .visible) {
+            Button("Mute OpenTS Microphone") {
+                Task { await audio.setAppMicrophoneEnabled(false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: paused) { if !paused { explainsPause = false } }
+        #endif
         action(output ? "Mute OpenTS Output" : "Unmute OpenTS Output", icon: outputIcon, enabled: output) {
             mute.setOutputMuted(output)
         }
     }
 
-    private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool,
+    private func action(_ title: LocalizedStringKey, icon: String, enabled: Bool, paused: Bool = false,
                         perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             VoiceControlIcon(title: Text(title), symbol: icon,
-                             color: enabled ? .accentColor : .secondary)
+                             color: enabled ? .accentColor : .secondary, paused: paused)
         }
         #if os(iOS)
         .buttonStyle(.plain)
         #else
         .buttonStyle(.borderless)
-        .help(Text(title))
+        .help(paused ? Text("Output off · voice paused") : Text(title))
         #endif
+        .accessibilityValue(paused ? Text("Output off · voice paused") : Text(verbatim: ""))
         .accessibilityHint("Applies to all OpenTS connections on this device")
     }
 }
@@ -178,6 +209,7 @@ struct VoiceControls: View {
         if !room.localMemberHasTalkPower { return "Talk power required" }
         if audio.voice == nil { return "Audio unavailable" }
         if audio.manuallyAway { return "Away Status: Cannot Talk" }
+        if !audio.microphone && !audio.output { return "Microphone and output muted" }
         if !audio.microphone { return short ? nil : "Microphone off" }
         if !audio.output { return short ? "Output off" : "Output off · voice paused" }
         return nil

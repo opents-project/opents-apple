@@ -7,6 +7,7 @@ struct AppAudioMuteState: Equatable {
 
     var allowsMicrophone: Bool { !microphone }
     var allowsOutput: Bool { !output }
+    var pausedByOutput: Bool { allowsMicrophone && output }
 }
 
 @MainActor

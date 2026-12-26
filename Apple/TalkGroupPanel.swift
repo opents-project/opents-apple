@@ -193,11 +193,11 @@ private struct TalkGroupPanelContent: View {
                 #endif
             Divider()
             if !groups.isEmpty && !source.microphone {
-                Label("Microphone Muted", systemImage: "mic.slash")
+                Label(source.output ? LocalizedStringKey("Microphone Muted") : "Microphone and output muted", systemImage: "mic.slash")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if !groups.isEmpty && !source.output {
-                Label("Speaker Muted", systemImage: "speaker.slash")
+                Label("Output off · voice paused", systemImage: "speaker.slash")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let sourceFailure {
@@ -348,9 +348,9 @@ private struct TalkGroupPanelContent: View {
                     Label(sourceFailure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 } else if !source.microphone {
-                    Label("Microphone Muted", systemImage: "mic.slash")
+                    Label(source.output ? LocalizedStringKey("Microphone Muted") : "Microphone and output muted", systemImage: "mic.slash")
                 } else if !source.output {
-                    Label("Speaker Muted", systemImage: "speaker.slash")
+                    Label("Output off · voice paused", systemImage: "speaker.slash")
                 } else {
                     roomStatus
                 }
@@ -689,8 +689,8 @@ private struct TalkGroupPad: View {
 
     private var accessibilityStatus: LocalizedStringKey {
         if reconnecting { return "Reconnecting…" }
-        if !microphoneEnabled { return "Microphone Muted" }
-        if !outputEnabled { return "Speaker Muted" }
+        if !microphoneEnabled { return outputEnabled ? "Microphone Muted" : "Microphone and output muted" }
+        if !outputEnabled { return "Output off · voice paused" }
         if !hasTargets { return "No Targets" }
         if occupiedByAnotherIntercomChannel { return "Another intercom channel is active" }
         if continuous { return "Continuous Intercom" }
