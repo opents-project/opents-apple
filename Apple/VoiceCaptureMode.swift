@@ -34,3 +34,32 @@ enum VoiceCaptureMode: String, CaseIterable {
         }
     }
 }
+
+/// Manual input belongs to one capture route. A late press while that route
+/// is unavailable must not be replayed when another session takes over.
+struct ManualTalkState {
+    enum Source { case button, shortcut, continuous }
+
+    private var button = false
+    private var shortcut = false
+    private(set) var continuous = false
+    var held: Bool { button || shortcut }
+
+    mutating func set(_ source: Source, _ pressed: Bool, enabled: Bool) {
+        let value = pressed && enabled
+        switch source {
+        case .button: button = value
+        case .shortcut: shortcut = value
+        case .continuous: continuous = value
+        }
+    }
+
+    mutating func releaseView() {
+        button = false
+        continuous = false
+    }
+
+    mutating func suspend() {
+        self = Self()
+    }
+}

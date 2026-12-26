@@ -16,7 +16,8 @@ final class VoiceAudio: ObservableObject {
     var voiceActivated: Bool { captureMode == .voiceActivation }
     static let thresholdRange = -70.0 ... -10.0
     @Published private(set) var threshold = -40.0
-    @Published private(set) var continuousArmed = false
+    @Published private var manualTalk = ManualTalkState()
+    var continuousArmed: Bool { manualTalk.continuous }
     @Published private(set) var calibrating = false
     @Published private(set) var calibrationFailed = false
     private var calibrationTask: Task<Void, Never>?
@@ -240,8 +241,6 @@ final class VoiceAudio: ObservableObject {
         resetTalkControls()
     }
 
-    private var buttonHeld = false
-    private var shortcutHeld = false
     var roomTalking: Bool { talking }
     private var transmissionRoom: UInt64?
 
@@ -351,7 +350,7 @@ final class VoiceAudio: ObservableObject {
         guard microphonePreview == nil, !audioInterrupted else { return false }
         #endif
         return tabSelected && microphone && output && installedTap && captureRoute != nil
-            && !buttonHeld && !shortcutHeld && !calibrating
+            && !manualTalk.held && !calibrating
     }
 
     private let intercomSounds = RoomSounds()
@@ -554,7 +553,7 @@ final class VoiceAudio: ObservableObject {
     }
 
     func setShortcutHeld(_ held: Bool) {
-        shortcutHeld = held && activeTalkGroup == nil
+        manualTalk.set(.shortcut, held, enabled: canPress)
         updateTransmission()
     }
 
@@ -577,31 +576,28 @@ final class VoiceAudio: ObservableObject {
         updateTransmission()
     }
 
+    private var canPress: Bool { canTransmit && captureMode == .pushToTalk && activeTalkGroup == nil }
+
     func press(_ held: Bool) {
-        guard (tabSelected && !intercomOnly) || !held else { return }
-        guard activeTalkGroup == nil || !held else { return }
-        buttonHeld = held
+        manualTalk.set(.button, held, enabled: canPress)
         updateTransmission()
     }
 
     func setContinuousTransmission(_ armed: Bool) {
-        continuousArmed = armed && captureMode == .continuous && canTransmit
+        manualTalk.set(.continuous, armed, enabled: captureMode == .continuous && canTransmit)
         updateTransmission()
     }
 
     private func suspendManualCapture() {
         endTalkGroup(resume: false)
         gate.configure(held: false, threshold: nil)
-        buttonHeld = false
-        shortcutHeld = false
-        continuousArmed = false
+        manualTalk.suspend()
         cancelCalibration(resume: false)
         talking = false
     }
 
     func releaseViewCapture() {
-        buttonHeld = false
-        continuousArmed = false
+        manualTalk.releaseView()
         cancelCalibration(resume: false)
         updateTransmission()
     }
@@ -758,7 +754,7 @@ final class VoiceAudio: ObservableObject {
             gate.configure(held: false, threshold: nil)
             return
         }
-        let manuallyHeld = captureMode == .pushToTalk && (buttonHeld || shortcutHeld)
+        let manuallyHeld = captureMode == .pushToTalk && manualTalk.held
         talking = canTransmit && (manuallyHeld || continuousArmed)
         let listening = canTransmit && voiceActivated && !calibrating
         gate.configure(held: talking, threshold: listening ? threshold : nil)
@@ -787,7 +783,7 @@ final class VoiceAudio: ObservableObject {
         lastEngineRecovery = nil
         configure(mic: microphone, play: requestedOutput, inputForPreview: keepsPreview, preserveRecording: true)
         if keepsPreview {
-            if installedTap { continuousArmed = wasTransmittingContinuously }
+            if installedTap { manualTalk.set(.continuous, wasTransmittingContinuously, enabled: true) }
             else { interruptMicrophonePreview() }
         } else if wasTransmittingContinuously {
             setContinuousTransmission(true)
@@ -830,7 +826,7 @@ final class VoiceAudio: ObservableObject {
             }
         } else {
             publishDeviceState()
-            continuousArmed = wasTransmittingContinuously
+            manualTalk.set(.continuous, wasTransmittingContinuously, enabled: true)
         }
         return AVAudioSession.sharedInstance().currentRoute.inputs.first?.localizedPortName
     }

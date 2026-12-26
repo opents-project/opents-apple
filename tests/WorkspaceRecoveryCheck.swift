@@ -2,7 +2,27 @@ import Foundation
 
 /// Exercises the same published state the three server workspaces observe.
 @main struct WorkspaceRecoveryCheck {
+    static func checkManualTalk() {
+        var talk = ManualTalkState()
+        for source in [ManualTalkState.Source.button, .shortcut, .continuous] {
+            talk.set(source, true, enabled: true)
+            precondition(source == .continuous ? talk.continuous : talk.held)
+            talk.suspend()
+            precondition(!talk.held && !talk.continuous)
+            talk.set(source, true, enabled: false) // queued press during reconnect
+            precondition(!talk.held && !talk.continuous)
+            talk.set(source, false, enabled: true) // old gesture ends on new route
+            precondition(!talk.held && !talk.continuous)
+        }
+        talk.set(.shortcut, true, enabled: true)
+        talk.releaseView()
+        precondition(talk.held)
+        talk.suspend()
+        precondition(!talk.held)
+    }
+
     @MainActor static func main() {
+        checkManualTalk()
         guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
               URL.applicationSupportDirectory.resolvingSymlinksInPath().path.hasPrefix(
                   URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/") else {
@@ -62,6 +82,12 @@ import Foundation
         precondition(model.identityUID == live.identityUid && model.chat[scope].draft == "Unsent draft")
         precondition(model.roomTreeServerKey == firstServer)
         precondition(!model.retryInBackground)
+        model.audio.press(true)
+        #if os(macOS)
+        model.audio.setShortcutHeld(true)
+        #endif
+        model.audio.setContinuousTransmission(true)
+        precondition(!model.audio.roomTalking && !model.audio.continuousArmed)
         model.continueRetryInBackground()
         model.applySnapshot(lost, previous: lost)
         precondition(model.retryInBackground)
@@ -69,6 +95,7 @@ import Foundation
         restored.audioGeneration = lost.audioGeneration
         model.applySnapshot(restored, previous: lost)
         precondition(!model.retryInBackground)
+        precondition(!model.audio.roomTalking && !model.audio.continuousArmed)
         precondition(!model.reconnecting && model.currentRoom == room && model.chat[scope].draft == "Unsent draft")
         precondition(model.roomTreeServerKey == firstServer)
         precondition(model.savedRoomExpansion(for: firstServer) == firstExpansion)
