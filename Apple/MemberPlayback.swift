@@ -441,11 +441,15 @@ struct MemberVolumeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Member Volume")
-                Spacer()
-                Text(Double(mix.gain), format: .percent.precision(.fractionLength(0)))
-                    .foregroundStyle(.secondary).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    volumeLabel
+                    resetVolume
+                }
+                VStack(alignment: .leading) {
+                    volumeLabel
+                    resetVolume
+                }
             }
             #if os(iOS)
             ViewThatFits(in: .horizontal) {
@@ -475,6 +479,36 @@ struct MemberVolumeRow: View {
         .onChange(of: editingDetails, initial: true) {
             mix = voice.speakerMix(databaseId: member.databaseId)
         }
+    }
+
+    private var volumeLabel: some View {
+        HStack {
+            Text("Member Volume")
+            Spacer()
+            Text(Double(mix.gain), format: .percent.precision(.fractionLength(0)))
+                .foregroundStyle(.secondary).monospacedDigit()
+        }
+    }
+
+    private var resetVolume: some View {
+        let target = Text(1.0, format: .percent)
+        let label = Text("Member Volume") + Text(verbatim: " ") + target
+        return Button {
+            binding(\.gain).wrappedValue = 1
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.counterclockwise")
+                target
+            }
+            #if os(iOS)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .help(label)
+        .disabled(mix.gain == 1)
     }
 
     private var muteButton: some View {
