@@ -483,10 +483,47 @@ struct Priority {
     active_at: Option<Instant>,
 }
 
-fn decode_mono_i16(pcm: &[u8]) -> Vec<f32> {
-    pcm.chunks_exact(2)
-        .map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0)
-        .collect()
+// Keep the caller's buffer through the bounded queue. Stale or rejected frames
+// never need conversion, and the encoder only borrows one frame of scratch.
+enum CapturePcm {
+    MonoI16(Vec<u8>),
+    Float(Vec<f32>),
+}
+
+impl CapturePcm {
+    fn valid_frame(&self) -> bool {
+        match self {
+            Self::MonoI16(bytes) => bytes.len() == FRAME * 2,
+            Self::Float(samples) => samples.len() == FRAME || samples.len() == FRAME * 2,
+        }
+    }
+
+    fn for_encoder<'a>(&'a self, codec: CodecType, scratch: &'a mut [f32; FRAME * 2]) -> &'a [f32] {
+        let stereo = codec == CodecType::OpusMusic;
+        match self {
+            Self::MonoI16(bytes) => {
+                let channels = if stereo { 2 } else { 1 };
+                let out = &mut scratch[..FRAME * channels];
+                for (target, pair) in out.chunks_exact_mut(channels).zip(bytes.chunks_exact(2)) {
+                    target.fill(f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0);
+                }
+                out
+            }
+            Self::Float(samples) if stereo && samples.len() == FRAME => {
+                for (pair, &sample) in scratch.chunks_exact_mut(2).zip(samples) {
+                    pair.fill(sample);
+                }
+                scratch
+            }
+            Self::Float(samples) if !stereo && samples.len() == FRAME * 2 => {
+                for (sample, pair) in scratch.iter_mut().zip(samples.chunks_exact(2)) {
+                    *sample = 0.5 * (pair[0] + pair[1]);
+                }
+                &scratch[..FRAME]
+            }
+            Self::Float(samples) => samples,
+        }
+    }
 }
 
 struct MixBuffers {
@@ -674,7 +711,7 @@ pub(crate) struct AudioIo {
 pub(crate) struct CapturedFrame {
     epoch: u64,
     group_segment: u64,
-    samples: Vec<f32>,
+    samples: CapturePcm,
 }
 
 #[derive(Default)]
@@ -837,16 +874,9 @@ impl AudioIo {
             return Ok(None);
         };
         drop(capture);
-        let samples = match (codec, frame.samples.len()) {
-            (CodecType::OpusVoice, n) if n == FRAME * 2 => frame
-                .samples
-                .chunks_exact(2)
-                .map(|lr| 0.5 * (lr[0] + lr[1]))
-                .collect(),
-            (CodecType::OpusMusic, FRAME) => frame.samples.iter().flat_map(|s| [*s, *s]).collect(),
-            _ => frame.samples,
-        };
-        let packet = encode_packet(encoder, &samples, codec, &destination)?;
+        let mut scratch = [0.0; FRAME * 2];
+        let samples = frame.samples.for_encoder(codec, &mut scratch);
+        let packet = encode_packet(encoder, samples, codec, &destination)?;
         Ok(Some(encode_result(codec, packet, destination)))
     }
 }
@@ -1210,31 +1240,29 @@ impl Voice {
 
     /// One mono i16 LE frame.
     pub fn submit_pcm_i16(&self, epoch: u64, pcm: Vec<u8>) {
-        if pcm.len() == FRAME * 2 {
-            self.submit_pcm(epoch, decode_mono_i16(&pcm));
-        }
+        self.enqueue_pcm(epoch, 0, CapturePcm::MonoI16(pcm));
     }
 
     pub fn submit_group_pcm_i16(&self, token: u64, segment: u64, pcm: Vec<u8>) {
-        if pcm.len() == FRAME * 2 {
-            self.submit_group_pcm(token, segment, decode_mono_i16(&pcm));
+        if segment != 0 {
+            self.enqueue_pcm(token, segment, CapturePcm::MonoI16(pcm));
         }
     }
 
     pub fn submit_pcm(&self, epoch: u64, samples: Vec<f32>) {
-        self.enqueue_pcm(epoch, 0, samples);
+        self.enqueue_pcm(epoch, 0, CapturePcm::Float(samples));
     }
 
     pub fn submit_group_pcm(&self, token: u64, segment: u64, samples: Vec<f32>) {
         if segment != 0 {
-            self.enqueue_pcm(token, segment, samples);
+            self.enqueue_pcm(token, segment, CapturePcm::Float(samples));
         }
     }
 }
 
 impl Voice {
-    fn enqueue_pcm(&self, epoch: u64, group_segment: u64, samples: Vec<f32>) {
-        if epoch == 0 || (samples.len() != FRAME && samples.len() != 2 * FRAME) {
+    fn enqueue_pcm(&self, epoch: u64, group_segment: u64, samples: CapturePcm) {
+        if epoch == 0 || !samples.valid_frame() {
             return;
         }
         let capture = self.capture_state.lock().unwrap();
@@ -1584,6 +1612,30 @@ mod tests {
     }
 
     #[test]
+    fn capture_conversion_borrows_input_or_scratch_and_preserves_channel_layout() {
+        let raw = CapturePcm::MonoI16([0, 128, 255, 127].repeat(FRAME / 2));
+        let mono = CapturePcm::Float([-1.0, 32767.0 / 32768.0].repeat(FRAME / 2));
+        let stereo = CapturePcm::Float([0.25, -0.75].repeat(FRAME));
+        let mut scratch = [f32::NAN; FRAME * 2];
+        let ptr = scratch.as_ptr();
+        for codec in [CodecType::OpusVoice, CodecType::OpusMusic] {
+            let expected = if codec == CodecType::OpusVoice {
+                [-1.0, 32767.0 / 32768.0].repeat(FRAME / 2)
+            } else {
+                [-1.0, -1.0, 32767.0 / 32768.0, 32767.0 / 32768.0].repeat(FRAME / 2)
+            };
+            assert_eq!(raw.for_encoder(codec, &mut scratch).as_ptr(), ptr);
+            assert_eq!(raw.for_encoder(codec, &mut scratch), expected);
+            assert_eq!(mono.for_encoder(codec, &mut scratch), expected);
+        }
+        assert_eq!(stereo.for_encoder(CodecType::OpusVoice, &mut scratch), &[-0.25; FRAME]);
+        for (input, codec) in [(mono, CodecType::OpusVoice), (stereo, CodecType::OpusMusic)] {
+            let CapturePcm::Float(original) = &input else { unreachable!() };
+            assert_eq!(input.for_encoder(codec, &mut scratch).as_ptr(), original.as_ptr());
+        }
+    }
+
+    #[test]
     fn byte_capture_validates_size_epoch_and_whisper_segment() {
         let mut io = Voice::pair();
         io.set_room(Some((1, CodecType::OpusVoice))).unwrap();
@@ -1594,8 +1646,8 @@ mod tests {
         io.voice.submit_pcm_i16(epoch, vec![0; FRAME * 4]);
         io.voice.submit_pcm_i16(epoch, pcm.clone());
         let frame = io.capture.try_recv().unwrap();
-        assert_eq!(frame.samples.len(), FRAME);
-        assert_eq!(frame.samples[..2], [-1.0, 32767.0 / 32768.0]);
+        let CapturePcm::MonoI16(bytes) = frame.samples else { panic!("converted before encoding") };
+        assert_eq!(bytes, pcm);
         let token = io.voice.begin_group_whisper(WhisperTargets {
             rooms: vec![8],
             client_uids: vec![],
@@ -1605,7 +1657,7 @@ mod tests {
         io.voice.submit_group_pcm_i16(token, 9, pcm);
         let whisper = io.capture.try_recv().unwrap();
         assert_eq!(whisper.group_segment, 9);
-        assert_eq!(whisper.samples, frame.samples);
+        assert!(matches!(whisper.samples, CapturePcm::MonoI16(data) if data == bytes));
         assert!(io.capture.try_recv().is_err());
     }
 
