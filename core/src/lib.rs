@@ -1518,18 +1518,27 @@ async fn run(
         }
         io.voice.sync_priority_speakers(book, current_room);
         let mut members = std::collections::HashMap::<_, Vec<RoomMember>>::new();
+        let mut peer_ids = Vec::new();
         for client in book.clients.values() {
+            if Some(client.channel) == current_room {
+                if client.id != book.own_client {
+                    peer_ids.push(client.id.0);
+                }
+            } else if !book.channels.get(&client.channel).is_some_and(|room| room.subscribed) {
+                // The room snapshot omits these details. Avoid copying names, groups and icons.
+                continue;
+            }
             let mut server_groups: Vec<_> = client
                 .server_groups
                 .iter()
-                .map(|id| ListedGroup {
-                    kind: GroupKind::Server,
-                    id: id.0,
-                    icon_id: book.server_groups.get(id).map_or(0, |group| group.icon.0),
-                    name: book.server_groups.get(id).map_or_else(
-                        || format!("#{}", id.0),
-                        |group| group.name.clone(),
-                    ),
+                .map(|id| {
+                    let group = book.server_groups.get(id);
+                    ListedGroup {
+                        kind: GroupKind::Server,
+                        id: id.0,
+                        icon_id: group.map_or(0, |group| group.icon.0),
+                        name: group.map_or_else(|| format!("#{}", id.0), |group| group.name.clone()),
+                    }
                 })
                 .collect();
             server_groups.sort_unstable_by_key(|group| group.id);
@@ -1627,14 +1636,6 @@ async fn run(
             })
             .collect();
         let self_client = book.clients.get(&book.own_client);
-        let mut peer_ids: Vec<_> = book
-            .clients
-            .values()
-            .filter(|client| {
-                client.id != book.own_client && Some(client.channel) == current_room
-            })
-            .map(|client| client.id.0)
-            .collect();
         peer_ids.sort_unstable();
         let mut room_groups = group_management::listed_groups(book, GroupKind::Room, true);
         // The pinned bookkeeping library keeps old list entries until reconnect.
