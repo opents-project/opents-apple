@@ -30,8 +30,8 @@ struct ChatAccount: Hashable {
     }
 }
 
-struct ChatState: Codable {
-    struct Entry: Codable, Identifiable {
+struct ChatState: Codable, Equatable {
+    struct Entry: Codable, Identifiable, Equatable {
         let id: UUID
         let sender: String
         let text: String
@@ -47,7 +47,7 @@ struct ChatState: Codable {
         }
     }
 
-    struct Thread: Codable {
+    struct Thread: Codable, Equatable {
         var name: String?
         var lines: [Entry] = []
         var draft: String?
@@ -163,9 +163,10 @@ final class ChatHistoryStore {
         edit(&state)
         do {
             // Preserve an existing file if it could not be read.
-            _ = try persisted.get()
-            let data = try JSONEncoder().encode(state)
-            try write(data, to: file(for: account))
+            if try persisted.get() != state {
+                let data = try JSONEncoder().encode(state)
+                try write(data, to: file(for: account))
+            }
             pendingWrites[account] = nil
         } catch {
             pendingWrites[account] = state

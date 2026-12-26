@@ -16,7 +16,14 @@ import Foundation
         let store = ChatHistoryStore(directory: directory)
         switch arguments[1] {
         case "write": write(store)
-        case "read": try read(store)
+        case "read":
+            try read(store)
+            let file = directory.appending(path: account.fileName)
+            let stamp = Date(timeIntervalSince1970: 1)
+            try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: file.path)
+            store.update(account) { $0.markRead(peer) }
+            let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            precondition(modified == stamp, "Marking an already read thread rewrote the account")
         default: preconditionFailure("Expected write or read")
         }
     }
