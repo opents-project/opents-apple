@@ -10,7 +10,7 @@ if [[ ! -f "$library/OpenTS.debug.dylib" ]]; then
 fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/opents-ui.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
-for name in RoomSearch MemberPlaybackVolume TalkGroupHistory IntercomNotification TalkGroups ChatState WorkspaceRecovery ConnectionPresence PermissionsState ServerLog BookmarkConnection PokeInbox ServerInvite RoomCapture TalkShortcut MacBackgroundPlayback SoundPack; do
+for name in RoomSearch QualityHistory MemberPlaybackVolume TalkGroupHistory IntercomNotification TalkGroups ChatState WorkspaceRecovery ConnectionPresence PermissionsState ServerLog BookmarkConnection PokeInbox ServerInvite RoomCapture TalkShortcut MacBackgroundPlayback SoundPack; do
     source="tests/${name}Check.swift"
     echo "Checking $name"
     # Most checks also run standalone with a subset of the application sources.
