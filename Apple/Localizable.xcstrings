@@ -9231,6 +9231,46 @@
         }
       }
     },
+    "Waiting for network": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待网络恢复"
+          }
+        }
+      }
+    },
+    "Next attempt in %lld s": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 秒后再次尝试"
+          }
+        }
+      }
+    },
+    "Trying to connect…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在尝试连接…"
+          }
+        }
+      }
+    },
+    "Time disconnected: %lld s": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已断开 %lld 秒"
+          }
+        }
+      }
+    },
     "Reconnecting…": {
       "extractionState": "manual",
       "localizations": {

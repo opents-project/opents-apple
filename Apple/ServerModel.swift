@@ -1,5 +1,6 @@
 import Combine
 import CryptoKit
+import Network
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -198,6 +199,8 @@ final class ServerModel: ObservableObject {
     var fileSession: Session? { session }
     var terminationSession: Session? { session }
     private var session: Session?
+    private var networkMonitor: NWPathMonitor?
+    var reconnectStatus: ReconnectStatus? { reconnecting ? session?.reconnectStatus() : nil }
     private var observer: Task<Void, Never>?
     private var pendingInvitePrivilegeKey: String?
 
@@ -309,6 +312,14 @@ final class ServerModel: ObservableObject {
         )
         connection.audio().setFilteredTalkSenders(uids: Array(talkHistory.mutedLiveSenders.keys))
         session = connection
+        // Deliver every path change, including a direct Wi-Fi to cellular handoff.
+        // A path that requires a connection can be activated by the retry itself.
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak connection] path in
+            connection?.networkChanged(available: path.status != .unsatisfied)
+        }
+        networkMonitor = monitor
+        monitor.start(queue: DispatchQueue(label: "org.opents.connection.path"))
         active = true
         observer = Task { [weak self] in
             var revision: UInt64?
@@ -884,6 +895,8 @@ final class ServerModel: ObservableObject {
         currentRoomID = nil
         observer?.cancel()
         observer = nil
+        networkMonitor?.cancel()
+        networkMonitor = nil
         session?.disconnect()
         session = nil
         active = false

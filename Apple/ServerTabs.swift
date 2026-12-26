@@ -981,6 +981,26 @@ struct ConnectionAttemptView: View {
                 }
             }
             Text(verbatim: model.address).foregroundStyle(.secondary).textSelection(.enabled)
+            if continueInBackground != nil {
+                // Read only while visible. Updating ServerModel every second would
+                // invalidate all server tabs, including background room trees.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    if let status = model.reconnectStatus {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if status.offline {
+                                Label("Waiting for network", systemImage: "wifi.slash")
+                            } else if status.retryInSeconds > 0 {
+                                Text("Next attempt in \(Int(status.retryInSeconds)) s")
+                            } else {
+                                Text("Trying to connect…")
+                            }
+                            Text("Time disconnected: \(Int(clamping: status.elapsedSeconds)) s")
+                                .foregroundStyle(.secondary)
+                        }
+                        .monospacedDigit()
+                    }
+                }
+            }
         }
     }
 
