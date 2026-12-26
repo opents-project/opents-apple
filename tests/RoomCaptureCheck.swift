@@ -57,6 +57,17 @@ struct RoomCaptureCheck {
         gate.configure(held: false, threshold: -20)
         precondition(feed(960, left: 0, right: 0, epoch: 9).isEmpty)
         precondition(feed(960, left: 1, right: 1, epoch: 9).count == 1)
+        // During an engine rebuild the new tap can start before the capture
+        // fence lifts. Neither the old hold nor a partial packet may resume.
+        gate.configure(held: true, threshold: nil)
+        precondition(feed(480, left: 1, right: 1, epoch: 9).isEmpty)
+        gate.configure(held: false, threshold: nil)
+        precondition(feed(960, left: 1, right: 1, epoch: 0).isEmpty)
+        precondition(feed(960, left: 1, right: 1, epoch: 11).isEmpty)
+        gate.configure(held: true, threshold: nil)
+        precondition(feed(480, left: 0.25, right: 0.25, epoch: 11).isEmpty)
+        let resumed = feed(480, left: 0.25, right: 0.25, epoch: 11)
+        precondition(resumed.count == 1 && resumed[0].allSatisfy { $0 == 0.25 })
         print("Stereo capture, partial frames, voice activation and intercom-only transitions passed")
     }
 }

@@ -274,6 +274,7 @@ final class VoiceAudio: ObservableObject {
 
     private func activateConnectionAudio() {
         #if os(macOS)
+        macRecovery = MacEngineRecovery()
         macMicrophoneInputMode = MicrophoneInputMode.saved
         devices = MacDeviceSelection(serverKey: serverKey)
         devices.inventory = MacAudioHardware.inventory()
@@ -314,12 +315,14 @@ final class VoiceAudio: ObservableObject {
         guard mode != macMicrophoneInputMode else { return }
         UserDefaults.standard.set(mode.rawValue, forKey: MicrophoneInputMode.key)
         macMicrophoneInputMode = mode
+        macRecovery = MacEngineRecovery()
         // Respect microphone mute; rebuild a live engine without enabling a muted mic.
         if tabSelected, voice != nil { configure(mic: requestedMicrophone, play: requestedOutput) }
     }
 
     @Published private(set) var devices = MacDeviceSelection()
     private var deviceMonitor: MacDeviceMonitor?
+    private var macRecovery = MacEngineRecovery()
     #endif
     private var captureRoute: VoiceCaptureRoute?
     @Published private(set) var activeTalkGroup: UUID?
@@ -416,6 +419,7 @@ final class VoiceAudio: ObservableObject {
         let previous = devices.preferred[side]
         devices.choose(side, uid: uid)
         if previous != devices.preferred[side], voice != nil, side == .output || requestedMicrophone {
+            macRecovery = MacEngineRecovery()
             configure(mic: requestedMicrophone, play: requestedOutput)
         }
     }
@@ -454,11 +458,32 @@ final class VoiceAudio: ObservableObject {
     private func refreshDevices(restartEngine: Bool) {
         guard voice != nil, tabSelected || player != nil else { return }
         let routeChanged = devices.updateInventory(
-            MacAudioHardware.inventory(), microphone: installedTap, outputActive: player != nil,
+            MacAudioHardware.inventory(), microphone: installedTap || (tabSelected && requestedMicrophone), outputActive: player != nil,
             followsSystemInput: macMicrophoneInputMode == .systemProcessing
         )
-        if routeChanged || restartEngine {
-            configure(mic: microphone, play: requestedOutput)
+        let action = macRecovery.action(routeChanged: routeChanged, restartRequested: restartEngine,
+                                        playing: engine?.isRunning == true && player?.isPlaying == true,
+                                        hasInput: installedTap)
+        switch action {
+        case .ignore:
+            return
+        case .rebuild:
+            configure(mic: routeChanged ? requestedMicrophone : microphone, play: requestedOutput,
+                      preferVoiceProcessing: routeChanged || !standardInput)
+        case .standardInput:
+            configure(mic: microphone, play: requestedOutput, preferVoiceProcessing: false)
+        case .playbackOnly:
+            configure(mic: false, play: requestedOutput, preferVoiceProcessing: false)
+            if requestedMicrophone {
+                let failure = String(localized: "The audio configuration keeps changing.")
+                let inputFailure = String(localized: "Microphone unavailable: \(failure)")
+                message = [inputFailure, message].compactMap { $0 }.joined(separator: "\n")
+            }
+        case .stop:
+            stopEngine()
+            playbackTabs?.updatePlaybackAvailability(false)
+            let failure = String(localized: "The audio configuration keeps changing.")
+            message = String(localized: "Playback unavailable: \(failure)")
         }
     }
 
@@ -494,6 +519,7 @@ final class VoiceAudio: ObservableObject {
         target.installedTap = installedTap
         target.microphone = targetMic
         target.output = target.requestedOutput
+        target.macRecovery = macRecovery
         target.standardInput = standardInput
         target.message = standardInput ? String(localized: "Voice processing unavailable. Using standard microphone input.") : nil
         targetDevices.inventory = devices.inventory
@@ -990,15 +1016,23 @@ final class VoiceAudio: ObservableObject {
     }
     #endif
 
-    private func stopEngine(preserveRecording: Bool = false) {
+    private func stopEngine(preserveRecording: Bool = false, rebuilding: Bool = false) {
         #if os(macOS)
         deviceMonitor?.changes.cancel()
         sharedPlaybackAvailable = false
+        let deferDeviceReport = rebuilding
+        #else
+        let deferDeviceReport = false
         #endif
         suspendManualCapture()
         if !preserveRecording { stopRecording() }
-        voice?.setDevices(microphone: false, output: false,
-                          micMuted: appMute.state.microphone, outputMuted: appMute.state.output)
+        if deferDeviceReport {
+            // Fence queued PCM without announcing the gap between synchronous attempts.
+            voice?.setRoomCaptureSuppressed(suppressed: true)
+        } else {
+            voice?.setDevices(microphone: false, output: false,
+                              micMuted: appMute.state.microphone, outputMuted: appMute.state.output)
+        }
         gate.configure(held: false, threshold: nil)
         gate = CaptureGate()
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -1037,11 +1071,14 @@ final class VoiceAudio: ObservableObject {
         #if os(iOS)
         if !inputForPreview { interruptMicrophonePreview() }
         #else
-        defer { playbackTabs?.updatePlaybackAvailability(player != nil) }
+        defer {
+            voice.setRoomCaptureSuppressed(suppressed: intercomOnly)
+            playbackTabs?.updatePlaybackAvailability(player != nil)
+        }
         #endif
         let microphoneAllowed = mic && requestedMicrophone
         let outputAllowed = play && requestedOutput
-        stopEngine(preserveRecording: preserveRecording)
+        stopEngine(preserveRecording: preserveRecording, rebuilding: true)
         standardInput = false
         message = nil
         if microphoneAllowed || inputForPreview {
@@ -1051,7 +1088,7 @@ final class VoiceAudio: ObservableObject {
                 return
             }
             catch {
-                stopEngine(preserveRecording: preserveRecording)
+                stopEngine(preserveRecording: preserveRecording, rebuilding: true)
                 message = String(localized: "Microphone unavailable: \(error.localizedDescription)")
             }
         }
@@ -1077,7 +1114,7 @@ final class VoiceAudio: ObservableObject {
         func attempt(bind: (AVAudioEngine) throws -> Void, verify: (AVAudioEngine) throws -> Void) throws {
             if mic && preferVoiceProcessing && systemProcessingRequested {
                 do { try start(voice, mic: true, microphoneEnabled: microphoneEnabled, play: play, processing: true, bind: bind, verify: verify); return }
-                catch { stopEngine(preserveRecording: preserveRecording) }
+                catch { stopEngine(preserveRecording: preserveRecording, rebuilding: true) }
             }
             try start(voice, mic: mic, microphoneEnabled: microphoneEnabled, play: play, processing: false, bind: bind, verify: verify)
             if mic {
@@ -1094,7 +1131,7 @@ final class VoiceAudio: ObservableObject {
                 try attempt(bind: { try MacAudioHardware.bind(ids, to: $0) }, verify: { engine in
                     devices.actual = try MacAudioHardware.readback(engine, microphone: mic, expected: ids, defaults: devices.inventory?.defaults ?? [:])
                 })
-            } catch { stopEngine(); throw error }
+            } catch { stopEngine(rebuilding: true); throw error }
         }
         #else
         try attempt(bind: { _ in }, verify: { _ in })

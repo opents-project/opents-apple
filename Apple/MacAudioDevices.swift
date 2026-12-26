@@ -219,6 +219,33 @@ enum MacAudioHardware {
     }
 }
 
+// A VPIO restart can itself trigger another configuration notification.
+// Count actual interruptions, never inventory callbacks or live graphs.
+struct MacEngineRecovery {
+    enum Action { case ignore, rebuild, standardInput, playbackOnly, stop }
+    private var lastInterruption: ContinuousClock.Instant?
+    private var consecutive = 0
+
+    mutating func action(routeChanged: Bool, restartRequested: Bool, playing: Bool,
+                         hasInput: Bool, now: ContinuousClock.Instant = .now) -> Action {
+        if routeChanged {
+            self = Self()
+            return .rebuild
+        }
+        guard restartRequested, !playing else { return .ignore }
+        // The observed cycle is ~2.4 s, longer than the route coalescing delay.
+        if let lastInterruption, lastInterruption.duration(to: now) >= .seconds(8) {
+            consecutive = 0
+        }
+        lastInterruption = now
+        consecutive += 1
+        if consecutive == 1 { return .rebuild }
+        if consecutive == 2 && hasInput { return .standardInput }
+        if consecutive <= 3 { return .playbackOnly }
+        return .stop
+    }
+}
+
 // Default input, default output and engine changes often arrive together.
 // Keep the engine restart request even if the last event is inventory-only.
 @MainActor

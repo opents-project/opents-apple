@@ -22,6 +22,27 @@ enum MacAudioDevicesCheck {
             }
             return
         }
+        var recovery = MacEngineRecovery()
+        let start = ContinuousClock.now
+        func event(_ ms: Int, playing: Bool = false, route: Bool = false,
+                   restart: Bool = true, input: Bool = true) -> MacEngineRecovery.Action {
+            recovery.action(routeChanged: route, restartRequested: restart, playing: playing,
+                            hasInput: input, now: start.advanced(by: .milliseconds(ms)))
+        }
+        for i in 0..<100 {
+            precondition(event(i, playing: true) == .ignore)
+        }
+        precondition(event(100, restart: false) == .ignore)
+        precondition(event(200) == .rebuild)
+        precondition(event(2600) == .standardInput)
+        precondition(event(5000) == .playbackOnly)
+        precondition(event(7400, input: false) == .stop)
+        precondition(event(7500, playing: true, route: true, restart: false) == .rebuild)
+        precondition(event(7800) == .rebuild)
+        precondition(event(16800) == .rebuild)
+        precondition(event(19200, input: false) == .playbackOnly)
+        print("Passed live graph, 2.4 s interruptions, route changes and recovery reset")
+
         var events: [Bool] = []
         let changes = MacRouteChanges { events.append($0) }
         for i in 0..<100 { changes.schedule(restartEngine: i == 10) }
